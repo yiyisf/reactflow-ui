@@ -27,7 +27,10 @@ for (const theme of ['dark', 'light'] as const) {
 
 test('business-fork · 试跑后修改流程，试跑徽标显示「结果已过期」', async ({ page }) => {
     await open(page, 'dark');
+    const stepsTab = page.getByRole('button', { name: '步骤配置' });
     await page.getByRole('button', { name: /浏览器本地试跑/ }).click();
+    // 试跑结束后编辑器切到「运行故事线」，徽标在「步骤配置」页签的卡片上
+    await stepsTab.click();
     await expect(page.getByText(/^试跑成功$/).first()).toBeVisible();
     await expect(page.getByText('流程已修改，试跑结果已过期，请重新试跑')).toHaveCount(0);
 
@@ -39,6 +42,7 @@ test('business-fork · 试跑后修改流程，试跑徽标显示「结果已过
 
     // 重新试跑后恢复为真实状态
     await page.getByRole('button', { name: /浏览器本地试跑/ }).click();
+    await stepsTab.click();
     await expect(page.getByText('流程已修改，试跑结果已过期，请重新试跑')).toHaveCount(0);
     await expect(page.getByText(/^试跑成功$/).first()).toBeVisible();
 });

@@ -43,7 +43,7 @@ export const BASE_SYSTEM_PROMPT = `你是 Netflix Conductor 工作流建模专�
   - \`{ op: 'remove_task', ref: string }\` — 删除任务
   - \`{ op: 'update_props', props: Partial<WorkflowDef> }\` — 修改工作流属性
   - \`{ op: 'add_switch_branch', ref: string, caseName: string }\` — 添加 SWITCH 分支
-  - \`{ op: 'add_fork_branch', ref: string }\` — 添加 FORK_JOIN 并行分支
+  - \`{ op: 'add_fork_branch', ref: string, task: TaskDef }\` — 添加 FORK_JOIN 并行分支，task 是新分支的第一个任务（必填）；JOIN 的 joinOn 会自动同步
 - **replace_workflow** — 仅用于 1-2 个节点的极简流程快速替换。
 
 ### 辅助与交互工具

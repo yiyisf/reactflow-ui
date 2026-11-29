@@ -5,9 +5,8 @@
  */
 
 import type { ImportedBody, ImportedOperation, ImportedParam, ParseResult } from './types';
-import { collectWarnings, dropContentHeaders, findHeader, finishOperation, queryParamsFromString, schemaWithDefaults } from './common';
-import { inputPlaceholder, isSensitiveName } from './sensitive';
-import { safeDecode, slugify, splitUrl } from './util';
+import { collectWarnings, dropContentHeaders, findHeader, finishOperation, maskTextBodySecrets, queryParamsFromString, schemaWithDefaults } from './common';
+import { slugify, splitUrl } from './util';
 
 /** 把命令行切成 token（兼容续行与常见引号写法） */
 export function tokenizeCurl(input: string): string[] {
@@ -254,7 +253,7 @@ export function parseCurl(command: string): ParseResult {
                 body = { contentType: ct || 'application/json', schema: schemaWithDefaults(parsed, warnings) };
             } else {
                 const contentType = ct || 'application/x-www-form-urlencoded';
-                body = { contentType, schema: { type: 'string', default: maskFormSecrets(dataText, contentType, warnings) } };
+                body = { contentType, schema: { type: 'string', default: maskTextBodySecrets(dataText, contentType, warnings) } };
             }
         }
 
@@ -274,22 +273,4 @@ export function parseCurl(command: string): ParseResult {
     } catch (e) {
         return { ok: false, format: 'curl', error: `curl 解析失败：${e instanceof Error ? e.message : String(e)}` };
     }
-}
-
-/** 表单体里敏感字段（password=…）的值替换为占位 */
-function maskFormSecrets(text: string, contentType: string, warnings: string[]): string {
-    if (!/x-www-form-urlencoded/i.test(contentType)) return text;
-    return text
-        .split('&')
-        .map((pair) => {
-            const eq = pair.indexOf('=');
-            if (eq <= 0) return pair;
-            const name = safeDecode(pair.slice(0, eq));
-            if (isSensitiveName(name) && !pair.slice(eq + 1).includes('${')) {
-                warnings.push(`请求体字段 ${name} 疑似敏感信息，已替换为 ${inputPlaceholder(name)}`);
-                return `${pair.slice(0, eq)}=${inputPlaceholder(name)}`;
-            }
-            return pair;
-        })
-        .join('&');
 }

@@ -101,7 +101,10 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
 
     // P4.1: AI 参数填充状态
     const [aiFillLoading, setAiFillLoading] = useState(false);
-    const [aiFillDiff, setAiFillDiff] = useState<{ generated: Record<string, any>; original: Record<string, any> } | null>(null);
+    // E28：建议绑定生成时的任务引用名，切换任务后不能应用到别的任务上
+    const [aiFillDiff, setAiFillDiff] = useState<{ ref: string; generated: Record<string, any>; original: Record<string, any> } | null>(null);
+    /** 每次发起 AI 填充递增；结果返回时编号已变（切换了任务或重新发起）就丢弃 */
+    const aiFillRequestRef = useRef(0);
     /** In-panel AI notice (replaces alert()): not configured / failed */
     const [aiNotice, setAiNotice] = useState<string | null>(null);
 
@@ -127,6 +130,8 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
 
         setAiNotice(null);
         setAiFillLoading(true);
+        const requestId = ++aiFillRequestRef.current;
+        const requestRef = effectiveTask.taskReferenceName;
         try {
             const { workflowDef } = useWorkflowStore.getState();
             const inputParamNames = parseWorkflowInputParams(workflowDef?.inputParameters, workflowDef).map(p => p.name);
@@ -145,14 +150,17 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
                 effectiveTask.inputParameters ?? {},
                 config
             );
+            if (requestId !== aiFillRequestRef.current) return;
             setAiFillDiff({
+                ref: requestRef,
                 generated,
                 original: effectiveTask.inputParameters ?? {},
             });
         } catch (err: any) {
+            if (requestId !== aiFillRequestRef.current) return;
             setAiNotice(`AI 填充失败：${err?.message || 'AI 服务返回了无法识别的错误，请重试'}`);
         } finally {
-            setAiFillLoading(false);
+            if (requestId === aiFillRequestRef.current) setAiFillLoading(false);
         }
     };
 
@@ -215,6 +223,18 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
             }
         }
     }, [task]);
+
+    // E28：切换到另一个任务时清空 AI 建议、作废还没返回的请求，并关掉参数提示浮层
+    const currentRef = task?.taskReferenceName ?? null;
+    const [aiStateRef, setAiStateRef] = useState<string | null>(currentRef);
+    if (currentRef !== aiStateRef) {
+        setAiStateRef(currentRef);
+        aiFillRequestRef.current++;
+        setAiFillDiff(null);
+        setAiFillLoading(false);
+        setAiNotice(null);
+        setSuggesterOpen(false);
+    }
 
     if (!task && !localTask) return null;
 
@@ -1089,14 +1109,17 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
                             </div>
                         )}
                         {/* AI 填充 Diff 预览 */}
-                        {aiFillDiff && (
+                        {aiFillDiff && aiFillDiff.ref === displayTask.taskReferenceName && (
                             <div style={{ marginBottom: '8px', borderRadius: '8px', border: '1px solid color-mix(in srgb, var(--cm-ai) 19%, transparent)', background: 'color-mix(in srgb, var(--cm-ai) 3%, transparent)', overflow: 'hidden' }}>
                                 <div style={{ padding: '8px 12px', background: 'color-mix(in srgb, var(--cm-ai) 9%, transparent)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                     <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--cm-ai)' }}><Sparkles size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />AI 建议的 inputParameters</span>
                                     <div style={{ display: 'flex', gap: '6px' }}>
                                         <button
                                             onClick={() => {
-                                                handleChange('inputParameters', aiFillDiff.generated);
+                                                // E28：只应用到生成建议时的那个任务
+                                                if (aiFillDiff.ref === displayTask.taskReferenceName) {
+                                                    handleChange('inputParameters', aiFillDiff.generated);
+                                                }
                                                 setAiFillDiff(null);
                                             }}
                                             style={{ fontSize: '11px', background: 'var(--cm-ai)', color: 'var(--cm-surface-0)', border: 'none', borderRadius: '4px', padding: '3px 10px', cursor: 'pointer', fontWeight: 600, fontFamily: 'inherit' }}>

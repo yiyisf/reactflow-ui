@@ -708,6 +708,35 @@ export function verifyWorkflowSemantics(
         seenUpstreamRefs.add(ref);
     }
 
+    // A20：JOIN 等待了某条分支里的任务、却没等这条分支的末尾任务时，JOIN 会在分支跑完之前继续
+    const checkForkJoinTails = (tasks: TaskDef[] | undefined) => {
+        const list = tasks ?? [];
+        list.forEach((t, i) => {
+            if (!t) return;
+            const next = list[i + 1];
+            if (t.type === 'FORK_JOIN' && next && next.type === 'JOIN' && Array.isArray(next.joinOn)) {
+                const waited = new Set(next.joinOn);
+                (t.forkTasks ?? []).forEach((branch, idx) => {
+                    if (!Array.isArray(branch) || branch.length === 0) return;
+                    const last = branch[branch.length - 1]?.taskReferenceName;
+                    const waitsOnBranch = branch.some(b => waited.has(b?.taskReferenceName));
+                    if (waitsOnBranch && last && !waited.has(last)) {
+                        warnings.push({
+                            type: 'TASK',
+                            ref: next.taskReferenceName,
+                            message: `汇合节点「${next.taskReferenceName}」等待了第 ${idx + 1} 条分支里的任务，但没有等待它的末尾任务「${last}」：JOIN 会在这条分支跑完之前继续。要等整条分支，把 joinOn 里该分支的项改成「${last}」`,
+                        });
+                    }
+                });
+            }
+            if (t.decisionCases) Object.values(t.decisionCases).forEach(b => checkForkJoinTails(b));
+            if (t.defaultCase) checkForkJoinTails(t.defaultCase);
+            if (t.forkTasks) t.forkTasks.forEach(b => checkForkJoinTails(b));
+            if (t.loopOver) checkForkJoinTails(t.loopOver);
+        });
+    };
+    checkForkJoinTails(def.tasks);
+
     // Check workflow-level outputParameters references
     if (def.outputParameters) {
         const outExprs = extractExpressions(def.outputParameters);

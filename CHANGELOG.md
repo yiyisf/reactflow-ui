@@ -4,6 +4,18 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 
 ---
 
+## [Unreleased] - 1.3.3
+
+> 主题：批次 0 补审与 1.3.2 遗留问题，校验与默认值对齐 Conductor OSS v3.21.20。编号与验收见 `docs/v1.3.3-release-plan.md`。
+
+### Fixed · 批次 1（P1：会改错数据或泄露凭据）
+- **A20 AI 修改并行分支时同步 joinOn**：`patch_workflow` 在分支末尾加任务、删掉分支末尾任务、或新增分支后，JOIN 的 `joinOn` 按专业编辑器与业务模式的同一规则同步。原来等待的分支跟随新的末尾，原来不等待的分支仍然不等待。`add_fork_branch` 必须带上新分支的第一个任务（`task`），不再插入没有任务定义的 `SIMPLE` 占位。语义检查新增警告：JOIN 等待了某条分支里的任务，却没等它的末尾任务。
+- **A21 改动预览如实列出流程属性的变化**：`computeDiff` 比较 `tasks` 以外的全部流程级字段，新增 `changedProps`。AI 改了 `timeoutPolicy`、`inputTemplate`、`inputSchema`、`variables` 等属性时，预览卡片会写出改了哪些字段，不再显示「无实质性变更」。`applyPartialProposal` 使用同一份字段列表。
+- **E28 任务面板的 AI 填充建议只作用于生成它的任务**：切换任务时清空建议，并丢弃还没返回的结果。原来在任务 A 生成的建议可以应用到任务 B，把 B 的入参整体覆盖。
+- **R24 文本请求体里的凭据不再写进流程定义**：Postman 的 raw 请求体（表单格式、XML、不是合法 JSON 的文本）和 curl 的非表单文本请求体，按敏感字段名把 `"key": "value"`、`<key>value</key>`、`key=value` 的值替换为 `${workflow.input.xxx}` 占位。非表单文本一律提示导入后检查。新增共用函数 `maskTextBodySecrets`。
+
+---
+
 ## [1.3.2] - 2026-10-29
 
 > 主题：v1.4.0 之前的补丁版 —— 修数据丢失与越权（P0），让沙箱、校验器、业务模式往返与运行视图如实反映 Conductor 的行为，界面不再"说谎"。不改公开接口（只新增可选属性）。审计结果、编号与验收见 `docs/v1.3.2-release-plan.md`。

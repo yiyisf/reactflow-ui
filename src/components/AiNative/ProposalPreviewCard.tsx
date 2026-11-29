@@ -103,12 +103,20 @@ const ProposalPreviewCard: React.FC<ProposalPreviewCardProps> = ({ proposal, cur
                 })}
             </div>
 
+            {diff.changedProps && diff.changedProps.length > 0 && (
+                <div className="ai-proposal-props-row">
+                    <span className="ai-proposal-props-label">流程属性</span>
+                    <span className="ai-proposal-props-list">{diff.changedProps.join('、')}</span>
+                </div>
+            )}
+
             <div className="ai-proposal-summary-row">
                 <span className="ai-proposal-summary-text">
                     共 {totalSteps} 步
                     {diff.added.length > 0 && ` · ${diff.added.length} 新增`}
                     {diff.modified.length > 0 && ` · ${diff.modified.length} 修改`}
                     {diff.removed.length > 0 && ` · ${diff.removed.length} 删除`}
+                    {diff.changedProps && diff.changedProps.length > 0 && ` · ${diff.changedProps.length} 个流程属性`}
                     {verification && verification.autoFixed.length > 0 && (
                         <span className="ai-proposal-autofix-hint" title={verification.autoFixed.join('\n')}>
                             {' '}· 已自动补全 {verification.autoFixed.length} 项规范配置

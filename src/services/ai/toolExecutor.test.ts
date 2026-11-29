@@ -70,14 +70,21 @@ describe('applyPatch', () => {
         expect((withDefault.tasks[0] as any).defaultCase).toEqual([]);
     });
 
-    it('add_fork_branch appends a deterministically-named branch', () => {
+    it('add_fork_branch appends a branch starting with the given task (A20: no SIMPLE placeholder)', () => {
         const wf = def([task('fork', { type: 'FORK_JOIN', forkTasks: [] } as any)]);
-        const once = applyPatch(wf, [{ op: 'add_fork_branch', ref: 'fork' }]);
-        const twice = applyPatch(once, [{ op: 'add_fork_branch', ref: 'fork' }]);
-        const branches = (twice.tasks[0] as any).forkTasks as TaskDef[][];
-        expect(branches).toHaveLength(2);
-        expect(branches[0][0].taskReferenceName).toBe('fork_branch_1');
-        expect(branches[1][0].taskReferenceName).toBe('fork_branch_2');
+        const once = applyPatch(wf, [{ op: 'add_fork_branch', ref: 'fork', task: task('notify', { type: 'NOOP' } as any) }]);
+        const branches = (once.tasks[0] as any).forkTasks as TaskDef[][];
+        expect(branches).toHaveLength(1);
+        expect(branches[0][0].taskReferenceName).toBe('notify');
+        expect(branches[0][0].type).toBe('NOOP');
+    });
+
+    it('add_fork_branch without a first task is reported instead of inserting a placeholder (A20)', () => {
+        const wf = def([task('fork', { type: 'FORK_JOIN', forkTasks: [[task('a')]] } as any), task('join', { type: 'JOIN', joinOn: ['a'] } as any)]);
+        const { workflow, unmatched } = applyPatchWithReport(wf, [{ op: 'add_fork_branch', ref: 'fork' }]);
+        expect(unmatched).toHaveLength(1);
+        expect(unmatched[0]).toContain('第一个任务');
+        expect((workflow.tasks[0] as any).forkTasks).toHaveLength(1);
     });
 
     it('add_switch_branch / add_fork_branch reach SWITCH and FORK_JOIN tasks nested inside other branches', () => {
@@ -86,7 +93,7 @@ describe('applyPatch', () => {
         const wf = def([task('outer', { type: 'SWITCH', decisionCases: { X: [innerSwitch] }, defaultCase: [innerFork] } as any)]);
         const { workflow, unmatched } = applyPatchWithReport(wf, [
             { op: 'add_switch_branch', ref: 'inner_sw', caseName: 'B' },
-            { op: 'add_fork_branch', ref: 'inner_fork' },
+            { op: 'add_fork_branch', ref: 'inner_fork', task: task('lane') },
         ]);
         expect(unmatched).toEqual([]);
         const outer = workflow.tasks[0] as any;
@@ -110,6 +117,103 @@ describe('applyPatch', () => {
         expect(unmatched[2]).toContain('missing');
         // A missing afterRef no longer appends the task at the end
         expect(workflow.tasks.map(t => t.taskReferenceName)).toEqual(['a', 'sw']);
+    });
+});
+
+describe('A21: workflow-level property changes are reported, not hidden', () => {
+    it('computeDiff flags timeoutPolicy / inputTemplate changes and names the fields', () => {
+        const before = def([task('a')]);
+        const after = def([task('a')], { timeoutPolicy: 'ALERT_ONLY', inputTemplate: { qty: 1 } } as any);
+        const diff = computeDiff(before, after);
+        expect(diff.propsChanged).toBe(true);
+        expect(diff.changedProps).toEqual(['inputTemplate', 'timeoutPolicy']);
+        expect(describeDiff(diff)).toContain('timeoutPolicy');
+    });
+
+    it('covers inputSchema, variables, restartable and removed fields', () => {
+        const before = def([task('a')], { restartable: true, variables: { n: 1 } } as any);
+        const after = def([task('a')], { inputSchema: { name: 's' }, variables: { n: 2 } } as any);
+        expect(computeDiff(before, after).changedProps).toEqual(['inputSchema', 'restartable', 'variables']);
+    });
+
+    it('unchanged properties still report no change', () => {
+        const diff = computeDiff(def([task('a')], { timeoutPolicy: 'ALERT_ONLY' } as any), def([task('a')], { timeoutPolicy: 'ALERT_ONLY' } as any));
+        expect(diff.propsChanged).toBe(false);
+        expect(diff.changedProps).toBeUndefined();
+    });
+
+    it('patch_workflow update_props on timeoutPolicy shows up in the proposal diff', () => {
+        const res = executeToolCall('patch_workflow', { ops: [{ op: 'update_props', props: { timeoutPolicy: 'ALERT_ONLY' } }] }, ctx());
+        expect(res.diff?.propsChanged).toBe(true);
+        expect(res.diff?.changedProps).toEqual(['timeoutPolicy']);
+    });
+
+    it('applyPartialProposal merges the same set of fields, including removals', () => {
+        const current = def([task('a')], { restartable: true } as any);
+        const proposed = def([task('a')], { timeoutPolicy: 'ALERT_ONLY' } as any);
+        const diff = computeDiff(current, proposed);
+        const merged = applyPartialProposal(current, proposed, diff, {
+            added: new Set(), modified: new Set(), removed: new Set(), propsChanged: true, reordered: false,
+        });
+        expect((merged as any).timeoutPolicy).toBe('ALERT_ONLY');
+        expect('restartable' in merged).toBe(false);
+    });
+});
+
+describe('A20: patch_workflow keeps JOIN joinOn in sync with fork branches', () => {
+    const fork = (branches: TaskDef[][]) => task('f', { type: 'FORK_JOIN', forkTasks: branches } as any);
+    const join = (joinOn: string[]) => task('j', { type: 'JOIN', joinOn } as any);
+    const joinOnOf = (wf: WorkflowDef) => (wf.tasks[1] as any).joinOn;
+
+    it('adding a task at the end of a waited branch moves joinOn to the new tail', () => {
+        const wf = def([fork([[task('a')], [task('b')]]), join(['a', 'b'])]);
+        const out = applyPatch(wf, [{ op: 'add_task', afterRef: 'a', task: task('a2') }]);
+        expect(joinOnOf(out)).toEqual(['a2', 'b']);
+    });
+
+    it('adding into a branch via parentRef also follows the new tail', () => {
+        const wf = def([fork([[task('a')], [task('b')]]), join(['a', 'b'])]);
+        const out = applyPatch(wf, [{ op: 'add_task', parentRef: 'f', branchName: '1', task: task('b2') }]);
+        expect(joinOnOf(out)).toEqual(['a', 'b2']);
+    });
+
+    it('removing the tail of a branch falls back to the previous task in that branch', () => {
+        const wf = def([fork([[task('a'), task('a2')], [task('b')]]), join(['a2', 'b'])]);
+        const out = applyPatch(wf, [{ op: 'remove_task', ref: 'a2' }]);
+        expect(joinOnOf(out)).toEqual(['a', 'b']);
+    });
+
+    it('a new branch is added to joinOn', () => {
+        const wf = def([fork([[task('a')], [task('b')]]), join(['a', 'b'])]);
+        const out = applyPatch(wf, [{ op: 'add_fork_branch', ref: 'f', task: task('c') }]);
+        expect(joinOnOf(out)).toEqual(['a', 'b', 'c']);
+    });
+
+    it('a branch the JOIN deliberately does not wait for stays unwaited', () => {
+        const wf = def([fork([[task('a')], [task('b')]]), join(['a'])]);
+        const out = applyPatch(wf, [{ op: 'add_task', afterRef: 'b', task: task('b2') }]);
+        expect(joinOnOf(out)).toEqual(['a']);
+    });
+
+    it('does not mutate the definition it was given', () => {
+        const wf = def([fork([[task('a')], [task('b')]]), join(['a', 'b'])]);
+        const snapshot = JSON.stringify(wf);
+        applyPatch(wf, [{ op: 'add_task', afterRef: 'a', task: task('a2') }]);
+        expect(JSON.stringify(wf)).toBe(snapshot);
+    });
+
+    it('the proposal from patch_workflow carries the synced joinOn and passes verification', () => {
+        const wf = def([fork([[task('a')], [task('b')]]), join(['a', 'b'])]);
+        const res = executeToolCall('patch_workflow', { ops: [{ op: 'add_task', afterRef: 'a', task: task('a2') }] }, ctx({ workflowDef: wf }));
+        expect(res.type).toBe('propose');
+        expect((res.proposed!.tasks[1] as any).joinOn).toEqual(['a2', 'b']);
+        expect(res.verification?.warnings.some(w => w.message.includes('末尾任务'))).toBe(false);
+    });
+
+    it('verification warns when the JOIN waits on a branch but not on its tail', () => {
+        const wf = def([fork([[task('a'), task('a2')], [task('b')]]), join(['a', 'b'])]);
+        const res = executeToolCall('patch_workflow', { ops: [{ op: 'update_props', props: { description: 'x' } }] }, ctx({ workflowDef: wf }));
+        expect(res.verification?.warnings.some(w => w.message.includes('没有等待它的末尾任务「a2」'))).toBe(true);
     });
 });
 

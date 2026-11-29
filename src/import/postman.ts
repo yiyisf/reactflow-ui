@@ -4,7 +4,7 @@
  */
 
 import type { ImportedBody, ImportedOperation, ImportedParam, ParseResult } from './types';
-import { collectWarnings, dropContentHeaders, finishOperation, queryParamsFromString, schemaWithDefaults } from './common';
+import { collectWarnings, dropContentHeaders, finishOperation, maskTextBodySecrets, queryParamsFromString, schemaWithDefaults } from './common';
 import { inputPlaceholder } from './sensitive';
 import { inferSchema, isPlainObject, slugify, splitUrl, uniqueId } from './util';
 
@@ -156,9 +156,11 @@ function buildOperation(
                 if (ok) {
                     body = { contentType: 'application/json', schema: schemaWithDefaults(parsed, warnings) };
                 } else {
+                    // R24：文本请求体里的凭据不落入流程定义
+                    const contentType = ctHeader ? headers[ctHeader] : 'text/plain';
                     body = {
-                        contentType: ctHeader ? headers[ctHeader] : 'text/plain',
-                        schema: { type: 'string', default: text },
+                        contentType,
+                        schema: { type: 'string', default: maskTextBodySecrets(text, contentType, warnings) },
                     };
                     if (looksJson) warnings.push('请求体不是合法 JSON（可能含未加引号的变量），已作为文本整体导入');
                 }

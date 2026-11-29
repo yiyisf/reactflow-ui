@@ -3203,6 +3203,29 @@
     color: var(--text-muted);
 }
 
+.ai-proposal-props-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 8px;
+    border-left: 2px solid var(--cm-status-warning);
+    background: color-mix(in srgb, var(--cm-status-warning) 6%, transparent);
+    border-radius: var(--cm-radius-sm);
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.ai-proposal-props-label {
+    flex-shrink: 0;
+    font-weight: 600;
+}
+
+.ai-proposal-props-list {
+    font-family: var(--cm-font-mono);
+    color: var(--text-primary);
+    word-break: break-all;
+}
+
 .ai-proposal-summary-row {
     display: flex;
     align-items: center;

@@ -220,7 +220,7 @@ export const TOOL_DEFINITIONS: ToolDef[] = [
                                 // add_task
                                 task: {
                                     type: 'object',
-                                    description: '[add_task] 完整的 TaskDef 对象（必须有 name, taskReferenceName, type）',
+                                    description: '[add_task / add_fork_branch] 完整的 TaskDef 对象（必须有 name, taskReferenceName, type）；add_fork_branch 时为新分支的第一个任务',
                                 },
                                 afterRef: {
                                     type: 'string',

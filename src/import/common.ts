@@ -5,6 +5,7 @@ import type { ImportedParam } from './types';
 import { inputPlaceholder, isSensitiveName, sanitizeHeaders } from './sensitive';
 import { inferSchema, isPlainObject, safeDecode } from './util';
 
+
 /** 收尾：替换固定请求头里的敏感值，并把提示并入接口的 warnings */
 export function finishOperation(op: ImportedOperation): ImportedOperation {
     const { headers, warnings } = sanitizeHeaders(op.headers);
@@ -106,4 +107,58 @@ export function dropContentHeaders(headers: Record<string, string>): Record<stri
 export function findHeader(headers: Record<string, string>, name: string): string | undefined {
     const key = Object.keys(headers).find((k) => k.toLowerCase() === name.toLowerCase());
     return key === undefined ? undefined : headers[key];
+}
+
+const NOT_PLACEHOLDER = (v: string) => !v.includes('${');
+
+/**
+ * R24：文本请求体（表单、XML、不是合法 JSON 的文本）里的敏感值替换为 `${workflow.input.xxx}` 占位。
+ *
+ * - `application/x-www-form-urlencoded`：按 `&` 拆分，敏感字段名的值替换为占位。
+ * - 其他文本：扫描 `"key": "value"` / `"key": value`、`<key>value</key>`、`key=value` 三种写法。
+ * - 非表单文本无论是否替换都提示一次：扫描不能覆盖所有写法，请导入后检查。
+ * 已是 `${...}` 的值视为已处理，原样保留。返回新字符串，不修改入参。
+ */
+export function maskTextBodySecrets(text: string, contentType: string, warnings: string[]): string {
+    const masked = new Set<string>();
+    const mark = (name: string) => {
+        if (!masked.has(name)) {
+            masked.add(name);
+            warnings.push(`请求体字段 ${name} 疑似敏感信息，已替换为 ${inputPlaceholder(name)}`);
+        }
+        return inputPlaceholder(name);
+    };
+
+    if (/x-www-form-urlencoded/i.test(contentType)) {
+        return text
+            .split('&')
+            .map((pair) => {
+                const eq = pair.indexOf('=');
+                if (eq <= 0) return pair;
+                const name = safeDecode(pair.slice(0, eq));
+                const value = pair.slice(eq + 1);
+                return isSensitiveName(name) && NOT_PLACEHOLDER(value) ? `${pair.slice(0, eq)}=${mark(name)}` : pair;
+            })
+            .join('&');
+    }
+
+    let out = text;
+    // "key": "value"  /  "key": 123 / true / 裸值
+    out = out.replace(/"([^"\\]+)"(\s*:\s*)("(?:[^"\\]|\\.)*"|[^,}\]\s]+)/g, (whole, name: string, sep: string, value: string) => {
+        if (!isSensitiveName(name) || !NOT_PLACEHOLDER(value)) return whole;
+        return `"${name}"${sep}"${mark(name)}"`;
+    });
+    // <key>value</key>
+    out = out.replace(/<([A-Za-z_][\w.-]*)(\s[^>]*)?>([^<]*)<\/\1>/g, (whole, name: string, attrs: string | undefined, value: string) => {
+        if (!isSensitiveName(name) || !value.trim() || !NOT_PLACEHOLDER(value)) return whole;
+        return `<${name}${attrs ?? ''}>${mark(name)}</${name}>`;
+    });
+    // key=value（以 & ; 换行 空白分隔）
+    out = out.replace(/(^|[&;\s?])([A-Za-z_][\w.-]*)=([^&;\s]+)/g, (whole, lead: string, name: string, value: string) => {
+        if (!isSensitiveName(name) || !NOT_PLACEHOLDER(value)) return whole;
+        return `${lead}${name}=${mark(name)}`;
+    });
+
+    warnings.push('请求体按文本整体导入，已替换能识别出的敏感字段；其他写法里的凭据识别不到，请导入后检查请求体');
+    return out;
 }

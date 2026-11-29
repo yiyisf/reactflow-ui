@@ -1,13 +1,17 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { useReactFlow } from 'reactflow';
 import useWorkflowStore from '../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
+import { CircleAlert, FolderOpen, Play, Search } from 'lucide-react';
+import { getStatusMeta } from '../utils/statusMeta';
 
 /**
  * 运行态状态栏组件
  */
 const ExecutionStatusBar = () => {
-    const { executionData, loadSampleExecution, importExecutionJSON, workflowInstance, setSelectedTask, nodes } = useWorkflowStore(useShallow((s) => ({
+    const { executionData, loadSampleExecution, importExecutionJSON, workflowInstance, setSelectedTask, nodes, runState, executionError } = useWorkflowStore(useShallow((s) => ({
+            runState: s.runState,
+            executionError: s.executionError,
             executionData: s.executionData,
             loadSampleExecution: s.loadSampleExecution,
             importExecutionJSON: s.importExecutionJSON,
@@ -33,66 +37,16 @@ const ExecutionStatusBar = () => {
         }
     };
 
-    // 如果没有执行数据，显示启动按钮
-    if (!executionData) {
-        return (
-            <div className="execution-status-bar">
-                <input
-                    type="file"
-                    id="execution-json-upload"
-                    accept=".json"
-                    onChange={handleFileUpload}
-                    style={{ display: 'none' }}
-                />
-                <div className="status-item">
-                    <span className="status-label">准备就绪</span>
-                </div>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                    <button
-                        onClick={loadSampleExecution}
-                        style={{
-                            background: 'var(--color-accent)',
-                            color: '#fff',
-                            border: 'none',
-                            padding: '6px 14px',
-                            borderRadius: '8px',
-                            cursor: 'pointer',
-                            fontSize: '13px',
-                            fontWeight: '600',
-                            boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
-                            transition: 'all 0.2s ease'
-                        }}
-                    >
-                        🚀 加载示例运行
-                    </button>
-                    <button
-                        onClick={() => document.getElementById('execution-json-upload')?.click()}
-                        title="上传 Conductor 运行态 JSON"
-                        style={{
-                            background: 'rgba(255,255,255,0.1)',
-                            color: 'var(--text-primary)',
-                            border: '1px solid var(--border-primary)',
-                            padding: '6px 14px',
-                            borderRadius: '8px',
-                            cursor: 'pointer',
-                            fontSize: '13px',
-                            fontWeight: '500',
-                            transition: 'all 0.2s ease'
-                        }}
-                    >
-                        📁 导入执行 JSON
-                    </button>
-                </div>
-            </div>
-        );
-    }
-
-    // 统计状态
-    const statsArr = Object.values(executionData);
-    const completedCount = statsArr.filter(t => t.status === 'COMPLETED').length;
-    const failedRefs = statsArr.filter(t => t.status === 'FAILED' || t.status === 'FAILED_WITH_TERMINAL_ERROR' || t.status === 'TIMED_OUT');
+    // 统计状态。All hooks run before the early return below (R1: a hook after it crashed the bar after the first load).
+    const { completedCount, failedRefs, inProgressCount } = useMemo(() => {
+        const statsArr = Object.values(executionData ?? {});
+        return {
+            completedCount: statsArr.filter(t => t.status === 'COMPLETED').length,
+            failedRefs: statsArr.filter(t => getStatusMeta(t.status).isFailure),
+            inProgressCount: statsArr.filter(t => getStatusMeta(t.status).isActive).length,
+        };
+    }, [executionData]);
     const failedCount = failedRefs.length;
-    const inProgressCount = statsArr.filter(t => t.status === 'IN_PROGRESS' || t.status === 'SCHEDULED').length;
 
     const handleFocusFailed = useCallback(() => {
         if (failedCount === 0) return;
@@ -105,12 +59,78 @@ const ExecutionStatusBar = () => {
         }
     }, [failedRefs, nodes, fitView, failedCount]);
 
+    // R2: polling gave up — say so instead of silently showing a stale run.
+    const pollError = runState === 'error' && executionError ? (
+        <div className="status-item" role="alert" style={{ color: 'var(--cm-status-failed)', display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: 420 }} title={executionError}>
+            <CircleAlert size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{executionError}</span>
+        </div>
+    ) : null;
+
+    // 如果没有执行数据，显示启动按钮
+    if (!executionData) {
+        return (
+            <div className="execution-status-bar">
+                <input
+                    type="file"
+                    id="execution-json-upload"
+                    accept=".json"
+                    onChange={handleFileUpload}
+                    style={{ display: 'none' }}
+                />
+                <div className="status-item">
+                    <span className="status-label">{runState === 'polling' ? '已发起运行，正在获取状态…' : '准备就绪'}</span>
+                </div>
+                {pollError}
+                <div style={{ display: 'flex', gap: '8px' }}>
+                    <button
+                        onClick={loadSampleExecution}
+                        style={{
+                            background: 'var(--color-accent)',
+                            color: 'var(--color-on-accent)',
+                            border: 'none',
+                            padding: '6px 14px',
+                            borderRadius: '8px',
+                            cursor: 'pointer',
+                            fontSize: '13px',
+                            fontWeight: '600',
+                            boxShadow: 'var(--cm-shadow-card)',
+                            transition: 'all 0.2s ease'
+                        }}
+                    >
+                        <Play size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />加载示例运行
+                    </button>
+                    <button
+                        onClick={() => document.getElementById('execution-json-upload')?.click()}
+                        title="上传 Conductor 运行态 JSON"
+                        style={{
+                            background: 'var(--bg-highlight)',
+                            color: 'var(--text-primary)',
+                            border: '1px solid var(--border-primary)',
+                            padding: '6px 14px',
+                            borderRadius: '8px',
+                            cursor: 'pointer',
+                            fontSize: '13px',
+                            fontWeight: '500',
+                            transition: 'all 0.2s ease'
+                        }}
+                    >
+                        <FolderOpen size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />导入执行 JSON
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    const wfMeta = getStatusMeta(workflowInstance?.status ?? 'RUNNING');
+    const WfIcon = wfMeta.icon;
+
     return (
         <div className="execution-status-bar">
             {workflowInstance && (
                 <>
                     <div className="status-item">
-                        <span className="status-label"> Workflow ID:</span>
+                        <span className="status-label">运行 ID:</span>
                         <span className="status-value highlight" style={{ color: 'var(--text-primary)', opacity: 0.8 }}>{workflowInstance.workflowId}</span>
                     </div>
                     <div className="status-divider" />
@@ -118,9 +138,9 @@ const ExecutionStatusBar = () => {
             )}
             <div className="status-item">
                 <span className="status-label">状态:</span>
-                <span className="status-value highlight" style={{
-                    color: workflowInstance?.status === 'COMPLETED' ? 'var(--status-completed)' : 'var(--status-in-progress)'
-                }}>{workflowInstance?.status || '运行中'}</span>
+                <span className="status-value highlight" style={{ color: wfMeta.color, display: 'inline-flex', alignItems: 'center', gap: 4 }} title={workflowInstance?.status}>
+                    <WfIcon size={14} strokeWidth={1.75} aria-hidden="true" />{wfMeta.label}
+                </span>
             </div>
             <div className="status-divider" />
             <div className="status-item">
@@ -135,7 +155,7 @@ const ExecutionStatusBar = () => {
                     borderRadius: '4px',
                     padding: '2px 6px',
                     transition: 'background 0.2s',
-                    ...(failedCount > 0 ? { background: 'rgba(239, 68, 68, 0.1)' } : {})
+                    ...(failedCount > 0 ? { background: 'color-mix(in srgb, var(--cm-status-failed) 10%, transparent)' } : {})
                 }}
                 title={failedCount > 0 ? '点击聚焦失败节点' : undefined}
             >
@@ -146,6 +166,7 @@ const ExecutionStatusBar = () => {
                 <span className="status-label" style={{ color: 'var(--status-in-progress)' }}>处理中:</span>
                 <span className="status-value" style={{ color: 'var(--status-in-progress)' }}>{inProgressCount}</span>
             </div>
+            {pollError}
             <div className="status-divider" />
             <div style={{ display: 'flex', gap: '8px' }}>
                 <button
@@ -157,7 +178,7 @@ const ExecutionStatusBar = () => {
                         } as any);
                     }}
                     style={{
-                        background: 'rgba(255,255,255,0.05)',
+                        background: 'var(--bg-highlight)',
                         color: 'var(--text-primary)',
                         border: '1px solid var(--border-primary)',
                         padding: '4px 10px',
@@ -167,7 +188,7 @@ const ExecutionStatusBar = () => {
                         fontWeight: '600'
                     }}
                 >
-                    🔍 全局 I/O
+                    <Search size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />全局 I/O
                 </button>
             </div>
         </div>

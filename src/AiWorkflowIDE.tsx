@@ -49,6 +49,9 @@ import { useOnboardingController, OnboardingToolbarButtons, OnboardingOverlays }
 import './styles/tokens.css';
 import './styles/executionStyles.css';
 import './components/AiNative/AiNative.css';
+import { ChevronLeft, ChevronRight, Code2, LayoutList, Map as MapIcon, MessageSquare, RotateCcw } from 'lucide-react';
+import { handOffSave, type HostSaveHandler } from './utils/hostSave';
+import { isSameWorkflow } from './utils/sameWorkflow';
 
 /** 恢复横幅文案，如"已恢复刚刚的编辑" / "已恢复 3 分钟前的编辑" */
 function formatRestoredBannerText(savedAt: number): string {
@@ -64,8 +67,13 @@ function formatRestoredBannerText(savedAt: number): string {
 
 export interface AiWorkflowIDEProps {
     // ── Workflow data ──────────────────────────────────────────────────────
-    /** 初始工作流定义（编辑态） */
+    /** 初始工作流定义（编辑态）。默认视为服务端已保存的版本，见 `workflowDefSaved` */
     workflowDef?: WorkflowDef;
+    /**
+     * `workflowDef` 是否是服务端已保存的版本，默认 `true`。
+     * 传入本地文件、草稿等还没保存的定义时设为 `false`，运行卡片会提示将运行已保存的版本。
+     */
+    workflowDefSaved?: boolean;
     /** 运行态执行实例数据（完整 Conductor Workflow 实例，或裸的任务实例数组） */
     workflowExecution?: WorkflowExecutionInput;
 
@@ -134,6 +142,12 @@ export interface AiWorkflowIDEProps {
      * 由集成方完全掌控 AI 配置。
      */
     aiConfig?: Partial<AiConfig>;
+    /**
+     * 用户在内置 AI 设置里填写的 provider / baseUrl / model 保存在哪个 localStorage 键下
+     * （apiKey 与 transport 从不落盘）。缺省 `'ai-workflow-config'`（与旧版本兼容）；
+     * 同一页面挂载多个配置不同的实例时请各传一个唯一键，传 `false` 则完全不写 localStorage。
+     */
+    aiConfigStorageKey?: string | false;
 
     // ── System prompt customization ────────────────────────────────────────
     /**
@@ -223,7 +237,8 @@ export interface AiWorkflowIDEProps {
     taskSchemas?: TaskSchema[];
 
     // ── Callbacks ──────────────────────────────────────────────────────────
-    onSave?: (def: WorkflowDef) => void;
+    /** 保存回调。异步保存请返回 Promise：resolve 后才记为已保存的版本 */
+    onSave?: HostSaveHandler;
     onWorkflowChange?: (def: WorkflowDef) => void;
     onRequestImport?: () => void;
     executionActions?: ExecutionActions;
@@ -293,8 +308,15 @@ export interface AiWorkflowIDEProps {
 export interface AiWorkflowIDERef {
     /** 获取当前工作流定义 */
     getWorkflowDef: () => WorkflowDef | null;
-    /** 程序化设置工作流 */
+    /**
+     * 程序化设置工作流。设置后 IDE 不知道它是否已保存；加载的是服务端已保存的定义时，接着调用 `markSaved()`。
+     */
     setWorkflow: (def: WorkflowDef) => void;
+    /**
+     * 把定义记为服务端已保存的版本（不传时取当前编辑中的定义）。运行卡片按名称 + 版本运行已保存的版本，
+     * 画布与它不同时会提示。宿主在自己确认保存成功、或用 setWorkflow 加载了服务端定义后调用。
+     */
+    markSaved: (def?: WorkflowDef) => void;
     /** 新建空白工作流 */
     createBlankWorkflow: (name?: string) => void;
     /** 获取 AI 使用指标 */
@@ -306,8 +328,10 @@ export interface AiWorkflowIDERef {
 const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((props, ref) => {
     const {
         workflowDef: propDef,
+        workflowDefSaved = true,
         workflowExecution,
         aiConfig: propAiConfig,
+        aiConfigStorageKey,
         workflowLibrary: propLibrary,
         libraryProvider: libraryProviderProp,
         providers: providersProp,
@@ -352,7 +376,10 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         if (!onSaveProp) return undefined;
         return (def: WorkflowDef) => {
             track('workflow_saved');
-            onSaveProp(def);
+            // R19：运行态画布展示的是实例定义，保存的永远是编辑中的定义
+            const toSave = useWorkflowStore.getState().editWorkflowDefStash ?? def;
+            // R19：宿主保存成功后（异步保存等 Promise resolve），执行验证运行的已保存版本才是这一份
+            handOffSave(onSaveProp, toSave);
         };
     }, [onSaveProp, track]);
     // 转发现有 onAiEvent：仅把 type 交给埋点；宿主回调保持原样
@@ -381,7 +408,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     // mounting a second instance no longer stomps the first's state. workflowStore
     // (canvas/task-graph) remains a shared singleton — see ideStoresContext.tsx.
     const [stores] = useState(() => ({
-        aiStore: createAiStore(),
+        aiStore: createAiStore(aiConfigStorageKey ?? 'ai-workflow-config'),
         libraryStore: createLibraryStore(),
         toolRegistry: new ToolRegistry(),
         // 每个实例独立的流程库目录：静态 prop 与 Provider 规范化后的唯一数据源
@@ -424,7 +451,9 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         const serializedRest = JSON.stringify(rest);
         if (serializedRest === prevAiConfigRef.current.rest && transport === prevAiConfigRef.current.transport) return;
         prevAiConfigRef.current = { rest: serializedRest, transport };
-        aiStore.setConfig(propAiConfig);
+        // transport is replaced, never merged: removing it from props (or swapping endpoint for
+        // custom) must not leave the previous transport behind in the store.
+        aiStore.setConfig({ ...propAiConfig, transport });
     }, [propAiConfig]);
 
     // ── Workflow library: 静态 prop 与 Provider 合并为同一份目录 ──────────────
@@ -480,9 +509,15 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     }, [propValidationRules]);
 
     // ── Workflow def ────────────────────────────────────────────────────────
+    // 只在 workflowDef 变化时读取，切换这个标记本身不重新加载定义
+    const workflowDefSavedRef = useRef(workflowDefSaved);
+    workflowDefSavedRef.current = workflowDefSaved;
     useEffect(() => {
-        if (propDef) {
+        // R21：受控用法下宿主回写的定义与画布相同时什么都不做（不重新加载、不退出当前模式、不记成已保存）
+        if (propDef && !isSameWorkflow(useWorkflowStore.getState().getEditingWorkflowDef(), propDef)) {
             workflowStore.setWorkflow(propDef);
+            // R19：宿主传入的定义默认视为服务端已保存的版本；宿主声明未保存时清空基线
+            useWorkflowStore.getState().markWorkflowSaved(workflowDefSavedRef.current ? undefined : null);
             workflowStore.setMode('edit');
         }
     }, [propDef]);
@@ -519,7 +554,8 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         if (!draftKey && !onDraftChange) return;
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(() => {
-            const def = useWorkflowStore.getState().workflowDef;
+            // R19：运行态画布展示的是实例定义，草稿里写编辑中的定义；AI 对话和方案照常保存
+            const def = useWorkflowStore.getState().getEditingWorkflowDef();
             const msgs = stores.aiStore.getState().messages;
             const proposal = stores.aiStore.getState().pendingProposal;
             const checkpoint = stores.aiStore.getState().durableCheckpoint;
@@ -553,10 +589,16 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     }, [workflowExecution]);
 
     // ── Notify parent on workflow change ────────────────────────────────────
+    // R19：运行态展示的实例定义不是用户的修改，不通知宿主；离开运行态换回的编辑定义与之前通知过的是同一个对象，也不重复通知
+    const lastNotifiedDefRef = useRef<WorkflowDef | null>(null);
     useEffect(() => {
-        if (onWorkflowChange && workflowStore.workflowDef) {
-            onWorkflowChange(workflowStore.workflowDef);
-        }
+        const def = workflowStore.workflowDef;
+        if (!onWorkflowChange || !def) return;
+        const s = useWorkflowStore.getState();
+        if (s.editWorkflowDefStash || s.mode === 'run') return;
+        if (def === lastNotifiedDefRef.current) return;
+        lastNotifiedDefRef.current = def;
+        onWorkflowChange(def);
     }, [workflowStore.workflowDef, onWorkflowChange]);
 
     // ── Responsive layout: observe this component's own container width ────
@@ -632,11 +674,14 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     // ── Ref API ─────────────────────────────────────────────────────────────
     // Use getState() to avoid stale closure — ref callbacks must always reflect latest store state.
     useImperativeHandle(ref, () => ({
-        getWorkflowDef: () => useWorkflowStore.getState().workflowDef,
+        getWorkflowDef: () => useWorkflowStore.getState().getEditingWorkflowDef(),
         setWorkflow: (def: WorkflowDef) => {
             useWorkflowStore.getState().setWorkflow(def);
+            // R19：换了流程，之前流程的保存基线作废；宿主确认是已保存的版本时再调用 markSaved()
+            useWorkflowStore.getState().markWorkflowSaved(null);
             useWorkflowStore.getState().setMode('edit');
         },
+        markSaved: (def?: WorkflowDef) => useWorkflowStore.getState().markWorkflowSaved(def),
         createBlankWorkflow: (name?: string) => useWorkflowStore.getState().createBlankWorkflow(name),
         getAiMetrics: () => stores.aiStore.getState().getMetrics(),
     }), []);
@@ -691,7 +736,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         // assistant messages, which break Anthropic API role-alternation requirements.
         const def = targetDef;
         const tasks = def.tasks ?? [];
-        const confirmationLine = `\n\n📌 工作流「${def.name}」已应用（${tasks.length} 个步骤）。`;
+        const confirmationLine = `\n\n工作流「${def.name}」已应用（${tasks.length} 个步骤）。`;
         let mermaidSection = '';
         try {
             const mermaidCode = workflowToMermaid(def);
@@ -772,7 +817,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
                         borderBottom: '1px solid var(--border-primary)',
                         color: 'var(--text-secondary)', flexShrink: 0,
                     }}>
-                        <span>↺ {formatRestoredBannerText(restoredDraft.savedAt)}</span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />{formatRestoredBannerText(restoredDraft.savedAt)}</span>
                         <button
                             onClick={handleDiscardRestore}
                             style={{
@@ -834,7 +879,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
                     title={aiStore.chatPanelOpen ? '收起 AI 对话面板' : '展开 AI 对话面板'}
                     aria-label={aiStore.chatPanelOpen ? '收起 AI 对话面板' : '展开 AI 对话面板'}
                 >
-                    {aiStore.chatPanelOpen ? '◀' : '▶'}
+                    {aiStore.chatPanelOpen ? <ChevronLeft size={14} strokeWidth={1.75} aria-hidden="true" /> : <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />}
                 </button>
             )}
 
@@ -851,7 +896,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
                             onClick={() => aiStore.setChatPanelOpen(true)}
                             title="展开 AI 对话面板"
                         >
-                            💬 展开 AI 对话
+                            <MessageSquare size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />展开 AI 对话
                         </button>
                     )}
                     <OnboardingToolbarButtons c={onboarding} />
@@ -861,14 +906,14 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
                             onClick={() => setShowBusinessView(false)}
                             title="技术视图"
                         >
-                            🔧 技术
+                            <Code2 size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />技术
                         </button>
                         <button
                             className={`biz-view-toggle-btn ${showBusinessView ? 'active' : ''}`}
                             onClick={() => setShowBusinessView(true)}
                             title="业务视图"
                         >
-                            📋 业务
+                            <LayoutList size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />业务
                         </button>
                     </div>
                 </div>
@@ -922,7 +967,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
                     title={canvasVisible ? '返回对话' : '查看画布'}
                 >
                     <span className="ai-mobile-canvas-fab-icon">
-                        {canvasVisible ? '💬' : '🗺️'}
+                        {canvasVisible ? <MessageSquare size={18} strokeWidth={1.75} aria-hidden="true" /> : <MapIcon size={18} strokeWidth={1.75} aria-hidden="true" />}
                     </span>
                     <span className="ai-mobile-canvas-fab-label">
                         {canvasVisible ? '对话' : '画布'}

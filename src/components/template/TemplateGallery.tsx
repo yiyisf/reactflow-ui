@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import useWorkflowStore from '../../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -6,7 +6,11 @@ import type { WorkflowDef } from '../../types/conductor';
 import type { WorkflowTemplate, TemplateCategory } from '../../template/types';
 import { TemplateStore, defaultTemplateStore } from '../../template/templateStore';
 import { TemplateSetupWizard } from './TemplateSetupWizard';
-import { executeLocalSandboxDryRun } from '../../utils/localSandboxEngine';
+import { executeLocalSandboxDryRunAsync } from '../../utils/localSandboxEngine';
+import { X } from 'lucide-react';
+import { CmIcon } from '../icons/CmIcon';
+import { getStatusMeta } from '../../utils/statusMeta';
+import { describeQuickRun, describeQuickRunError, type QuickRunNotice } from './quickRunNotice';
 
 export interface TemplateGalleryProps {
   isOpen: boolean;
@@ -16,6 +20,9 @@ export interface TemplateGalleryProps {
   /** 试跑结束（快捷试跑或向导内试跑）：参数为最终状态或 'error'，用于接入埋点，不含数据 */
   onSandboxRun?: (result: string) => void;
 }
+
+const noSubscribe = () => () => {};
+const zeroVersion = () => 0;
 
 export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
   isOpen,
@@ -30,31 +37,40 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
   const [activeWizardTemplate, setActiveWizardTemplate] = useState<WorkflowTemplate | null>(null);
 
   // 快捷试跑提示弹窗
-  const [quickTestNotice, setQuickTestNotice] = useState<string | null>(null);
+  const [quickTestNotice, setQuickTestNotice] = useState<QuickRunNotice | null>(null);
 
+  // R17: re-run the search when templates are registered (e.g. one just published from a run)
+  // Hosts may pass an older store object without subscribe/getVersion: fall back to a static snapshot.
+  const subscribe = templateStore.subscribe ?? noSubscribe;
+  const getVersion = templateStore.getVersion ?? zeroVersion;
+  const storeVersion = useSyncExternalStore(subscribe, getVersion, getVersion);
   const templates = useMemo(() => {
+    void storeVersion; // change signal for the mutable store
     return templateStore.search(searchQuery, selectedCategory);
-  }, [templateStore, searchQuery, selectedCategory]);
+  }, [templateStore, searchQuery, selectedCategory, storeVersion]);
+  // U2：「全部场景」显示实际模板数（含宿主注册与新发布的模板），不再写死
+  const totalCount = useMemo(() => {
+    void storeVersion;
+    return templateStore.search('', 'all').length;
+  }, [templateStore, storeVersion]);
 
   if (!isOpen) return null;
   if (typeof document === 'undefined') return null;
 
   // 点击【试跑演示】直接在本地沙盒执行并展示结果
-  const handleQuickPreviewRun = (template: WorkflowTemplate) => {
+  const handleQuickPreviewRun = async (template: WorkflowTemplate) => {
     try {
       const scenario = template.mockDataset.scenarios[0];
-      const instance = executeLocalSandboxDryRun(template.definition, {
+      const instance = await executeLocalSandboxDryRunAsync(template.definition, {
         workflowInput: scenario?.workflowInput || {},
         taskMocks: scenario?.taskOutputs || {},
       });
 
       onSandboxRun?.(String(instance.status));
-      setQuickTestNotice(
-        `《${template.title}》在本地沙盒试跑通过！共执行 ${instance.tasks.length} 个任务节点，状态: ${instance.status}。点击「使用模板」即可完成填空并上屏编辑。`
-      );
-    } catch (err: any) {
+      setQuickTestNotice(describeQuickRun(template.title, instance));
+    } catch (err: unknown) {
       onSandboxRun?.('error');
-      setQuickTestNotice(`试跑出错: ${err.message}`);
+      setQuickTestNotice(describeQuickRunError(template.title, err));
     }
   };
 
@@ -68,7 +84,7 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
         left: 0,
         right: 0,
         bottom: 0,
-        background: 'rgba(0, 0, 0, 0.72)',
+        background: 'var(--cm-overlay)',
         backdropFilter: 'blur(5px)',
         zIndex: 1250,
         display: 'flex',
@@ -85,10 +101,10 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
           width: 980,
           maxWidth: '92vw',
           height: '84vh',
-          background: 'var(--bg-secondary, #1e293b)',
-          border: '1px solid var(--border-secondary, rgba(255, 255, 255, 0.2))',
+          background: 'var(--bg-secondary)',
+          border: '1px solid var(--border-secondary)',
           borderRadius: 16,
-          boxShadow: '0 28px 72px rgba(0, 0, 0, 0.65)',
+          boxShadow: 'var(--cm-shadow-float)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -98,20 +114,20 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
         <div
           style={{
             padding: '16px 24px',
-            borderBottom: '1px solid var(--border-primary, rgba(255, 255, 255, 0.1))',
+            borderBottom: '1px solid var(--border-primary)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            background: 'var(--bg-primary, #0f172a)',
+            background: 'var(--bg-primary)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span style={{ fontSize: 24 }}>📁</span>
+            <span style={{ display: 'inline-flex' }}><CmIcon name="folder" size={22} /></span>
             <div>
-              <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--text-primary, #f8fafc)' }}>
+              <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--text-primary)' }}>
                 场景化工作流模板中心
               </div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted, #94a3b8)' }}>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                 源于真实云平台高价值运维实战萃取 · 拒绝空白画布 · 开箱即用
               </div>
             </div>
@@ -119,16 +135,17 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
 
           <button
             onClick={onClose}
+            aria-label="关闭"
             style={{
               background: 'none',
               border: 'none',
-              color: 'var(--text-muted, #94a3b8)',
+              color: 'var(--text-muted)',
               cursor: 'pointer',
               fontSize: 18,
               padding: '4px',
             }}
           >
-            ✕
+            <X size={16} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
 
@@ -136,22 +153,22 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
         <div
           style={{
             padding: '10px 24px',
-            borderBottom: '1px solid var(--border-primary, rgba(255, 255, 255, 0.08))',
+            borderBottom: '1px solid var(--border-primary)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 16,
-            background: 'rgba(0, 0, 0, 0.15)',
+            background: 'var(--cm-surface-0)',
           }}
         >
           {/* 分类 Tabs */}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {[
-              { id: 'all', label: '全部场景 (8)' },
-              { id: 'compute', label: '🖥️ 交付与计算' },
-              { id: 'security', label: '💾 安全与容灾' },
-              { id: 'ops', label: '⚡ 运维与自愈' },
-              { id: 'cost', label: '🌙 节能与降本' },
+              { id: 'all', label: `全部场景 (${totalCount})` },
+              { id: 'compute', label: '交付与计算' },
+              { id: 'security', label: '安全与容灾' },
+              { id: 'ops', label: '运维与自愈' },
+              { id: 'cost', label: '节能与降本' },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -159,8 +176,8 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
                 style={{
                   padding: '5px 12px',
                   borderRadius: 6,
-                  background: selectedCategory === tab.id ? 'var(--color-accent, #3b82f6)' : 'transparent',
-                  color: selectedCategory === tab.id ? '#fff' : 'var(--text-secondary, #b0bec5)',
+                  background: selectedCategory === tab.id ? 'var(--color-accent)' : 'transparent',
+                  color: selectedCategory === tab.id ? 'var(--color-on-accent)' : 'var(--text-secondary)',
                   border: 'none',
                   fontSize: 12,
                   cursor: 'pointer',
@@ -183,9 +200,9 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
               width: 220,
               padding: '6px 12px',
               borderRadius: 6,
-              background: 'var(--bg-primary, #0f172a)',
-              border: '1px solid var(--border-secondary, rgba(255, 255, 255, 0.2))',
-              color: 'var(--text-primary, #f8fafc)',
+              background: 'var(--bg-primary)',
+              border: '1px solid var(--border-secondary)',
+              color: 'var(--text-primary)',
               fontSize: 12,
               outline: 'none',
             }}
@@ -193,36 +210,48 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
         </div>
 
         {/* 快速试跑成功浮层 */}
-        {quickTestNotice && (
-          <div
-            style={{
-              margin: '12px 24px 0 24px',
-              padding: '10px 14px',
-              borderRadius: 8,
-              background: 'rgba(16, 185, 129, 0.12)',
-              border: '1px solid rgba(16, 185, 129, 0.35)',
-              color: '#34d399',
-              fontSize: 12,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            <div>✨ {quickTestNotice}</div>
-            <button
-              onClick={() => setQuickTestNotice(null)}
+        {quickTestNotice && (() => {
+          // U1：图标 + 中文状态 + 对应颜色（规则 5），不再一律成功色
+          const meta = getStatusMeta(quickTestNotice.status);
+          const Icon = meta.icon;
+          return (
+            <div
+              role="status"
+              data-testid="template-quick-run-notice"
               style={{
-                background: 'none',
-                border: 'none',
-                color: '#34d399',
-                cursor: 'pointer',
+                margin: '12px 24px 0 24px',
+                padding: '10px 14px',
+                borderRadius: 8,
+                background: `color-mix(in srgb, ${meta.color} 12%, transparent)`,
+                border: `1px solid color-mix(in srgb, ${meta.color} 35%, transparent)`,
+                color: meta.color,
                 fontSize: 12,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
               }}
             >
-              关闭
-            </button>
-          </div>
-        )}
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+                <Icon size={14} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>{quickTestNotice.text}</span>
+              </div>
+              <button
+                onClick={() => setQuickTestNotice(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: meta.color,
+                  cursor: 'pointer',
+                  fontSize: 12,
+                  flexShrink: 0,
+                }}
+              >
+                关闭
+              </button>
+            </div>
+          );
+        })()}
 
         {/* 模板卡片网格列表 */}
         <div
@@ -240,8 +269,8 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
               key={tpl.id}
               style={{
                 borderRadius: 12,
-                background: 'var(--bg-primary, #0f172a)',
-                border: '1px solid var(--border-primary, rgba(255, 255, 255, 0.12))',
+                background: 'var(--bg-primary)',
+                border: '1px solid var(--border-primary)',
                 padding: '16px 18px',
                 display: 'flex',
                 flexDirection: 'column',
@@ -250,12 +279,12 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
                 transition: 'all 0.2s ease',
               }}
               onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = 'var(--color-accent, #3b82f6)';
+                e.currentTarget.style.borderColor = 'var(--color-accent)';
                 e.currentTarget.style.transform = 'translateY(-2px)';
-                e.currentTarget.style.boxShadow = '0 8px 24px rgba(0, 0, 0, 0.3)';
+                e.currentTarget.style.boxShadow = 'var(--cm-shadow-float)';
               }}
               onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.12)';
+                e.currentTarget.style.borderColor = 'var(--border-primary)';
                 e.currentTarget.style.transform = 'translateY(0)';
                 e.currentTarget.style.boxShadow = 'none';
               }}
@@ -264,8 +293,8 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontSize: 26 }}>{tpl.icon}</span>
-                    <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-primary, #f8fafc)' }}>
+                    <CmIcon name={tpl.icon} size={24} />
+                    <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-primary)' }}>
                       {tpl.title}
                     </span>
                   </div>
@@ -275,8 +304,8 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
                       fontSize: 10,
                       padding: '2px 6px',
                       borderRadius: 4,
-                      background: 'rgba(255, 255, 255, 0.08)',
-                      color: 'var(--text-muted, #94a3b8)',
+                      background: 'var(--bg-highlight)',
+                      color: 'var(--text-muted)',
                       fontWeight: 500,
                     }}
                   >
@@ -288,7 +317,7 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
                 <div
                   style={{
                     fontSize: 12,
-                    color: 'var(--text-secondary, #b0bec5)',
+                    color: 'var(--text-secondary)',
                     lineHeight: 1.5,
                   }}
                 >
@@ -305,37 +334,40 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
                       fontSize: 11,
                       padding: '2px 7px',
                       borderRadius: 4,
-                      background: 'rgba(16, 185, 129, 0.15)',
-                      color: '#34d399',
+                      background: 'color-mix(in srgb, var(--cm-status-success) 15%, transparent)',
+                      color: 'var(--cm-status-success)',
                       fontWeight: 600,
                     }}
                   >
-                    ⚡ 单次约省 {tpl.roi.minutesSavedPerRun} 分钟
+                    <CmIcon name="zap" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />单次约省 {tpl.roi.minutesSavedPerRun} 分钟
                   </span>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      padding: '2px 7px',
-                      borderRadius: 4,
-                      background: 'rgba(59, 130, 246, 0.15)',
-                      color: '#60a5fa',
-                    }}
-                  >
-                    🔥 已使用 {tpl.roi.popularityCount ?? 1000} 次
-                  </span>
+                  {/* 只显示模板数据真实提供的使用次数，不编造 */}
+                  {tpl.roi.popularityCount !== undefined && (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        padding: '2px 7px',
+                        borderRadius: 4,
+                        background: 'color-mix(in srgb, var(--color-accent) 15%, transparent)',
+                        color: 'var(--color-accent)',
+                      }}
+                    >
+                      <CmIcon name="flame" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />已使用 {tpl.roi.popularityCount} 次
+                    </span>
+                  )}
                 </div>
 
                 {/* 操作按钮组 */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
                   <button
-                    onClick={() => handleQuickPreviewRun(tpl)}
+                    onClick={() => { void handleQuickPreviewRun(tpl); }}
                     style={{
                       flex: 1,
                       padding: '6px 10px',
                       borderRadius: 6,
-                      background: 'rgba(255, 255, 255, 0.05)',
-                      border: '1px solid var(--border-secondary, rgba(255, 255, 255, 0.15))',
-                      color: 'var(--text-secondary, #b0bec5)',
+                      background: 'var(--bg-highlight)',
+                      border: '1px solid var(--border-secondary)',
+                      color: 'var(--text-secondary)',
                       fontSize: 12,
                       cursor: 'pointer',
                       display: 'inline-flex',
@@ -344,7 +376,7 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
                       gap: 4,
                     }}
                   >
-                    <span>▶</span>
+                    <span><CmIcon name="play" size={16} /></span>
                     <span>试跑演示</span>
                   </button>
 
@@ -354,8 +386,8 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
                       flex: 1.2,
                       padding: '6px 12px',
                       borderRadius: 6,
-                      background: 'var(--color-accent, #3b82f6)',
-                      color: '#fff',
+                      background: 'var(--color-accent)',
+                      color: 'var(--color-on-accent)',
                       border: 'none',
                       fontSize: 12,
                       fontWeight: 600,
@@ -366,7 +398,7 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
                       gap: 4,
                     }}
                   >
-                    <span>⚡</span>
+                    <span><CmIcon name="zap" size={16} /></span>
                     <span>使用此模板</span>
                   </button>
                 </div>

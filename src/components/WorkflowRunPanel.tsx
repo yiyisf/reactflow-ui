@@ -1,9 +1,13 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import useWorkflowStore from '../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
 import { parseWorkflowInputParams, WorkflowInputParam } from '../types/conductor';
 import { WorkflowInstance } from '../types/conductor';
 import './WorkflowRunPanel.css';
+import { Play, X } from 'lucide-react';
+import UnsavedRunNotice from './UnsavedRunNotice';
+import { coerceRunInputs } from './AiNative/runInputs';
+import { startExecutionPolling, type ExecutionPoller } from '../utils/executionPoller';
 
 export interface WorkflowRunPanelProps {
     onTriggerExecution?: (
@@ -15,15 +19,16 @@ export interface WorkflowRunPanelProps {
     executionPollInterval?: number;
 }
 
-const TERMINAL_STATUSES = new Set(['COMPLETED', 'FAILED', 'TIMED_OUT', 'TERMINATED']);
-
 const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
     onTriggerExecution,
     onPollExecution,
     executionPollInterval = 3000,
 }) => {
-    const { workflowDef, showRunPanel, setShowRunPanel, setRunState, importExecutionJSON, setMode } = useWorkflowStore(useShallow((s) => ({
+    const { workflowDef, showRunPanel, setShowRunPanel, setRunState, importExecutionJSON, setMode, hasUnsavedChanges } = useWorkflowStore(useShallow((s) => ({
             workflowDef: s.workflowDef,
+            // R19：定义或保存基线一变就重新计算（hasUnsavedChanges 读的是 store 当前值）
+            // 只在面板打开时计算，避免拖拽等高频更新时反复序列化整个定义
+            hasUnsavedChanges: s.showRunPanel && s.workflowDef !== null && s.hasUnsavedChanges(),
             showRunPanel: s.showRunPanel,
             setShowRunPanel: s.setShowRunPanel,
             setRunState: s.setRunState,
@@ -38,7 +43,24 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState('');
 
-    const params: WorkflowInputParam[] = parseWorkflowInputParams(workflowDef?.inputParameters);
+    const params: WorkflowInputParam[] = parseWorkflowInputParams(workflowDef?.inputParameters, workflowDef);
+
+    // R2: one poller at a time. Cancelled on unmount, on re-trigger and when the user leaves run mode.
+    const pollerRef = useRef<ExecutionPoller | null>(null);
+    useEffect(() => {
+        const unsubscribe = useWorkflowStore.subscribe((state, prev) => {
+            if (prev.mode === 'run' && state.mode !== 'run' && pollerRef.current) {
+                pollerRef.current.cancel();
+                pollerRef.current = null;
+                if (state.runState === 'polling') state.setRunState('idle');
+            }
+        });
+        return () => {
+            unsubscribe();
+            pollerRef.current?.cancel();
+            pollerRef.current = null;
+        };
+    }, []);
 
     // Reset state when panel opens
     useEffect(() => {
@@ -98,17 +120,14 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
                 return null;
             }
         }
-        const obj: Record<string, any> = {};
-        params.forEach(p => {
-            const raw = formValues[p.name] ?? (p.defaultValue !== undefined ? String(p.defaultValue) : '');
-            if (raw === '' && !p.required) return;
-            if (p.type === 'number') obj[p.name] = Number(raw);
-            else if (p.type === 'boolean') obj[p.name] = raw === 'true';
-            else if (p.type === 'object' || p.type === 'array') {
-                try { obj[p.name] = JSON.parse(raw); } catch { obj[p.name] = raw; }
-            } else obj[p.name] = raw;
-        });
-        return obj;
+        // R22：先判空再转类型（与 AI 运行卡片共用）。原来留空的必填数字 / 布尔被转成 0 / false，绕过了必填校验
+        const { input, errors } = coerceRunInputs(params, formValues);
+        const messages = Object.values(errors);
+        if (messages.length > 0) {
+            setSubmitError(messages.join('；'));
+            return null;
+        }
+        return input as Record<string, any>;
     }, [inputMode, jsonInput, formValues, params]);
 
     const handleExecute = useCallback(async () => {
@@ -126,7 +145,7 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
 
         setIsSubmitting(true);
         setSubmitError('');
-        setRunState('triggering');
+        setRunState('triggering', null, null);
 
         try {
             const { workflowId } = await onTriggerExecution(
@@ -143,30 +162,19 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
 
             if (!onPollExecution) return;
 
-            // Exponential back-off polling
-            let interval = executionPollInterval;
-            const MAX_INTERVAL = 15000;
-            let pollTimer: ReturnType<typeof setTimeout>;
-
-            const poll = async () => {
-                try {
-                    const instance = await onPollExecution(workflowId);
-                    if (instance) {
-                        importExecutionJSON(instance);
-                        if (TERMINAL_STATUSES.has(instance.status)) {
-                            setRunState('done', workflowId);
-                            return;
-                        }
-                    }
-                } catch { /* ignore individual poll errors */ }
-
-                interval = Math.min(interval * 1.5, MAX_INTERVAL);
-                pollTimer = setTimeout(poll, interval);
-            };
-
-            pollTimer = setTimeout(poll, interval);
-            // Store cleanup reference on the store for potential cancellation
-            (useWorkflowStore.getState() as any).__pollTimer = pollTimer;
+            pollerRef.current?.cancel();
+            pollerRef.current = startExecutionPolling<WorkflowInstance>({
+                workflowId,
+                poll: (id) => onPollExecution(id),
+                interval: executionPollInterval,
+                maxInterval: 15000,
+                maxFailures: 5,
+                // Never pull a user who went back to editing into run mode.
+                shouldContinue: () => useWorkflowStore.getState().mode === 'run',
+                onInstance: (instance) => importExecutionJSON(instance),
+                onDone: () => setRunState('done', workflowId, null),
+                onGiveUp: (message) => setRunState('error', workflowId, message),
+            });
         } catch (err: any) {
             const msg = err?.message || '执行触发失败，请检查配置后重试';
             setRunState('error', null, msg);
@@ -186,15 +194,13 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
                 {/* Header */}
                 <div className="wrp-header">
                     <div className="wrp-header-title">
-                        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" style={{ color: 'var(--status-completed)' }}>
-                            <path d="M4 3l9 5-9 5z" />
-                        </svg>
+                        <Play size={16} strokeWidth={1.75} aria-hidden="true" style={{ color: 'var(--status-completed)' }} />
                         执行验证
                     </div>
                     <div className="wrp-workflow-name">
                         {workflowDef.name} <span className="wrp-version">v{workflowDef.version ?? 1}</span>
                     </div>
-                    <button className="wrp-close" onClick={() => setShowRunPanel(false)}>✕</button>
+                    <button className="wrp-close" onClick={() => setShowRunPanel(false)}><X size={14} strokeWidth={1.75} aria-hidden="true" /></button>
                 </div>
 
                 {/* Content */}
@@ -287,6 +293,11 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
                     )}
 
                     {submitError && <p className="wrp-error wrp-submit-error">{submitError}</p>}
+
+                    {/* R19：执行按「名称 + 版本」启动服务端已保存的定义，画布上未保存的修改不会参与运行 */}
+                    {hasUnsavedChanges && onTriggerExecution && (
+                        <UnsavedRunNotice workflowName={workflowDef.name} version={workflowDef.version} />
+                    )}
                 </div>
 
                 {/* Footer */}
@@ -307,9 +318,7 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
                                 </>
                             ) : (
                                 <>
-                                    <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
-                                        <path d="M4 3l9 5-9 5z" />
-                                    </svg>
+                                    <Play size={14} strokeWidth={1.75} aria-hidden="true" />
                                     发起执行
                                 </>
                             )}

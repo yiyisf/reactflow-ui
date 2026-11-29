@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ActionRegistry } from '../../actions/registry';
 import type { ActionDefinition, ActionCategory } from '../../actions/types';
@@ -8,6 +8,8 @@ import { collectLibraryDomains, filterPickableActions, libraryDomainOf } from '.
 import { useLibraryCatalogSnapshot } from '../../library/useLibraryCatalog';
 import { useShallow } from 'zustand/react/shallow';
 import useWorkflowStore from '../../store/workflowStore';
+import { X } from 'lucide-react';
+import { CmIcon } from '../icons/CmIcon';
 
 /** 单次最多渲染的动作数（流程库可能有上千项）；超出请用搜索缩小范围 */
 const RENDER_LIMIT = 200;
@@ -16,6 +18,8 @@ export interface ActionPickerModalProps {
   registry: ActionRegistry;
   /** 展示用的步骤序号（从 1 开始） */
   stepNumber: number;
+  /** 插入位置说明（如"分支 VIP · 第 2 步"）；提供时替代"第 N 步" */
+  positionLabel?: string;
   onClose: () => void;
   onSelect: (action: ActionDefinition) => void;
   /**
@@ -35,6 +39,7 @@ export interface ActionPickerModalProps {
 export const ActionPickerModal: React.FC<ActionPickerModalProps> = ({
   registry,
   stepNumber,
+  positionLabel,
   onClose,
   onSelect,
   currentWorkflowLevel,
@@ -80,17 +85,31 @@ export const ActionPickerModal: React.FC<ActionPickerModalProps> = ({
 
   const visibleActions = useMemo(() => filteredActions.slice(0, RENDER_LIMIT), [filteredActions]);
 
+  // Esc 关闭（选择器是模态框，焦点可能在其中任意控件上）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const position = positionLabel || `第 ${stepNumber} 步`;
+
   if (typeof document === 'undefined') return null;
 
   const categoryTabs = [
     { id: 'all', label: '全部' },
-    { id: 'compute', label: '🖥️ 计算与主机' },
-    { id: 'storage', label: '💾 存储快照' },
-    { id: 'monitor', label: '📊 监控指标' },
-    { id: 'notify', label: '📢 通知消息' },
-    { id: 'human', label: '👤 人工审批' },
-    { id: 'logic', label: '⏳ 流程控制' },
-    { id: 'custom', label: domainMode ? '🧩 自定义' : '🧩 流程库 / 自定义' },
+    { id: 'compute', label: '计算与主机' },
+    { id: 'storage', label: '存储快照' },
+    { id: 'monitor', label: '监控指标' },
+    { id: 'notify', label: '通知消息' },
+    { id: 'human', label: '人工审批' },
+    { id: 'logic', label: '流程控制' },
+    { id: 'custom', label: domainMode ? '自定义' : '流程库 / 自定义' },
   ] as const;
 
   return createPortal(
@@ -101,7 +120,7 @@ export const ActionPickerModal: React.FC<ActionPickerModalProps> = ({
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(0, 0, 0, 0.5)',
+        background: 'var(--cm-overlay)',
         backdropFilter: 'blur(2px)',
         zIndex: 2000,
         display: 'flex',
@@ -116,7 +135,7 @@ export const ActionPickerModal: React.FC<ActionPickerModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={`选择要插入的业务动作（第 ${stepNumber} 步）`}
+        aria-label={`选择要插入的业务动作（${position}）`}
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 760,
@@ -126,7 +145,7 @@ export const ActionPickerModal: React.FC<ActionPickerModalProps> = ({
           color: 'var(--text-primary)',
           border: '1px solid var(--border-primary)',
           borderRadius: 12,
-          boxShadow: '0 20px 48px rgba(0, 0, 0, 0.35)',
+          boxShadow: 'var(--cm-shadow-float)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -145,7 +164,7 @@ export const ActionPickerModal: React.FC<ActionPickerModalProps> = ({
           <div style={{ fontWeight: 600, fontSize: 15, flex: 1, whiteSpace: 'nowrap' }}>
             选择业务动作
             <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 400, color: 'var(--text-muted)' }}>
-              第 {stepNumber} 步
+              {position}
             </span>
           </div>
           <input
@@ -178,7 +197,7 @@ export const ActionPickerModal: React.FC<ActionPickerModalProps> = ({
               lineHeight: 1,
             }}
           >
-            ✕
+            <X size={16} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
 
@@ -299,7 +318,7 @@ export const ActionPickerModal: React.FC<ActionPickerModalProps> = ({
                 }}
               >
                 <span style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
-                  <span style={{ fontSize: 18, lineHeight: 1 }}>{action.icon}</span>
+                  <CmIcon name={action.icon} size={18} />
                   <span style={{ fontWeight: 600, fontSize: 13, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {action.name}
                   </span>

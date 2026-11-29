@@ -6,9 +6,11 @@
  */
 
 import React, { useState, useMemo } from 'react';
+import { Library } from 'lucide-react';
 import { useIdeStores } from '../../store/ideStoresContext';
 import useWorkflowStore from '../../store/workflowStore';
 import { applyPatch, computeDiff } from '../../services/ai/toolExecutor';
+import { collectAllTasksInOrder } from '../../services/ai/workflowSynthesizer';
 import type { WorkflowLibraryItem, WorkflowLevel } from '../../types/workflowLibrary';
 import type { WorkflowDef } from '../../types/conductor';
 import { useLibraryCatalogSnapshot } from '../../library/useLibraryCatalog';
@@ -18,9 +20,9 @@ import { normalizeVersion } from '../../library/version';
 const RENDER_LIMIT = 200;
 
 const LEVEL_META: Record<WorkflowLevel, { label: string; color: string; bg: string; desc: string }> = {
-    L1: { label: 'L1', color: '#64748b', bg: 'rgba(100,116,139,0.1)', desc: '原子操作' },
-    L2: { label: 'L2', color: '#0ea5e9', bg: 'rgba(14,165,233,0.1)', desc: '业务场景' },
-    L3: { label: 'L3', color: '#8b5cf6', bg: 'rgba(139,92,246,0.1)', desc: '端到端' },
+    L1: { label: 'L1', color: 'var(--cm-text-muted)', bg: 'color-mix(in srgb, var(--cm-text-muted) 10%, transparent)', desc: '原子操作' },
+    L2: { label: 'L2', color: 'var(--cm-data)', bg: 'color-mix(in srgb, var(--cm-data) 10%, transparent)', desc: '业务场景' },
+    L3: { label: 'L3', color: 'var(--cm-ai)', bg: 'color-mix(in srgb, var(--cm-ai) 10%, transparent)', desc: '端到端' },
 };
 
 function makeUniqueRef(base: string, existingRefs: Set<string>): string {
@@ -35,7 +37,9 @@ const LibraryPanel: React.FC = () => {
     const { aiStore, libraryStore, libraryCatalog } = useIdeStores();
     const { items } = libraryStore();
     const catalogState = useLibraryCatalogSnapshot(libraryCatalog);
-    const { setProposal } = aiStore();
+    const { setProposal, pendingProposal } = aiStore();
+    /** Item waiting for the user's choice because an AI proposal is still pending (A15) */
+    const [pendingInsert, setPendingInsert] = useState<WorkflowLibraryItem | null>(null);
     const workflowDef = useWorkflowStore(s => s.workflowDef);
 
     const [query, setQuery] = useState('');
@@ -71,13 +75,27 @@ const LibraryPanel: React.FC = () => {
         L1: visible.filter(i => i.workflowLevel === 'L1'),
     }), [visible]);
 
+    /**
+     * Inserting while an AI proposal is pending would silently replace it. Ask first:
+     * add to the pending proposal (keeps its changes), or discard it and insert on the canvas.
+     */
     const handleInsert = (item: WorkflowLibraryItem) => {
-        const currentDef: WorkflowDef = workflowDef ?? {
+        if (pendingProposal) {
+            setPendingInsert(item);
+            return;
+        }
+        insertInto(item, 'canvas');
+    };
+
+    const insertInto = (item: WorkflowLibraryItem, base: 'canvas' | 'proposal') => {
+        setPendingInsert(null);
+        const proposalDef = base === 'proposal' ? aiStore.getState().pendingProposal?.proposedDef : undefined;
+        const currentDef: WorkflowDef = proposalDef ?? workflowDef ?? {
             name: 'new_workflow',
             version: 1,
             tasks: [],
         };
-        const existingRefs = new Set((currentDef.tasks ?? []).map(t => t.taskReferenceName));
+        const existingRefs = new Set(collectAllTasksInOrder(currentDef.tasks ?? []).map(t => t.taskReferenceName));
         const ref = makeUniqueRef(item.workflowName, existingRefs);
         // 新建引用固定为目录中的当前最新版本；无目录信息时才从版本串解析主版本号
         const versionNum = libraryCatalog?.latest(item.workflowName)?.version ?? normalizeVersion(item.version).version;
@@ -106,7 +124,7 @@ const LibraryPanel: React.FC = () => {
     const statusBar = catalogState.status === 'loading' ? (
         <div style={{ padding: '8px 16px', fontSize: 12, color: 'var(--text-muted)' }}>正在加载流程库…</div>
     ) : catalogState.status === 'error' ? (
-        <div style={{ padding: '8px 16px', fontSize: 12, color: 'var(--status-failed, #ef4444)', display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div style={{ padding: '8px 16px', fontSize: 12, color: 'var(--status-failed, var(--cm-status-failed))', display: 'flex', gap: 8, alignItems: 'center' }}>
             <span title={catalogState.error?.message}>流程库加载失败</span>
             <button
                 onClick={() => { void libraryCatalog?.reload(); }}
@@ -122,7 +140,7 @@ const LibraryPanel: React.FC = () => {
         if (statusBar) return <div className="ai-library-empty-state">{statusBar}</div>;
         return (
             <div className="ai-library-empty-state">
-                <div style={{ fontSize: 32, marginBottom: 12 }}>📚</div>
+                <div style={{ marginBottom: 12, color: 'var(--text-muted)' }}><Library size={32} strokeWidth={1.5} aria-hidden="true" /></div>
                 <div style={{ fontWeight: 600, marginBottom: 6, color: 'var(--text-primary)' }}>未配置工作流库</div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
                     在集成组件时传入 <code style={{ background: 'var(--bg-tertiary)', padding: '1px 5px', borderRadius: 4 }}>workflowLibrary</code> 或 <code style={{ background: 'var(--bg-tertiary)', padding: '1px 5px', borderRadius: 4 }}>libraryProvider</code> prop 即可启用库浏览功能
@@ -134,6 +152,34 @@ const LibraryPanel: React.FC = () => {
     return (
         <div className="ai-library-panel">
             {statusBar}
+            {pendingInsert && (
+                <div
+                    role="alertdialog"
+                    aria-label="插入前确认"
+                    style={{
+                        margin: '8px 12px 0', padding: '10px 12px', borderRadius: 8, fontSize: 12, lineHeight: 1.5,
+                        border: '1px solid var(--cm-border-default)', background: 'var(--cm-surface-2)', color: 'var(--cm-text-secondary)',
+                    }}
+                >
+                    <div style={{ marginBottom: 8 }}>
+                        还有一份待确认的 AI 方案。要把 <code style={{ fontFamily: 'var(--cm-font-mono)' }}>{pendingInsert.workflowName}</code> 加到这份方案里，还是放弃方案、直接插入到当前画布？
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        <button
+                            onClick={() => insertInto(pendingInsert, 'proposal')}
+                            style={{ padding: '4px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600, background: 'var(--cm-brand-500)', color: 'var(--cm-on-brand)' }}
+                        >追加到待确认方案</button>
+                        <button
+                            onClick={() => insertInto(pendingInsert, 'canvas')}
+                            style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--cm-border-default)', cursor: 'pointer', fontSize: 12, background: 'var(--cm-surface-1)', color: 'var(--cm-text-primary)' }}
+                        >放弃方案并插入画布</button>
+                        <button
+                            onClick={() => setPendingInsert(null)}
+                            style={{ padding: '4px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, background: 'none', color: 'var(--cm-text-muted)' }}
+                        >取消插入</button>
+                    </div>
+                </div>
+            )}
             {/* Search & filter */}
             <div className="ai-library-toolbar">
                 <input
@@ -188,7 +234,7 @@ const LibraryPanel: React.FC = () => {
                                 <div className="ai-library-group-header">
                                     <span style={{
                                         padding: '2px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700,
-                                        color: meta.color, background: meta.bg, border: `1px solid ${meta.color}40`,
+                                        color: meta.color, background: meta.bg, border: `1px solid color-mix(in srgb, ${meta.color} 25%, transparent)`,
                                     }}>{meta.label}</span>
                                     <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{meta.desc} · {group.length} 个</span>
                                 </div>

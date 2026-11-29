@@ -52,7 +52,8 @@ const MyWorkflowApp = () => {
 
 | 属性名 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `workflowDef` | `WorkflowDef` | `undefined` | 初始加载的工作流定义 JSON 对象。不传时显示空状态引导面板。 |
+| `workflowDef` | `WorkflowDef` | `undefined` | 初始加载的工作流定义 JSON 对象。不传时显示空状态引导面板。默认视为服务端已保存的版本，见 `workflowDefSaved`。 |
+| `workflowDefSaved` | `boolean` | `true` | `workflowDef` 是否是服务端已保存的版本。传入本地文件、草稿等还没保存的定义时设为 `false`，「执行验证」会提示将运行已保存的版本（`AiWorkflowIDE` 同名属性同样生效）。 |
 | `readOnly` | `boolean` | `false` | 是否开启只读模式。开启后无法拖拽、连接或编辑节点。 |
 | `height` | `string \| number` | `'100%'` | 组件高度。 |
 | `theme` | `'dark' \| 'light'` | `'dark'` | 主题模式。 |
@@ -63,10 +64,25 @@ const MyWorkflowApp = () => {
 
 | 属性名 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `onSave` | `(def: WorkflowDef) => void` | 保存回调，通过 Ctrl+S / Cmd+S 快捷键或 `ref.save()` 触发。 |
+| `onSave` | `(def: WorkflowDef) => void \| Promise<unknown>` | 保存回调，通过 Ctrl+S / Cmd+S 快捷键或 `ref.save()` 触发。异步保存请返回 Promise：resolve 后 IDE 才把这份定义记为已保存的版本，reject 时「执行验证」面板继续提示画布有未保存的修改。同步返回时交出即视为已保存。 |
 | `onWorkflowChange` | `(def: WorkflowDef) => void` | 工作流定义变更时的实时回调。仅在任务增删改、属性修改等数据变化时触发；拖拽、缩放、选中等纯 UI 操作不触发。 |
 | `onRequestImport` | `() => void` | (可选) 空状态面板点击「导入 JSON」时触发。宿主应用可在此打开文件选择器或自定义导入逻辑。 |
 | `searchQuery` | `string` | (可选) 传入搜索关键词，匹配的任务节点会高亮显示。 |
+
+### 受控与非受控用法
+
+两种写法都支持，按宿主是否需要实时持有定义来选：
+
+- **非受控**：只在加载或切换流程时传入 `workflowDef`，编辑过程中不再改它；需要当前定义时调用 `ref.getWorkflowDef()`，保存走 `onSave`。
+- **受控**：用 `onWorkflowChange` 把最新定义写回自己的 state，再传回 `workflowDef`。传回的定义与画布内容相同时 IDE 什么都不做：不重新布局、不触发 fitView、不清撤销历史，也不把未保存的修改记成已保存。
+
+```tsx
+// 受控用法
+const [def, setDef] = useState<WorkflowDef>(loaded);
+<WorkflowIDE workflowDef={def} onWorkflowChange={setDef} onSave={save} />
+```
+
+传入内容不同的定义时 IDE 会重新加载它：流程名变了视为换了一个流程，会清空撤销历史；同一流程被宿主改动时保留撤销历史。`AiWorkflowIDE` 同样适用。
 
 ### 运行态集成 (Runtime)
 
@@ -200,7 +216,11 @@ const App = () => {
       <button onClick={() => ideRef.current?.save()}>保存</button>
       <WorkflowIDE
         ref={ideRef}
-        onSave={(def) => fetch('/api/save', { method: 'POST', body: JSON.stringify(def) })}
+        // 返回 Promise：保存失败时 IDE 不会把这份定义当成已保存的版本
+        onSave={async (def) => {
+          const res = await fetch('/api/save', { method: 'POST', body: JSON.stringify(def) });
+          if (!res.ok) throw new Error(`保存失败：HTTP ${res.status}`);
+        }}
         onWorkflowChange={(def) => console.log('changed:', def.name)}
       />
     </div>
@@ -216,6 +236,7 @@ const App = () => {
 | `getValidationResults()` | `ValidationResults` | 获取当前校验结果（错误和警告列表） |
 | `save()` | `void` | 触发 `onSave` 回调（等同于 Ctrl+S） |
 | `createBlankWorkflow(name?)` | `void` | 程序化创建空白工作流并进入编辑模式。可选传入工作流名称，默认为 `'new_workflow'`。调用后画布显示中央 [+] 引导按钮，撤销历史自动清空。 |
+| `markSaved(def?)` | `void` | 把定义记为服务端已保存的版本，不传时取当前编辑中的定义。「执行验证」按名称 + 版本运行已保存的版本，画布与它不同时会提示。通过 `workflowDef` 属性传入的定义（`workflowDefSaved` 不为 `false`）、`onSave` 成功后的定义会自动记为已保存；用其它方式加载服务端定义后调用它（`AiWorkflowIDE` 的 ref 同样提供）。 |
 
 ## 📄 从零新建工作流
 
@@ -599,10 +620,14 @@ import {
   UpstreamTaskInfo,
 
   // v1.0.0 新增：浏览器本地确定性沙箱引擎 API
-  executeLocalSandboxDryRun,
+  executeLocalSandboxDryRunAsync, // v1.3.1：真实执行 INLINE / JQ / SWITCH / DO_WHILE 等，推荐
+  executeLocalSandboxDryRun,      // 同步旧接口：不执行脚本，相关任务标为未执行
   buildDefaultWorkflowMockInput,
   generateDefaultTaskOutputPreview,
+  runJq,
+  createWorkerScriptEvaluator,
   SandboxDryRunOptions,
+  SandboxAsyncOptions,
   TaskMockOverride,
 } from '@yiyi_zhang/reactflow-ui';
 ```

@@ -6,12 +6,15 @@
  *           streaming messages, tool-call pipeline.
  */
 
+import { RotateCcw, X } from 'lucide-react';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import useWorkflowStore from '../../store/workflowStore';
 import { useIdeStores } from '../../store/ideStoresContext';
-import { AgentRunner } from '../../services/ai/agentRunner';
+import { AgentRunner, formatPlanForModel, formatClarificationAnswer } from '../../services/ai/agentRunner';
 import type { AgentRunnerOptions } from '../../services/ai/agentRunner';
 import type { WorkflowInstance } from '../../types/conductor';
+import type { ClarificationOption, RepairAction } from '../../store/aiStore';
+import { isRepairActionExecutable, type RepairCapabilities } from './repairActions';
 import PlanCard from './PlanCard';
 import RepairCard from './RepairCard';
 import ClarificationCard from './ClarificationCard';
@@ -25,6 +28,7 @@ import type { ExecutionActions } from '../../types/workflow';
 import type { AiEvent } from '../../types/aiEvents';
 import LibraryPanel from './LibraryPanel';
 import { useLibraryCatalogSnapshot } from '../../library/useLibraryCatalog';
+import { CmIcon } from '../icons/CmIcon';
 
 interface AiCommandCenterProps {
     systemPrompt?: string;
@@ -98,12 +102,12 @@ interface WorkflowTemplate {
 }
 
 const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
-    { icon: '📦', name: '订单处理', desc: '下单→支付→发货', prompt: '创建一个电商订单处理流程：下单确认、支付验证、库存扣减、发货通知' },
-    { icon: '👤', name: '员工审批', desc: '申请→审批→执行', prompt: '创建一个员工申请审批流程：提交申请、直属领导审批、HR审批、结果通知' },
-    { icon: '🚀', name: 'CI/CD', desc: '构建→测试→发布', prompt: '创建一个CI/CD部署流水线：代码检出、构建镜像、单元测试、推送镜像、部署发布' },
-    { icon: '📧', name: '消息通知', desc: '触发→处理→发送', prompt: '创建一个消息通知工作流：接收事件、处理数据、并行发送邮件和短信通知' },
-    { icon: '🔄', name: '数据同步', desc: '读取→转换→写入', prompt: '创建一个数据同步流程：从数据库读取数据、JQ转换格式、写入目标系统、发送完成通知' },
-    { icon: '🔍', name: 'AI 内容审核', desc: '提交→AI审→人工', prompt: '创建一个AI辅助内容审核流程：提交内容、AI初审打分、条件分支（分数低则人工复核）、发布或拒绝' },
+    { icon: 'package', name: '订单处理', desc: '下单→支付→发货', prompt: '创建一个电商订单处理流程：下单确认、支付验证、库存扣减、发货通知' },
+    { icon: 'user', name: '员工审批', desc: '申请→审批→执行', prompt: '创建一个员工申请审批流程：提交申请、直属领导审批、HR审批、结果通知' },
+    { icon: 'rocket', name: 'CI/CD', desc: '构建→测试→发布', prompt: '创建一个CI/CD部署流水线：代码检出、构建镜像、单元测试、推送镜像、部署发布' },
+    { icon: 'mail', name: '消息通知', desc: '触发→处理→发送', prompt: '创建一个消息通知工作流：接收事件、处理数据、并行发送邮件和短信通知' },
+    { icon: 'refresh', name: '数据同步', desc: '读取→转换→写入', prompt: '创建一个数据同步流程：从数据库读取数据、JQ转换格式、写入目标系统、发送完成通知' },
+    { icon: 'search', name: 'AI 内容审核', desc: '提交→AI审→人工', prompt: '创建一个AI辅助内容审核流程：提交内容、AI初审打分、条件分支（分数低则人工复核）、发布或拒绝' },
 ];
 
 // ─── Welcome chips logic ──────────────────────────────────────────────────────
@@ -279,7 +283,10 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
         synthesisPhase,
         workingDraft,
         durableCheckpoint,
+        pendingSend,
+        setPendingSend,
         retryInput,
+        retryModelText,
         setRetryInput,
         clearMessages,
         clearPlan,
@@ -293,6 +300,8 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
 
     const workflowDef = useWorkflowStore(s => s.workflowDef);
     const selectedTask = useWorkflowStore(s => s.selectedTask);
+    // 沙箱实例只在浏览器里，修复动作（重跑 / 跳过 / 重试）调宿主接口会找不到它
+    const isSandboxInstance = useWorkflowStore(s => s.workflowInstance?.isSandbox === true);
     const selectTaskAction = useWorkflowStore(s => s.selectTaskAction);
     const mode = useWorkflowStore(s => s.mode);
     const workflowInstance = useWorkflowStore(s => s.workflowInstance);
@@ -370,7 +379,8 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
         if (!plan) return;
         clearPlan();
         onAiEvent?.({ type: 'plan:executed', timestamp: Date.now() });
-        runner.send('请按照上述计划执行');
+        // The plan's steps live only in the PlanCard, not in the chat history — send them along.
+        runner.send(`执行方案：${plan.title}`, { modelText: formatPlanForModel(plan) });
     }, [clearPlan, runner, onAiEvent]);
 
     const handleCancelPlan = useCallback(() => {
@@ -395,8 +405,8 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                 const instance = await onPollExecution(wfId);
                 if (instance && REPAIR_TERMINAL_STATUSES.has(instance.status)) {
                     const outcome = instance.status === 'COMPLETED'
-                        ? `✓ ${actionLabel}成功，工作流已恢复正常执行。`
-                        : `✗ ${actionLabel}后仍未成功（状态：${instance.status}），可能需要进一步排查。`;
+                        ? `${actionLabel}成功，工作流已恢复正常执行。`
+                        : `${actionLabel}后仍未成功（状态：${instance.status}），可能需要进一步排查。`;
                     aiStore.getState().addMessage({ role: 'assistant', content: outcome });
                     return;
                 }
@@ -408,12 +418,31 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
         // silent rather than guessing at an outcome we don't actually know.
     }, [onPollExecution, aiStore]);
 
-    const handleRepairAction = useCallback((action: import('../../store/aiStore').RepairAction) => {
-        // RepairCard only calls this after the user's inline second-click confirmation —
+    const canEditForRepair = aiPermissions?.canEdit !== false;
+    // 沙箱实例只在浏览器里：重跑 / 跳过 / 重试要调宿主接口，对它不可用（修改定义仍可用）
+    const hostActions = isSandboxInstance ? undefined : executionActions;
+    const repairCapabilities: RepairCapabilities = {
+        onRerunFromTask: hostActions?.onRerunFromTask,
+        onSkipTask: hostActions?.onSkipTask,
+        onRetry: hostActions?.onRetry,
+        canEditDefinition: canEditForRepair,
+    };
+
+    const handleRepairAction = useCallback((action: RepairAction) => {
+        // Each action is judged by its own callback; a non-executable one does nothing and
+        // reports nothing (no repair:executed, no polling).
+        if (!isRepairActionExecutable(action, {
+            onRerunFromTask: useWorkflowStore.getState().workflowInstance?.isSandbox ? undefined : executionActions?.onRerunFromTask,
+            onSkipTask: useWorkflowStore.getState().workflowInstance?.isSandbox ? undefined : executionActions?.onSkipTask,
+            onRetry: useWorkflowStore.getState().workflowInstance?.isSandbox ? undefined : executionActions?.onRetry,
+            canEditDefinition: canEditForRepair,
+        })) return;
+        // RepairCard only calls runtime actions after the user's inline second-click confirmation —
         // record that confirmation distinctly from the dispatch below for a complete audit trail.
         onAiEvent?.({ type: 'repair:confirmed', timestamp: Date.now(), repairActionType: action.type });
         const instance = useWorkflowStore.getState().workflowInstance;
         const wfId = instance?.workflowId ?? '';
+        const diagnosis = aiStore.getState().pendingRepair?.diagnosis ?? '';
         switch (action.type) {
             case 'rerun_from':
                 executionActions?.onRerunFromTask?.(wfId, action.taskRef ?? '');
@@ -427,12 +456,19 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                 executionActions?.onRetry?.(wfId);
                 pollRepairOutcome(wfId, '重试整个工作流');
                 break;
-            default:
+            case 'modify_def': {
+                // Definition changes need the edit-mode tools: switch to edit mode and ask the AI
+                // for a reviewable proposal (nothing is applied until the user accepts it).
+                clearRepair();
+                useWorkflowStore.getState().setMode('edit');
+                const modelText = `请根据下面的故障诊断修改工作流定义，并生成变更方案供我确认：\n诊断：${diagnosis}\n修改建议：${action.label}${action.description ? `（${action.description}）` : ''}`;
+                runner.send(`按修复建议修改工作流：${action.label}`, { modelText });
                 break;
+            }
         }
         onAiEvent?.({ type: 'repair:executed', timestamp: Date.now(), repairActionType: action.type });
         clearRepair();
-    }, [executionActions, clearRepair, onAiEvent, pollRepairOutcome]);
+    }, [executionActions, clearRepair, onAiEvent, pollRepairOutcome, canEditForRepair, aiStore, runner]);
 
     const handleDismissRepair = useCallback(() => {
         clearRepair();
@@ -456,10 +492,12 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
     // Staleness: proposal was generated against an older version of the workflow
     const isProposalStale = !!(pendingProposal && pendingProposal.baselineHash !== JSON.stringify(workflowDef));
 
-    const handleClarificationSelect = useCallback((optionText: string) => {
+    const handleClarificationSelect = useCallback((option: ClarificationOption) => {
+        const clarification = aiStore.getState().pendingClarification;
         clearClarification();
-        runner.send(optionText);
-    }, [clearClarification, runner]);
+        // Send the question along with the answer — the label alone means nothing to the model.
+        runner.send(option.label, clarification ? { modelText: formatClarificationAnswer(clarification, option) } : {});
+    }, [clearClarification, runner, aiStore]);
 
     const handleClarificationCustom = useCallback(() => {
         clearClarification();
@@ -468,7 +506,8 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
 
     const handleUseWorkflow = useCallback((workflowName: string) => {
         clearRecommendation();
-        runner.send(`加载并使用工作流：${workflowName}`);
+        // Load the library definition straight into a reviewable proposal (no model round-trip).
+        void runner.useLibraryWorkflow(workflowName);
     }, [clearRecommendation, runner]);
 
     const handleModifyWorkflow = useCallback((workflowName: string) => {
@@ -510,7 +549,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                     role="tab"
                     aria-selected={activeTab === 'chat'}
                 >
-                    💬 对话
+                    <CmIcon name="message" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />对话
                 </button>
                 {hasLibrary && (
                     <button
@@ -519,7 +558,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                         role="tab"
                         aria-selected={activeTab === 'library'}
                     >
-                        📚 工作流库
+                        <CmIcon name="library" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />工作流库
                         <span className="ai-panel-tab-count">{libraryItems.length}</span>
                     </button>
                 )}
@@ -533,7 +572,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                 <>
                     <div className="ai-cc-header">
                         <div className="ai-cc-title">
-                            <span className="ai-cc-title-icon">✨</span>
+                            <span className="ai-cc-title-icon"><CmIcon name="sparkles" size={16} /></span>
                             AI 工作流助手
                             {workflowDef && (
                                 <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 400, marginLeft: 4 }}>
@@ -542,7 +581,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             )}
                         </div>
                         <div className="ai-cc-actions">
-                            {/* ▶ Run workflow button — only when workflow loaded and execution wired */}
+                            {/* Run workflow button — only when workflow loaded and execution wired */}
                             {workflowDef && onTriggerExecution && onPollExecution && !showRunCard && (
                                 <button
                                     className="ai-run-header-btn"
@@ -550,7 +589,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                     disabled={isStreaming}
                                     title="执行当前工作流"
                                 >
-                                    ▶ 执行
+                                    <CmIcon name="play" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />执行
                                 </button>
                             )}
                             {(onOpenCanvas || onCloseCanvas) && (
@@ -560,17 +599,17 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                     aria-label={canvasOpen ? '关闭画布' : '查看画布'}
                                     className={`ai-canvas-toggle-btn${canvasOpen ? ' active' : ''}`}
                                 >
-                                    🗺️
+                                    <CmIcon name="map" size={16} />
                                 </button>
                             )}
                             {showConfigButton && (
-                                <button onClick={onShowConfig} title="配置 AI 服务" aria-label="配置 AI 服务">⚙️</button>
+                                <button onClick={onShowConfig} title="配置 AI 服务" aria-label="配置 AI 服务"><CmIcon name="settings" size={16} /></button>
                             )}
                             <button
-                                onClick={() => { runner.abort(); clearMessages(); }}
+                                onClick={() => { runner.reset(); clearMessages(); }}
                                 title="清空对话"
                                 aria-label="清空对话"
-                            >🗑️</button>
+                            ><CmIcon name="trash" size={16} /></button>
                         </div>
                     </div>
 
@@ -578,7 +617,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                     {mode === 'run' && runtimeStatus !== 'none' && (
                         <div className={`ai-runtime-banner ai-runtime-banner-${runtimeStatus}`}>
                             <span className="ai-runtime-banner-icon">
-                                {runtimeStatus === 'failed' ? '🔴' : runtimeStatus === 'completed' ? '✅' : '🔵'}
+                                <CmIcon name={runtimeStatus === 'failed' ? 'x' : runtimeStatus === 'completed' ? 'approval' : 'activity'} size={14} />
                             </span>
                             <span className="ai-runtime-banner-text">
                                 {runtimeStatus === 'failed' && '工作流执行失败 — AI 可协助分析原因'}
@@ -592,7 +631,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                         {/* Permission restriction banner */}
                         {isRestricted && (
                             <div className="ai-permission-banner" role="alert">
-                                <span className="ai-permission-icon">🔒</span>
+                                <span className="ai-permission-icon"><CmIcon name="lock" size={16} /></span>
                                 <span>{restrictionMessage}</span>
                             </div>
                         )}
@@ -600,13 +639,13 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                         {/* A1: Onboarding card when no API key */}
                         {noApiKey && (
                             <div className="ai-onboarding-card">
-                                <div className="ai-onboarding-icon">🤖</div>
+                                <div className="ai-onboarding-icon"><CmIcon name="sparkles" size={16} /></div>
                                 <div className="ai-onboarding-title">配置 AI 服务，开始使用</div>
                                 <div className="ai-onboarding-desc">
                                     只需填写 API Key，即可用自然语言创建和编辑工作流。支持 OpenAI、Anthropic、DeepSeek、Groq 等主流服务。
                                 </div>
                                 <button className="ai-onboarding-btn" onClick={onShowConfig}>
-                                    ⚙️ 立即配置
+                                    <CmIcon name="settings" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />立即配置
                                 </button>
                             </div>
                         )}
@@ -636,7 +675,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                                             disabled={isStreaming}
                                                             title={t.prompt}
                                                         >
-                                                            <span className="ai-template-icon">{t.icon}</span>
+                                                            <span className="ai-template-icon"><CmIcon name={t.icon} size={18} /></span>
                                                             <span className="ai-template-name">{t.name}</span>
                                                             <span className="ai-template-desc">{t.desc}</span>
                                                         </button>
@@ -727,7 +766,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                         {pendingRepair && !isStreaming && (
                             <RepairCard
                                 repair={pendingRepair}
-                                canExecute={!!(executionActions?.onRerunFromTask || executionActions?.onSkipTask || executionActions?.onRetry)}
+                                capabilities={repairCapabilities}
                                 onExecuteAction={handleRepairAction}
                                 onDismiss={handleDismissRepair}
                             />
@@ -796,16 +835,19 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                         )}
 
                         {/* PI Durable Session Recovery Card: resume interrupted or failed multi-stage synthesis */}
-                        {durableCheckpoint && (durableCheckpoint.status === 'paused' || durableCheckpoint.status === 'failed') && !isStreaming && !pendingProposal && (
+                        {/* "running" while not streaming = interrupted (e.g. restored from a draft after reload) */}
+                        {durableCheckpoint && durableCheckpoint.status !== 'completed' && !isStreaming && (
                             <div className={`ai-checkpoint-card ${durableCheckpoint.status}`} role="region" aria-label="断点续跑恢复">
                                 <div className="ai-checkpoint-header">
                                     <span className="ai-checkpoint-icon">
-                                        {durableCheckpoint.status === 'failed' ? '⚡' : '⏸'}
+                                        <CmIcon name={durableCheckpoint.status === 'failed' ? 'zap' : 'pause'} size={14} />
                                     </span>
                                     <span className="ai-checkpoint-title">
                                         {durableCheckpoint.status === 'failed'
                                             ? '编排生成异常中断 · 已保存阶段断点'
-                                            : '编排生成已暂停 · 可从当前断点继续'}
+                                            : durableCheckpoint.status === 'running'
+                                                ? '编排生成被中断 · 可从当前断点继续'
+                                                : '编排生成已暂停 · 可从当前断点继续'}
                                     </span>
                                 </div>
                                 <div className="ai-checkpoint-meta">
@@ -825,13 +867,45 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                                 : ''}
                                         </span>
                                     )}
+                                    {durableCheckpoint.lastError && (
+                                        <span>原因：{durableCheckpoint.lastError}</span>
+                                    )}
                                 </div>
+                                {/* A18：断点还在时用户又发了消息：先问清楚，不静默丢弃断点 */}
+                                {pendingSend && (
+                                    <div className="ai-checkpoint-pending" role="status">
+                                        <span>
+                                            「{pendingSend.text.length > 40 ? `${pendingSend.text.slice(0, 40)}…` : pendingSend.text}」还没有发送：上次的生成没完成，发送新消息会放弃这个断点。
+                                        </span>
+                                        <div className="ai-checkpoint-actions">
+                                            <button
+                                                className="ai-checkpoint-btn resume"
+                                                onClick={() => { void runner.resume(pendingSend.text); }}
+                                            >
+                                                <CmIcon name="play" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />继续上次（把这条作为补充要求）
+                                            </button>
+                                            <button
+                                                className="ai-checkpoint-btn discard"
+                                                onClick={() => { void runner.send(pendingSend.text, { modelText: pendingSend.modelText, discardCheckpoint: true }); }}
+                                            >
+                                                放弃断点并发送
+                                            </button>
+                                            <button
+                                                className="ai-checkpoint-btn discard"
+                                                onClick={() => setPendingSend(null)}
+                                            >
+                                                暂不发送
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                                {!pendingSend && (
                                 <div className="ai-checkpoint-actions">
                                     <button
                                         className="ai-checkpoint-btn resume"
                                         onClick={() => runner.resume()}
                                     >
-                                        ▶ 从断点继续生成
+                                        <CmIcon name="play" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />从断点继续生成
                                     </button>
                                     {durableCheckpoint.workingDraft && Array.isArray(durableCheckpoint.workingDraft.tasks) && durableCheckpoint.workingDraft.tasks.length > 0 && (
                                         <button
@@ -839,16 +913,17 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                             onClick={() => runner.commitDraftNow()}
                                             title="对当前已生成的草稿立即执行语义校验并生成变更方案"
                                         >
-                                            ✓ 校验并采用当前草稿
+                                            <CmIcon name="approval" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />校验并采用当前草稿
                                         </button>
                                     )}
                                     <button
                                         className="ai-checkpoint-btn discard"
                                         onClick={() => clearCheckpoint()}
                                     >
-                                        ✕ 放弃断点
+                                        <X size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />放弃断点
                                     </button>
                                 </div>
+                                )}
                             </div>
                         )}
 
@@ -859,11 +934,13 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                     className="ai-retry-btn"
                                     onClick={() => {
                                         const t = retryInput;
+                                        const modelText = retryModelText ?? undefined;
                                         setRetryInput(null);
-                                        runner.send(t);
+                                        // A19：聊天里显示原来的文本，模型收到原来的模型文本
+                                        runner.send(t, modelText ? { modelText } : {});
                                     }}
                                 >
-                                    ↺ 重试上一条消息
+                                    <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />重试上一条消息
                                 </button>
                             </div>
                         )}
@@ -875,7 +952,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                     {undoStack.length > 0 && !isStreaming && !pendingProposal && (
                         <div className="ai-undo-row">
                             <button className="ai-undo-btn" onClick={handleUndo} title="撤销最近一次 AI 变更，恢复到变更前的状态">
-                                ↩ 撤销上次 AI 变更
+                                <CmIcon name="undo" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />撤销上次 AI 变更
                                 <span className="ai-undo-depth">{undoStack.length}</span>
                             </button>
                         </div>
@@ -895,7 +972,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                     title="取消选中"
                                     aria-label="取消选中节点"
                                 >
-                                    ×
+                                    <X size={12} strokeWidth={1.75} aria-hidden="true" />
                                 </button>
                             </div>
                             <div className="ai-node-context-chips">
@@ -905,7 +982,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                         className="ai-node-context-chip error-fix"
                                         onClick={() => handleChipClick(`修复「${selectedTask.taskReferenceName}」的 ${selectedTaskErrors.length} 个校验错误`)}
                                     >
-                                        🔧 修复 {selectedTaskErrors.length} 个校验错误
+                                        <CmIcon name="wrench" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />修复 {selectedTaskErrors.length} 个校验错误
                                     </button>
                                 )}
                                 {buildNodeChips(
@@ -943,9 +1020,9 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                 rows={1}
                             />
                             {isStreaming ? (
-                                <button className="ai-cc-send-btn stop" onClick={handleStop} title="停止" aria-label="停止生成">⏹</button>
+                                <button className="ai-cc-send-btn stop" onClick={handleStop} title="停止" aria-label="停止生成"><CmIcon name="stop" size={16} /></button>
                             ) : (
-                                <button className="ai-cc-send-btn" onClick={handleSend} title="发送（Enter）" aria-label="发送消息">🚀</button>
+                                <button className="ai-cc-send-btn" onClick={handleSend} title="发送（Enter）" aria-label="发送消息"><CmIcon name="send" size={16} /></button>
                             )}
                         </div>
                     </div>

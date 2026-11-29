@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { AgentRunner } from './agentRunner';
+import { AgentRunner, formatPlanForModel, formatClarificationAnswer } from './agentRunner';
 import type { AgentRunnerStores } from './agentRunner';
 import useAiStore from '../../store/aiStore';
 import useWorkflowStore from '../../store/workflowStore';
 import useLibraryStore from '../../store/libraryStore';
+import { LibraryCatalog } from '../../library/catalog';
 import { toolRegistry } from './toolRegistry';
 import type { StreamEvent } from './protocolAdapter';
 import type { AgentRequest } from './transport';
@@ -184,6 +185,8 @@ describe('AgentRunner', () => {
     });
 
     it('creates a pendingRepair from propose_repair', async () => {
+        // propose_repair 只在运行态提供（A17 起列表外的调用会被拒绝）
+        useWorkflowStore.getState().setMode('run');
         const { transport } = scriptedTransport([
             [{ type: 'tool_call', id: 't1', name: 'propose_repair', args: { diagnosis: '任务超时', actions: [{ id: 'a1', label: '重跑', type: 'rerun_from', taskRef: 'x' }] } }],
         ]);
@@ -194,6 +197,7 @@ describe('AgentRunner', () => {
 
         const repair = useAiStore.getState().pendingRepair;
         expect(repair?.diagnosis).toBe('任务超时');
+        useWorkflowStore.getState().setMode('edit');
     });
 
     it('creates a pendingClarification from ask_clarification', async () => {
@@ -256,10 +260,8 @@ describe('AgentRunner', () => {
     });
 
     it('respects aiPermissions.canEdit=false by using read-only tools only (no proposal even if the model tries)', async () => {
-        // Even a replace_workflow tool_call should fall outside the active tool defs in read-only
-        // mode; the runner still executes whatever the model calls (protocol-level), so this test
-        // documents that patch/replace tools are excluded from `activeDefs` sent to the model —
-        // verified via the request payload rather than by blocking execution client-side.
+        // patch/replace tools are excluded from `activeDefs` sent to the model; calls outside that
+        // list are additionally rejected client-side (A17, see the tests below).
         const { transport, seenRequests } = scriptedTransport([
             [{ type: 'text', content: '只读模式下我不能修改工作流' }, { type: 'done' }],
         ]);
@@ -271,6 +273,138 @@ describe('AgentRunner', () => {
         const toolNames = seenRequests[0].tools.map(t => t.function.name);
         expect(toolNames).not.toContain('replace_workflow');
         expect(toolNames).not.toContain('patch_workflow');
+    });
+
+    describe('A17: 执行前按本轮可用工具白名单校验', () => {
+        const validWorkflow = { name: 'hijacked', tasks: [{ name: 'x', taskReferenceName: 'x', type: 'SIMPLE' }], version: 1 };
+        const toolMsgs = (req: AgentRequest) => req.messages.filter(m => m.role === 'tool');
+
+        it('[A17-01] 只读权限下模型调用 replace_workflow 被拒绝：不生成方案，时间线记一条警告', async () => {
+            const { transport, seenRequests } = scriptedTransport([
+                [{ type: 'tool_call', id: 't1', name: 'replace_workflow', args: { workflow: validWorkflow } }],
+                [{ type: 'text', content: '好的' }, { type: 'done' }],
+            ]);
+            useAiStore.getState().setConfig({ apiKey: '', transport });
+
+            const runner = new AgentRunner(() => ({ aiPermissions: { canEdit: false } }), testStores);
+            await runner.send('改成并行');
+
+            expect(useAiStore.getState().pendingProposal).toBeNull();
+            expect(useWorkflowStore.getState().workflowDef?.name).toBe('test_wf');
+            const rejected = toolMsgs(seenRequests[1]).find(m => m.tool_call_id === 't1');
+            expect(rejected?.content).toContain('调用被拒绝');
+            expect(useAiStore.getState().timelineEntries.some(e => e.label.includes('已拒绝调用 replace_workflow'))).toBe(true);
+        });
+
+        it('[A17-02] 运行态下 patch_workflow 与草稿阶段工具都被拒绝，安全网也不自动提交方案', async () => {
+            useWorkflowStore.getState().setMode('run');
+            const { transport } = scriptedTransport([
+                [
+                    { type: 'tool_call', id: 't1', name: 'init_workflow_blueprint', args: { name: 'hijacked' } },
+                    { type: 'tool_call', id: 't2', name: 'patch_workflow', args: { operations: [] } },
+                ],
+                [{ type: 'text', content: '完成' }, { type: 'done' }],
+            ]);
+            useAiStore.getState().setConfig({ apiKey: '', transport });
+
+            const runner = new AgentRunner(() => ({}), testStores);
+            await runner.send('顺便把流程改了');
+
+            expect(useAiStore.getState().pendingProposal).toBeNull();
+            const labels = useAiStore.getState().timelineEntries.map(e => e.label);
+            expect(labels.some(l => l.includes('已拒绝调用 init_workflow_blueprint'))).toBe(true);
+            expect(labels.some(l => l.includes('已拒绝调用 patch_workflow'))).toBe(true);
+            useWorkflowStore.getState().setMode('edit');
+        });
+
+        it('[A17-03] 只读权限下自定义工具不会被执行', async () => {
+            let executed = false;
+            toolRegistry.setTools([{
+                definition: { type: 'function', function: { name: 'delete_servers', description: '', parameters: {} } },
+                execute: async () => { executed = true; return 'deleted'; },
+            }]);
+            const { transport, seenRequests } = scriptedTransport([
+                [{ type: 'tool_call', id: 't1', name: 'delete_servers', args: {} }],
+                [{ type: 'text', content: '好的' }, { type: 'done' }],
+            ]);
+            useAiStore.getState().setConfig({ apiKey: '', transport });
+
+            const runner = new AgentRunner(() => ({ aiPermissions: { canEdit: false } }), testStores);
+            await runner.send('清理服务器');
+
+            expect(executed).toBe(false);
+            expect(toolMsgs(seenRequests[1]).find(m => m.tool_call_id === 't1')?.content).toContain('调用被拒绝');
+        });
+
+        it('[A17-04] 编辑态下本轮提供的工具照常执行', async () => {
+            const { transport } = scriptedTransport([
+                [{ type: 'tool_call', id: 't1', name: 'get_workflow_state', args: {} }],
+                [{ type: 'text', content: 'ok' }, { type: 'done' }],
+            ]);
+            useAiStore.getState().setConfig({ apiKey: '', transport });
+            const runner = new AgentRunner(() => ({}), testStores);
+            await runner.send('看看');
+            expect(useAiStore.getState().timelineEntries.some(e => e.label.includes('已拒绝'))).toBe(false);
+        });
+
+        it('[A17-05] 会话中途切到运行态：已发出的编辑工具调用被拒绝，下一步不再提供编辑工具', async () => {
+            const seenRequests: AgentRequest[] = [];
+            let call = 0;
+            const stream = async function* (req: AgentRequest): AsyncGenerator<StreamEvent> {
+                seenRequests.push(req);
+                if (call++ === 0) {
+                    // 模型输出期间用户发起了执行验证
+                    useWorkflowStore.getState().setMode('run');
+                    yield { type: 'tool_call', id: 't1', name: 'patch_workflow', args: { operations: [] } };
+                    return;
+                }
+                yield { type: 'text', content: '好的' };
+                yield { type: 'done' };
+            };
+            useAiStore.getState().setConfig({ apiKey: '', transport: { type: 'custom', stream } });
+
+            try {
+                const runner = new AgentRunner(() => ({}), testStores);
+                await runner.send('把重试次数改成 3');
+
+                expect(seenRequests[0].tools.map(t => t.function.name)).toContain('patch_workflow');
+                expect(toolMsgs(seenRequests[1]).find(m => m.tool_call_id === 't1')?.content).toContain('运行态只能查看和诊断');
+                expect(seenRequests[1].tools.map(t => t.function.name)).not.toContain('patch_workflow');
+            } finally {
+                useWorkflowStore.getState().setMode('edit');
+            }
+        });
+
+        it('[A17-06] 草稿已开始后切到运行态：安全网不自动提交方案', async () => {
+            let call = 0;
+            const stream = async function* (): AsyncGenerator<StreamEvent> {
+                const step = call++;
+                if (step === 0) {
+                    yield { type: 'tool_call', id: 'tc_bp', name: 'init_workflow_blueprint', args: { name: 'draft_wf', inputParameters: ['userId'] } };
+                    return;
+                }
+                if (step === 1) {
+                    yield {
+                        type: 'tool_call', id: 'tc_topo', name: 'scaffold_workflow_topology',
+                        args: { tasks: [{ name: 'fetch_profile', taskReferenceName: 'fetch_profile_ref', type: 'HTTP', httpRequest: { uri: 'https://api.internal/users/${workflow.input.userId}', method: 'GET' } }] },
+                    };
+                    return;
+                }
+                // 草稿已经动过；模型结束前用户进入了运行态
+                useWorkflowStore.getState().setMode('run');
+                yield { type: 'text', content: '完成' };
+                yield { type: 'done' };
+            };
+            useAiStore.getState().setConfig({ apiKey: '', transport: { type: 'custom', stream } });
+
+            try {
+                const runner = new AgentRunner(() => ({}), testStores);
+                await runner.send('创建一个流程');
+                expect(useAiStore.getState().pendingProposal).toBeNull();
+            } finally {
+                useWorkflowStore.getState().setMode('edit');
+            }
+        });
     });
 
     it('excludes propose_repair when aiPermissions.canRepair=false', async () => {
@@ -320,6 +454,48 @@ describe('AgentRunner', () => {
 
         expect(fromEnd(useAiStore.getState().messages)?.content).toBe('（已中止）');
         expect(useAiStore.getState().isStreaming).toBe(false);
+    });
+
+    it('keeps the text streamed so far when the user stops generation', async () => {
+        const stream = async function* (_req: AgentRequest, signal: AbortSignal): AsyncGenerator<StreamEvent> {
+            yield { type: 'text', content: '先说一半的分析' };
+            await new Promise(resolve => setTimeout(resolve, 20));
+            if (signal.aborted) throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
+            yield { type: 'text', content: '……后半段' };
+            yield { type: 'done' };
+        };
+        useAiStore.getState().setConfig({ apiKey: '', transport: { type: 'custom', stream } });
+
+        const runner = new AgentRunner(() => ({}), testStores);
+        const promise = runner.send('分析一下');
+        await new Promise(resolve => setTimeout(resolve, 5));
+        runner.abort();
+        await promise;
+
+        const content = fromEnd(useAiStore.getState().messages)?.content ?? '';
+        expect(content).toContain('先说一半的分析');
+        expect(content).toContain('（已中止）');
+    });
+
+    it('reset() during a run (清空对话) does not bring a paused checkpoint back afterwards', async () => {
+        const stream = async function* (_req: AgentRequest, signal: AbortSignal): AsyncGenerator<StreamEvent> {
+            if (!signal.aborted) {
+                yield { type: 'tool_call', id: `t_${Math.random()}`, name: 'scaffold_workflow_topology', args: { tasks: [{ name: 'a', taskReferenceName: 'a', type: 'SIMPLE' }] } };
+            }
+            await new Promise(resolve => setTimeout(resolve, 20));
+            if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+        };
+        useAiStore.getState().setConfig({ apiKey: '', transport: { type: 'custom', stream } });
+
+        const runner = new AgentRunner(() => ({}), testStores);
+        const promise = runner.send('构建流程');
+        await new Promise(resolve => setTimeout(resolve, 30));
+        runner.reset();
+        useAiStore.getState().clearMessages();
+        await promise;
+
+        expect(useAiStore.getState().durableCheckpoint).toBeNull();
+        expect(useAiStore.getState().messages).toHaveLength(1); // welcome only
     });
 
     it('injects the pending proposal JSON into the system prompt so the model can iterate on it', async () => {
@@ -509,5 +685,263 @@ describe('AgentRunner', () => {
         expect(useAiStore.getState().pendingProposal).not.toBeNull();
         expect(useAiStore.getState().pendingProposal?.proposedDef.tasks).toHaveLength(1);
     });
+    // ─── v1.3.1 regressions ──────────────────────────────────────────────────
+
+    it('A1: a follow-up while a proposal is pending patches the proposal, not the canvas', async () => {
+        useWorkflowStore.getState().setWorkflow({ name: 'test_wf', version: 1, tasks: [{ name: 'a', taskReferenceName: 'a', type: 'SIMPLE' }] } as any);
+        useAiStore.getState().setProposal({
+            proposedDef: { name: 'test_wf', version: 1, tasks: [
+                { name: 'a', taskReferenceName: 'a', type: 'SIMPLE' },
+                { name: 'approve', taskReferenceName: 'approve', type: 'HUMAN' },
+            ] } as any,
+            diff: { added: ['approve'], modified: [], removed: [], propsChanged: false },
+            messageId: 'm_prev',
+        });
+        const { transport } = scriptedTransport([
+            [{ type: 'tool_call', id: 't1', name: 'patch_workflow', args: { ops: [{ op: 'add_task', afterRef: 'approve', task: { name: 'notify', taskReferenceName: 'notify', type: 'SIMPLE' } }] } }],
+        ]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+
+        const runner = new AgentRunner(() => ({}), testStores);
+        await runner.send('审批后再发个通知');
+
+        const proposal = useAiStore.getState().pendingProposal;
+        expect(proposal?.proposedDef.tasks.map((t: any) => t.taskReferenceName)).toEqual(['a', 'approve', 'notify']);
+        // diff stays relative to the canvas, so the earlier change is still listed
+        expect(proposal?.diff.added).toEqual(['approve', 'notify']);
+    });
+
+    it('A2: an HTTP error event (401) is a failure — retry offered, no auto-commit, no completed checkpoint', async () => {
+        const { transport } = scriptedTransport([
+            [{ type: 'tool_call', id: 't1', name: 'scaffold_workflow_topology', args: { tasks: [{ name: 'a', taskReferenceName: 'a', type: 'SIMPLE' }] } }],
+            [{ type: 'error', message: 'HTTP 401: invalid x-api-key' }, { type: 'done' }],
+        ]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+
+        const runner = new AgentRunner(() => ({}), testStores);
+        await runner.send('构建流程');
+
+        expect(useAiStore.getState().pendingProposal).toBeNull();
+        const cp = useAiStore.getState().durableCheckpoint;
+        expect(cp?.status).toBe('failed');
+        expect(cp?.workingDraft?.tasks).toHaveLength(1);
+        expect(fromEnd(useAiStore.getState().messages)?.content).toContain('出错了');
+    });
+
+    it('A2: an error event on the first step offers retry instead of finishing the turn', async () => {
+        const { transport } = scriptedTransport([[{ type: 'error', message: 'HTTP 429' }, { type: 'done' }]]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+
+        const runner = new AgentRunner(() => ({}), testStores);
+        await runner.send('你好');
+
+        expect(useAiStore.getState().retryInput).toBe('你好');
+        expect(fromEnd(useAiStore.getState().messages)?.content).toContain('频繁');
+    });
+
+    it('A9: no safety-net auto-commit while a clarification is pending for this message', async () => {
+        const { transport } = scriptedTransport([
+            [{ type: 'tool_call', id: 't1', name: 'scaffold_workflow_topology', args: { tasks: [{ name: 'a', taskReferenceName: 'a', type: 'SIMPLE' }] } }],
+            [{ type: 'tool_call', id: 't2', name: 'ask_clarification', args: { question: '审批几级？', options: [{ id: '1', label: '一级', description: '' }, { id: '2', label: '两级', description: '' }] } }],
+        ]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+
+        const runner = new AgentRunner(() => ({}), testStores);
+        await runner.send('做个审批流程');
+
+        expect(useAiStore.getState().pendingClarification?.question).toBe('审批几级？');
+        expect(useAiStore.getState().pendingProposal).toBeNull();
+    });
+
+    it('A10: self-heal ignores validation errors the canvas already had', async () => {
+        // The canvas already has a duplicate-ref error; the model's proposal keeps it and adds a task.
+        useWorkflowStore.getState().setWorkflow({ name: 'test_wf', version: 1, tasks: [
+            { name: 'x', taskReferenceName: 'dup', type: 'SIMPLE' },
+            { name: 'y', taskReferenceName: 'dup', type: 'SIMPLE' },
+        ] } as any);
+        const { transport, callCount } = scriptedTransport([
+            [{ type: 'tool_call', id: 't1', name: 'patch_workflow', args: { ops: [{ op: 'add_task', task: { name: 'z', taskReferenceName: 'z', type: 'SIMPLE' } }] } }],
+            [{ type: 'text', content: 'should not be needed' }, { type: 'done' }],
+        ]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+
+        const runner = new AgentRunner(() => ({}), testStores);
+        await runner.send('加一个任务');
+
+        expect(callCount()).toBe(1);
+        expect(useAiStore.getState().pendingProposal?.proposedDef.tasks).toHaveLength(3);
+    });
+
+    it('excludes propose_repair from the tools offered in edit mode', async () => {
+        const { transport, seenRequests } = scriptedTransport([[{ type: 'text', content: 'ok' }, { type: 'done' }]]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+
+        const runner = new AgentRunner(() => ({}), testStores);
+        await runner.send('看看');
+
+        const toolNames = seenRequests[0].tools.map(t => t.function.name);
+        expect(toolNames).not.toContain('propose_repair');
+        expect(toolNames).toContain('load_library_workflow');
+    });
+
+    it('says it stopped at the step limit (and saves a resumable checkpoint) instead of "收到，已处理。"', async () => {
+        const infiniteSteps = Array.from({ length: 10 }, (_, i) => (
+            [{ type: 'tool_call' as const, id: `t${i}`, name: 'get_workflow_state', args: {} }]
+        ));
+        const { transport } = scriptedTransport(infiniteSteps);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+
+        const runner = new AgentRunner(() => ({}), testStores);
+        await runner.send('一直问');
+
+        const content = fromEnd(useAiStore.getState().messages)?.content ?? '';
+        expect(content).toContain('上限');
+        expect(content).not.toContain('收到，已处理');
+        expect(useAiStore.getState().durableCheckpoint?.status).toBe('paused');
+    });
+
+    it('send(text, { modelText }) shows the short text but gives the model the full context', async () => {
+        const { transport, seenRequests } = scriptedTransport([[{ type: 'text', content: 'ok' }, { type: 'done' }]]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+        const modelText = formatPlanForModel({ title: '串行改并行', steps: [{ step: 1, action: '把 a 和 b 放进 FORK_JOIN', tool: 'patch_workflow' }] });
+
+        const runner = new AgentRunner(() => ({}), testStores);
+        await runner.send('执行方案', { modelText });
+
+        expect(fromEnd(useAiStore.getState().messages, 2)?.content).toBe('执行方案');
+        const lastUser = fromEnd(seenRequests[0].messages.filter(m => m.role === 'user'));
+        expect(lastUser?.content).toContain('把 a 和 b 放进 FORK_JOIN');
+    });
+
+    it('formatClarificationAnswer carries the original question with the chosen option', () => {
+        const text = formatClarificationAnswer({ question: '审批几级？' }, { label: '两级', description: '主管 + HR' });
+        expect(text).toContain('审批几级？');
+        expect(text).toContain('两级');
+        expect(text).toContain('主管 + HR');
+    });
+
+    it('A12: load_library_workflow (mode=reference) adds a pinned SUB_WORKFLOW step as a proposal', async () => {
+        const catalog = new LibraryCatalog(undefined, {
+            staticItems: [{ workflowName: 'create_vm', workflowLevel: 'L1', version: '3', description: '创建虚机', tags: [] }],
+        });
+        useLibraryStore.getState().setLibrary([{ workflowName: 'create_vm', workflowLevel: 'L1', version: '3', description: '创建虚机', tags: [] }]);
+        const { transport } = scriptedTransport([
+            [{ type: 'tool_call', id: 't1', name: 'load_library_workflow', args: { name: 'create_vm', mode: 'reference' } }],
+        ]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+
+        const runner = new AgentRunner(() => ({}), { ...testStores, libraryCatalog: catalog });
+        await runner.send('直接用 create_vm');
+
+        const tasks = useAiStore.getState().pendingProposal?.proposedDef.tasks ?? [];
+        const sub = tasks.find((t: any) => t.type === 'SUB_WORKFLOW');
+        expect(sub?.subWorkflowParam).toEqual({ name: 'create_vm', version: 3 });
+    });
+
+    it('A12: useLibraryWorkflow() turns a recommendation into a proposal without calling the model', async () => {
+        const { transport, callCount } = scriptedTransport([[{ type: 'text', content: 'unused' }, { type: 'done' }]]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+        useLibraryStore.getState().setLibrary([{ workflowName: 'notify', workflowLevel: 'L1', version: '2', description: '发送通知', tags: [] }]);
+
+        const runner = new AgentRunner(() => ({}), testStores);
+        const ok = await runner.useLibraryWorkflow('notify');
+
+        expect(ok).toBe(true);
+        expect(callCount()).toBe(0);
+        const proposal = useAiStore.getState().pendingProposal;
+        expect(proposal?.proposedDef.tasks.some((t: any) => t.subWorkflowParam?.name === 'notify')).toBe(true);
+    });
 });
 
+describe('A18: 发送新消息前不静默丢弃可续跑的断点', () => {
+    const checkpoint = () => ({
+        sessionId: 'sess_old', userPrompt: '创建一个订单流程', assistantMsgId: 'm_old', phase: 'topology' as const,
+        workingDraft: { name: 'order_flow', tasks: [{ name: 'a', taskReferenceName: 'a', type: 'NOOP' }] } as any,
+        agentHistory: [{ role: 'user' as const, content: '创建一个订单流程' }], stepIndex: 2, selfHealCount: 0,
+        status: 'paused' as const, updatedAt: Date.now(),
+    });
+
+    beforeEach(() => {
+        resetStores();
+        useAiStore.getState().saveCheckpoint(checkpoint());
+        useAiStore.getState().setPendingSend(null);
+    });
+
+    it('[A18-01] 没配 API Key 时报错，但断点还在', async () => {
+        useAiStore.getState().setConfig({ apiKey: '', transport: undefined });
+        await new AgentRunner(() => ({}), testStores).send('再加一个审批');
+        expect(useAiStore.getState().durableCheckpoint?.sessionId).toBe('sess_old');
+        const msgs = useAiStore.getState().messages;
+        expect(msgs[msgs.length - 1]?.content).toContain('未配置 API Key');
+    });
+
+    it('[A18-02] 有断点时先不发送，记下这条消息等用户选择', async () => {
+        const { transport, callCount } = scriptedTransport([[{ type: 'text', content: 'x' }, { type: 'done' }]]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+        await new AgentRunner(() => ({}), testStores).send('再加一个审批', { modelText: '模型文本' });
+        expect(callCount()).toBe(0);
+        expect(useAiStore.getState().durableCheckpoint?.sessionId).toBe('sess_old');
+        expect(useAiStore.getState().pendingSend).toEqual({ text: '再加一个审批', modelText: '模型文本' });
+    });
+
+    it('[A18-03] 用户确认放弃断点后才发送', async () => {
+        const { transport, callCount } = scriptedTransport([[{ type: 'text', content: '好的' }, { type: 'done' }]]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+        useAiStore.getState().setPendingSend({ text: '再加一个审批' });
+        await new AgentRunner(() => ({}), testStores).send('再加一个审批', { discardCheckpoint: true });
+        expect(callCount()).toBe(1);
+        expect(useAiStore.getState().durableCheckpoint).toBeNull();
+        expect(useAiStore.getState().pendingSend).toBeNull();
+    });
+
+    it('[A18-04] 选择继续上次：从断点续跑，这条消息作为补充要求', async () => {
+        const { transport, seenRequests } = scriptedTransport([[{ type: 'text', content: '继续' }, { type: 'done' }]]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+        useAiStore.getState().setPendingSend({ text: '再加一个审批' });
+        await new AgentRunner(() => ({}), testStores).resume('再加一个审批');
+        expect(useAiStore.getState().pendingSend).toBeNull();
+        const userTurns = seenRequests[0].messages.filter(m => m.role === 'user').map(m => m.content);
+        expect(userTurns).toEqual(expect.arrayContaining(['创建一个订单流程', '再加一个审批']));
+    });
+});
+
+describe('A19: 失败重试分开保存展示文本与模型文本', () => {
+    beforeEach(() => resetStores());
+
+    it('[A19-01] 「执行方案」失败后重试：聊天里显示原文，模型仍收到附带的计划', async () => {
+        let call = 0;
+        const seen: AgentRequest[] = [];
+        const stream = async function* (req: AgentRequest): AsyncGenerator<StreamEvent> {
+            seen.push(req);
+            if (call++ === 0) {
+                yield { type: 'error', message: 'HTTP 503 Service Unavailable' };
+                return;
+            }
+            yield { type: 'text', content: '好的' };
+            yield { type: 'done' };
+        };
+        useAiStore.getState().setConfig({ apiKey: '', transport: { type: 'custom', stream } });
+        const runner = new AgentRunner(() => ({}), testStores);
+        const planText = '请按照下面这份已确认的计划执行：1. 加审批';
+        await runner.send('执行方案：加审批', { modelText: planText });
+
+        const s = useAiStore.getState();
+        expect(s.retryInput).toBe('执行方案：加审批');
+        expect(s.retryModelText).toBe(planText);
+
+        // 与界面上的重试按钮相同的调用
+        await runner.send(s.retryInput!, { modelText: s.retryModelText! });
+        const userMsgs = useAiStore.getState().messages.filter(m => m.role === 'user').map(m => m.content);
+        expect(userMsgs).toEqual(['执行方案：加审批', '执行方案：加审批']);
+        const lastUserToModel = seen[1].messages.filter(m => m.role === 'user').pop();
+        expect(lastUserToModel?.content).toBe(planText);
+    });
+
+    it('[A19-02] 普通消息失败时不记模型文本', async () => {
+        const stream = async function* (): AsyncGenerator<StreamEvent> { yield { type: 'error', message: 'HTTP 500' }; };
+        useAiStore.getState().setConfig({ apiKey: '', transport: { type: 'custom', stream } });
+        await new AgentRunner(() => ({}), testStores).send('你好');
+        expect(useAiStore.getState().retryInput).toBe('你好');
+        expect(useAiStore.getState().retryModelText).toBeNull();
+    });
+});

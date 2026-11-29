@@ -134,18 +134,20 @@ export default function AiApp() {
 
 ```tsx
 import {
-  executeLocalSandboxDryRun,
+  executeLocalSandboxDryRunAsync,
   buildDataFlowGraph,
   getCompletionItems,
 } from '@yiyi_zhang/reactflow-ui';
 
-// 1. 0ms 浏览器本地确定性沙箱试跑（支持自定义入参与故障注入）
-const { instance } = executeLocalSandboxDryRun(workflowDef, {
+// 1. 浏览器本地沙箱试跑：INLINE / JQ / SWITCH / DO_WHILE 等真实执行（脚本在隔离的 Web Worker 中运行），
+//    HTTP 等调用外部系统的任务返回模拟数据，可按任务覆盖输出或注入故障
+const instance = await executeLocalSandboxDryRunAsync(workflowDef, {
   workflowInput: { orderId: 'ORD-2026', vipLevel: 3 },
-  taskOverrides: {
-    charge_card: { status: 'FAILED', errorMessage: '模拟支付网关 502 超时' },
+  taskMocks: {
+    charge_card_ref: { status: 'FAILED', reasonForIncompletion: '模拟支付网关 502 超时' },
   },
 });
+// 每个任务的 sandboxExecution 说明它是 'executed' / 'mocked' / 'not_executed'
 
 // 2. 构建工作流全局数据血缘图谱
 const lineageGraph = buildDataFlowGraph(workflowDef);
@@ -210,7 +212,7 @@ src/
 
 ## 📚 文档导航
 
-- **[🚀 v1.0.0 产品发布宣传首页 (Product Launch Showcase)](./docs/product-launch-v1.0.0.html)** — 100% 单文件零依赖 HTML，含首屏 Before/After 耗时对比、一行命令极速体验、可拖动双滑块团队 ROI 收益计算器与交互式沙箱演练
+- **[v1.0.0 产品发布宣传页](./v1-0.html)** — 首屏 Before/After 耗时对比、一行命令极速体验、团队 ROI 收益计算器与交互式沙箱演练。最新版本见首页 `index.html`。
 - **[集成指南 (INTEGRATION.md)](./INTEGRATION.md)** — Props 详解、运行态接入、AI 代理配置、W-LSP 与沙箱 API
 - **[版本更新日志 (CHANGELOG.md)](./CHANGELOG.md)** — `v1.0.0` 及历次版本完整变更记录
 - **[发展路线图 (ROADMAP.md)](./ROADMAP.md)** — 演进里程碑与未来规划

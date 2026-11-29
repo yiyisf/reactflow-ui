@@ -163,8 +163,13 @@ interface AiState {
     pendingAutoSend: string | null;
     /** Current in-flight step label (e.g. "正在搜索工作流库…"), set by AgentRunner */
     toolStatus: string;
-    /** Last message that failed to send, offered back via a retry button */
+    /** Last message that failed to send, offered back via a retry button (the text the user saw) */
     retryInput: string | null;
+    /**
+     * A19：失败那条消息发给模型的文本（与展示文本不同时才有值，如「执行方案」附带的计划）。
+     * 重试时与 retryInput 一起带上：聊天里显示 retryInput，模型收到这一段。
+     */
+    retryModelText: string | null;
     /**
      * Append-only log of completed steps for the current agent turn (M2.2 AgentTimeline).
      * Cleared at the start of each `send()`. Self-heal retries log their own entry so
@@ -177,6 +182,11 @@ interface AiState {
     workingDraft: WorkflowDef | null;
     /** PI-style durable session checkpoint for pause/resume/fault-recovery */
     durableCheckpoint: DurableSessionCheckpoint | null;
+    /**
+     * A18：有未完成的断点时用户又发了一条消息。先不发送，等用户选「继续上次」还是「放弃断点并发送」，
+     * 避免可续跑的断点被静默丢弃。
+     */
+    pendingSend: { text: string; modelText?: string } | null;
 }
 
 export interface TimelineEntry {
@@ -227,12 +237,14 @@ interface AiActions {
         durableCheckpoint?: DurableSessionCheckpoint | null,
     ) => void;
     setToolStatus: (status: string) => void;
-    setRetryInput: (input: string | null) => void;
+    /** 设置重试内容；modelText 是发给模型的文本（与展示文本不同时传） */
+    setRetryInput: (input: string | null, modelText?: string | null) => void;
     addTimelineEntry: (label: string, icon?: 'done' | 'warning') => void;
     clearTimeline: () => void;
     setSynthesisStage: (phase: SynthesisPhase, draft?: WorkflowDef | null) => void;
     saveCheckpoint: (checkpoint: DurableSessionCheckpoint | null) => void;
     clearCheckpoint: () => void;
+    setPendingSend: (pending: { text: string; modelText?: string } | null) => void;
 }
 
 export type AiStore = AiState & AiActions;
@@ -242,7 +254,7 @@ export type AiStore = AiState & AiActions;
 const WELCOME_MESSAGE: AiChatMessage = {
     id: 'welcome',
     role: 'assistant',
-    content: '你好！我是 AI 工作流助手。\n\n我可以帮你：\n- 🆕 **从零创建**工作流（描述业务场景即可）\n- ➕ **添加/修改/删除**任务节点\n- 🔀 **重构拓扑**（如串行改并行）\n- 🔍 **诊断问题**和优化建议\n\n直接告诉我你想做什么吧！',
+    content: '你好！我是 AI 工作流助手。\n\n我可以帮你：\n- **从零创建**工作流（描述业务场景即可）\n- **添加 / 修改 / 删除**任务节点\n- **重构拓扑**（如串行改并行）\n- **诊断问题**和优化建议\n\n直接告诉我你想做什么吧！',
     timestamp: Date.now(),
 };
 
@@ -271,10 +283,12 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
             pendingAutoSend: null,
             toolStatus: '',
             retryInput: null,
+            retryModelText: null,
             timelineEntries: [],
             synthesisPhase: 'idle',
             workingDraft: null,
             durableCheckpoint: null,
+            pendingSend: null,
             metrics: {
                 totalProposals: 0,
                 acceptedProposals: 0,
@@ -315,10 +329,12 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
                 pendingAutoSend: null,
                 toolStatus: '',
                 retryInput: null,
+                retryModelText: null,
                 timelineEntries: [],
                 synthesisPhase: 'idle',
                 workingDraft: null,
                 durableCheckpoint: null,
+                pendingSend: null,
             }),
 
             setChatPanelOpen: (open) => set({ chatPanelOpen: open }),
@@ -410,7 +426,7 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
 
             setPendingAutoSend: (msg) => set({ pendingAutoSend: msg }),
             setToolStatus: (status) => set({ toolStatus: status }),
-            setRetryInput: (input) => set({ retryInput: input }),
+            setRetryInput: (input, modelText = null) => set({ retryInput: input, retryModelText: input ? modelText : null }),
 
             addTimelineEntry: (label, icon = 'done') => set(s => ({
                 timelineEntries: [...s.timelineEntries, { id: `tl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, label, icon }],
@@ -423,24 +439,49 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
             })),
 
             saveCheckpoint: (checkpoint) => set({ durableCheckpoint: checkpoint }),
-            clearCheckpoint: () => set({ durableCheckpoint: null, synthesisPhase: 'idle', workingDraft: null }),
+            clearCheckpoint: () => set({ durableCheckpoint: null, synthesisPhase: 'idle', workingDraft: null, pendingSend: null }),
+            setPendingSend: (pending) => set({ pendingSend: pending }),
 
             hydrateFromDraft: (messages, pendingProposal, durableCheckpoint) => set({
                 messages: messages.length > 0 ? messages : [WELCOME_MESSAGE],
                 pendingProposal,
-                durableCheckpoint: durableCheckpoint ?? null,
+                // A checkpoint saved mid-run ("running") was interrupted by the reload — nothing is
+                // running any more, so restore it as paused and the recovery card offers to continue.
+                durableCheckpoint: durableCheckpoint
+                    ? (durableCheckpoint.status === 'running' ? { ...durableCheckpoint, status: 'paused' } : durableCheckpoint)
+                    : null,
                 synthesisPhase: durableCheckpoint?.phase ?? 'idle',
                 workingDraft: durableCheckpoint?.workingDraft ?? null,
             }),
         });
 
+/** 允许写入 localStorage 的配置字段：只有 provider / baseUrl / model（apiKey、transport、endpoint 请求头一律不落盘） */
+export function pickPersistedAiConfig(config: Partial<AiConfig> | undefined | null): Partial<AiConfig> {
+    const out: Partial<AiConfig> = {};
+    if (!config || typeof config !== 'object') return out;
+    if (config.provider === 'openai' || config.provider === 'anthropic' || config.provider === 'auto') out.provider = config.provider;
+    if (typeof config.baseUrl === 'string' && config.baseUrl) out.baseUrl = config.baseUrl;
+    if (typeof config.model === 'string' && config.model) out.model = config.model;
+    return out;
+}
+
+/** 从 localStorage 恢复时只取安全字段（旧版本落盘的 transport / endpoint 请求头被丢弃） */
+export function mergePersistedAiState<T extends { config: AiConfig; metrics: AiMetrics }>(persisted: unknown, current: T): T {
+    const p = (persisted ?? {}) as { config?: Partial<AiConfig>; metrics?: Partial<AiMetrics> };
+    return {
+        ...current,
+        config: { ...current.config, ...pickPersistedAiConfig(p.config) },
+        metrics: p.metrics ? { ...current.metrics, ...p.metrics } : current.metrics,
+    };
+}
+
 /**
  * Creates an independent AiStore instance.
  *
  * @param persistKey  localStorage key for provider/baseUrl/model + metrics (never
- *                    the apiKey or conversation itself). Pass `false` to keep this
- *                    instance fully in-memory — no localStorage writes at all.
- *                    Defaults to a stable shared key so existing single-instance
+ *                    the apiKey, transport / endpoint headers, or the conversation itself).
+ *                    Pass `false` to keep this instance fully in-memory — no localStorage
+ *                    writes at all. Defaults to a stable shared key so existing single-instance
  *                    integrations keep their persisted config across reloads;
  *                    pass a unique key per instance when embedding multiple
  *                    `<AiWorkflowIDE>` on the same page to avoid them clobbering
@@ -456,10 +497,15 @@ export function createAiStore(persistKey: string | false = 'ai-workflow-config')
             name: persistKey,
             storage: createJSONStorage(() => localStorage),
             partialize: (state) => ({
-                // Persist provider/baseUrl/model but NOT apiKey (kept only in memory)
-                config: { ...state.config, apiKey: '' },
+                // Persist provider/baseUrl/model only — apiKey stays in memory, and transport
+                // (endpoint URL + headers, custom stream) always comes from the host's props.
+                config: pickPersistedAiConfig(state.config),
                 metrics: state.metrics,
             }),
+            // Older versions persisted the whole config (incl. transport and endpoint headers).
+            // Only take the safe fields back, so a stale endpoint / header-less transport can't
+            // override what the host passes in.
+            merge: (persisted, current) => mergePersistedAiState(persisted, current),
         })
     );
 }

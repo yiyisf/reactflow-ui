@@ -6,6 +6,11 @@ import { StepListEditor } from './StepListEditor';
 import ConfirmDialog from '../ConfirmDialog';
 import { useConfirm } from '../../hooks/useConfirm';
 import { createStepFromAction } from '../../stepmodel/factory';
+import { joinRefOf } from '../../stepmodel/pills';
+import { useBusinessEditor, type InsertPickerInfo } from './BusinessEditorContext';
+import { IconButton, RenameableTitle } from './StepCardParts';
+import { countNestedSteps } from './deleteMessage';
+import { Link, Plus, Waves, X, Zap } from 'lucide-react';
 
 export interface ForkJoinCardProps {
   step: BusinessStep;
@@ -13,7 +18,7 @@ export interface ForkJoinCardProps {
   registry?: ActionRegistry;
   disabled?: boolean;
   onChange: (updated: BusinessStep) => void;
-  onOpenInsertModal: (callback: (action: ActionDefinition) => void) => void;
+  onOpenInsertModal: (callback: (action: ActionDefinition) => void, info?: InsertPickerInfo) => void;
   /** 嵌套深度：顶层卡片为 0，其内部子控制流依次 +1 */
   depth?: number;
 }
@@ -28,7 +33,9 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
   depth = 0,
 }) => {
   const lanes: ForkLane[] = step.forkLanes || [];
+  const ctx = useBusinessEditor();
   const { confirm, confirmState, handleConfirm, handleCancel } = useConfirm();
+  const confirmFn = ctx.confirm ?? confirm;
   const [activeLaneId, setActiveLaneId] = useState<string>(lanes[0]?.laneId || 'lane_0');
 
   // 更新泳道内步骤
@@ -62,11 +69,14 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
   };
 
   // 删除并行泳道
-  const handleDeleteLane = async (laneId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleDeleteLane = async (laneId: string) => {
     // 至少保留一条泳道（界面上只有多于一条时才显示删除按钮）
     if (lanes.length <= 1) return;
-    if (!(await confirm('确定要删除此条并行泳道及其内部步骤吗？'))) return;
+    const lIdx = lanes.findIndex((l) => l.laneId === laneId);
+    const lane = lanes[lIdx];
+    const nested = lane ? lane.steps.reduce((n, st) => n + 1 + countNestedSteps(st), 0) : 0;
+    const message = `删除泳道 ${lIdx + 1}${nested > 0 ? `及其中的 ${nested} 个步骤` : ''}？删除后可按 Ctrl+Z 撤销。`;
+    if (!(await confirmFn(message, '删除泳道'))) return;
     const nextLanes = lanes.filter((l) => l.laneId !== laneId);
     onChange({
       ...step,
@@ -82,10 +92,14 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
     const targetLane = lanes.find((l) => l.laneId === laneId);
     if (!targetLane) return;
 
-    onOpenInsertModal((action) => {
-      const newChildStep: BusinessStep = createStepFromAction(action);
-      handleUpdateLaneSteps(laneId, [...targetLane.steps, newChildStep]);
-    });
+    const laneNo = lanes.findIndex((l) => l.laneId === laneId) + 1;
+    onOpenInsertModal(
+      (action) => {
+        const newChildStep: BusinessStep = createStepFromAction(action);
+        handleUpdateLaneSteps(laneId, [...targetLane.steps, newChildStep]);
+      },
+      { label: `泳道 ${laneNo} · 第 ${targetLane.steps.length + 1} 步` }
+    );
   };
 
   const totalStepsInLanes = lanes.reduce((acc, l) => acc + (l.steps?.length || 0), 0);
@@ -96,7 +110,7 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
         borderRadius: 12,
         background: 'var(--bg-secondary)',
         border: '1px solid var(--border-secondary)',
-        boxShadow: '0 4px 16px rgba(0, 0, 0, 0.08)',
+        boxShadow: 'var(--cm-shadow-float)',
         overflow: 'hidden',
         transition: 'all 0.2s ease',
       }}
@@ -118,8 +132,8 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
               width: 32,
               height: 32,
               borderRadius: 8,
-              background: 'rgba(59, 130, 246, 0.15)',
-              color: 'var(--color-accent, #3b82f6)',
+              background: 'color-mix(in srgb, var(--color-accent) 15%, transparent)',
+              color: 'var(--color-accent)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -127,25 +141,28 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
               fontWeight: 700,
             }}
           >
-            ⚡
+            <Zap size={14} strokeWidth={1.75} aria-hidden="true" />
           </div>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-primary)' }}>
-                {step.name || '并行并发任务组'}
-              </span>
+              <RenameableTitle
+                value={step.name}
+                fallback="并行并发组"
+                disabled={disabled}
+                onRename={(name) => onChange({ ...step, name })}
+              />
               <span
                 style={{
                   fontSize: 10,
                   padding: '1px 6px',
                   borderRadius: 4,
-                  background: 'var(--color-accent-bg, rgba(59, 130, 246, 0.12))',
-                  color: 'var(--color-accent-text, #1e40af)',
+                  background: 'var(--color-accent-bg, color-mix(in srgb, var(--color-accent) 12%, transparent))',
+                  color: 'var(--color-accent-text)',
                   fontWeight: 600,
-                  border: '1px solid color-mix(in srgb, var(--color-accent, #3b82f6) 30%, transparent)',
+                  border: '1px solid color-mix(in srgb, var(--color-accent) 30%, transparent)',
                 }}
               >
-                ⚡ 并行并发 (Fork / Join)
+                <Zap size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />并行并发 (Fork / Join)
               </span>
             </div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
@@ -156,6 +173,7 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
 
         {!disabled && (
           <button
+            type="button"
             onClick={handleAddLane}
             style={{
               padding: '4px 10px',
@@ -170,7 +188,7 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
               gap: 4,
             }}
           >
-            <span>+</span>
+            <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>新增并发泳道</span>
           </button>
         )}
@@ -211,7 +229,7 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ fontSize: 13 }}>🏊</span>
+                <span style={{ fontSize: 13 }}><Waves size={13} strokeWidth={1.75} aria-hidden="true" /></span>
                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)' }}>
                   {lane.laneLabel || `泳道 #${lIdx + 1}`}
                 </span>
@@ -229,20 +247,9 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
               </div>
 
               {!disabled && lanes.length > 1 && (
-                <button
-                  onClick={(e) => handleDeleteLane(lane.laneId, e)}
-                  title="删除此泳道"
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: 'var(--text-muted)',
-                    cursor: 'pointer',
-                    fontSize: 11,
-                    padding: '2px 4px',
-                  }}
-                >
-                  ✕
-                </button>
+                <IconButton label={`删除泳道 ${lIdx + 1}`} onClick={() => handleDeleteLane(lane.laneId)}>
+                  <X size={14} strokeWidth={1.75} aria-hidden="true" />
+                </IconButton>
               )}
             </div>
 
@@ -281,12 +288,14 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
                   onOpenInsertModal={onOpenInsertModal}
                   variant="compact"
                   rowTone="primary"
+                  insertLabel={`泳道 ${lIdx + 1}`}
                 />
               )}
 
               {/* 泳道底部追加按钮 */}
               {!disabled && (
                 <button
+                  type="button"
                   onClick={() => handleAddStepToLane(lane.laneId)}
                   style={{
                     padding: '4px 8px',
@@ -299,7 +308,8 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
                     marginTop: 2,
                   }}
                 >
-                  + 追加并发步骤
+                  <Plus size={12} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 2 }} />
+                  追加并发步骤
                 </button>
               )}
             </div>
@@ -321,13 +331,12 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span>🔗</span>
+          <span><Link size={14} strokeWidth={1.75} aria-hidden="true" /></span>
           <span>
-            <strong>汇聚同步点 (Join)</strong>：所有 {lanes.length} 条并行泳道内步骤全部执行完毕后，在同步节点汇聚并继续向下执行。
+            <strong>汇聚同步点 (Join)</strong>：所有 {lanes.length} 条泳道执行完毕后再继续向下；后续步骤可通过「插入数据」引用汇聚结果或泳道内步骤的输出。
           </span>
         </div>
-        {step.pairedJoinTaskRef && (
-          <code
+        <code
             style={{
               fontSize: 10,
               color: 'var(--text-muted)',
@@ -336,12 +345,16 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
               borderRadius: 4,
             }}
           >
-            {step.pairedJoinTaskRef}
+            {joinRefOf(step)}
           </code>
-        )}
       </div>
       {confirmState && (
-        <ConfirmDialog message={confirmState.message} onConfirm={handleConfirm} onCancel={handleCancel} />
+        <ConfirmDialog
+          message={confirmState.message}
+          confirmLabel={confirmState.confirmLabel}
+          onConfirm={handleConfirm}
+          onCancel={handleCancel}
+        />
       )}
     </div>
   );

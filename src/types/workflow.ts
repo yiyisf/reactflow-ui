@@ -189,6 +189,18 @@ export interface WorkflowState {
     viewMode: ViewMode;
     workflowDef: WorkflowDef | null;
     workflowInstance: WorkflowInstance | null;
+    /**
+     * R19：运行态展示的实例定义（与编辑中的定义不同时才有值）。
+     * 运行实例里的定义只用于渲染运行视图，不会替换编辑中的定义。
+     */
+    runWorkflowDef: WorkflowDef | null;
+    /** R19：运行态展示实例定义期间，暂存的编辑中定义；离开运行态时原样恢复 */
+    editWorkflowDefStash: WorkflowDef | null;
+    /**
+     * R19：最近一次加载或保存时的定义（序列化后），用于判断画布是否有未保存的修改。
+     * 为 null 表示 IDE 不知道服务端保存过哪个版本。
+     */
+    savedWorkflowJson: string | null;
     nodes: WorkflowNode[];
     edges: Edge[];
     taskMap: Record<string, TaskDef>;
@@ -231,6 +243,10 @@ export interface WorkflowState {
         affectedTasks: string[];
         timestamp: number;
     } | null;
+    /** 本地沙箱：试运行进行中（脚本在 Web Worker 中异步执行） */
+    sandboxRunning: boolean;
+    /** 本地沙箱：最近一次需要提示用户的消息（空流程、执行出错），界面显示后调用 clearSandboxNotice */
+    sandboxNotice: { text: string; type: 'error' | 'info'; timestamp: number } | null;
     /** 运行态：是否显示底部并发瀑布流与时空回放面板 */
     showWaterfallPanel: boolean;
     /** 运行态：时空旅行回放游标时间戳 (ms)，为 null 表示展示最终实时态 */
@@ -262,7 +278,10 @@ export interface WorkflowActions {
     setSelectedTask: (task: TaskDef | null) => void;
     setSelectedTaskInstance: (instance: TaskInstance | null) => void;
     checkTaskRefUniqueness: (newRef: string, currentRef: string) => boolean;
+    /** 按字段合并更新任务；引用名改成重复 / 非法值时整次更新被拒绝 */
     updateTask: (taskRef: string, field: string | Record<string, any>, value?: any) => void;
+    /** 用新的任务对象整体替换（JSON 面板“应用到画布”使用，删掉的键会真正删除）；成功返回 null，失败返回原因 */
+    replaceTask: (taskRef: string, nextTask: TaskDef) => string | null;
     updateWorkflowProperties: (properties: Partial<WorkflowDef>) => void;
     addNode: (newNode: any, sourceId: string, targetId: string, edgeId: string, edgeData?: any) => void;
     removeNode: (nodeId: string) => void;
@@ -270,7 +289,8 @@ export interface WorkflowActions {
     removeLoopTask: (loopRef: string, taskRef: string) => void;
     addDecisionBranch: (taskRef: string, caseName: string) => void;
     removeDecisionBranch: (taskRef: string, caseName: string) => void;
-    renameDecisionBranch: (taskRef: string, oldName: string, newName: string) => void;
+    /** 重命名分支；新名称为空、为保留字 default 或与已有分支重名时拒绝并返回 false */
+    renameDecisionBranch: (taskRef: string, oldName: string, newName: string) => boolean;
     addForkBranch: (taskRef: string) => void;
     copyTask: (task: TaskDef) => void;
     pasteTask: (task: TaskDef) => void;
@@ -295,10 +315,18 @@ export interface WorkflowActions {
     setRunState: (state: RunState, execId?: string | null, error?: string | null) => void;
     /** P4.3: 切回 edit 模式并聚焦到指定任务的指定参数字段 */
     switchToEditAndFocusParam: (taskRef: string, paramKey?: string) => void;
+    /** R19：把定义记为已保存（宿主加载定义、或交给 onSave 后调用）；不传时取编辑中的定义 */
+    markWorkflowSaved: (def?: WorkflowDef | null) => void;
+    /** R19：编辑中的定义（运行态展示实例定义时取暂存的编辑定义）。保存、导出、宿主读取都用它 */
+    getEditingWorkflowDef: () => WorkflowDef | null;
+    /** R19：当前定义与最近一次加载 / 保存的版本不同（或从未记录过保存版本）时返回 true */
+    hasUnsavedChanges: () => boolean;
     /** W-LSP: 切换数据血缘飞线叠加显示 */
     setShowDataLineage: (show: boolean) => void;
     /** W-LSP: 清除重构提示文案 */
     clearRefactorNotice: () => void;
+    /** 本地沙箱：清除提示消息 */
+    clearSandboxNotice: () => void;
     /** 运行态：切换底部并发瀑布流面板 */
     setShowWaterfallPanel: (show: boolean) => void;
     /** 运行态：设置时空旅行时间戳 */
@@ -307,12 +335,15 @@ export interface WorkflowActions {
     setLoopIteration: (loopRef: string, iteration: number) => void;
     /** AI 共驾：打开/关闭画布原位 Cmd+K 浮窗 */
     setInlineCopilotTaskRef: (taskRef: string | null) => void;
-    /** 本地沙箱：在浏览器内执行零延迟确定性试运行并进入调试视图 */
+    /**
+     * 本地沙箱：在浏览器内试运行并进入运行视图。INLINE / JQ / SWITCH / DO_WHILE 等无外部依赖的任务真实执行，
+     * 调用外部系统的任务使用模拟数据。脚本在隔离的 Web Worker 中运行，因此是异步的。
+     */
     runLocalSandboxDryRun: (
         mockInput?: Record<string, any>,
         taskMocks?: Record<string, any>,
         maxLoopIterations?: number
-    ) => void;
+    ) => Promise<void>;
 }
 
 /**

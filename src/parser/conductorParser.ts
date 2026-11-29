@@ -229,7 +229,7 @@ function parseDecisionTask(task: TaskDef, startId: number, taskMap: Record<strin
                 label: caseKey,
                 animated: true,
                 data: { branchCase: caseKey }, // 即使不为空也标记，方便在起始连线插入
-                style: { stroke: '#3b82f6' }
+                style: { stroke: 'var(--cm-cat-control)' }
             });
         } else if (!hideEmptyBranches) {
             // 编辑模式：创建占位引导节点
@@ -250,11 +250,11 @@ function parseDecisionTask(task: TaskDef, startId: number, taskMap: Record<strin
                 targetPosition: direction === 'LR' ? Position.Left : Position.Top,
                 style: {
                     background: 'transparent',
-                    border: '2px dashed var(--border-secondary, #64748b)',
+                    border: '2px dashed var(--border-secondary)',
                     borderRadius: '8px',
                     padding: '6px 12px',
                     fontSize: '11px',
-                    color: 'var(--text-tertiary, #94a3b8)',
+                    color: 'var(--text-muted)',
                     minWidth: '80px',
                     textAlign: 'center',
                 } as React.CSSProperties,
@@ -267,7 +267,7 @@ function parseDecisionTask(task: TaskDef, startId: number, taskMap: Record<strin
                 label: caseKey,
                 animated: true,
                 data: { branchCase: caseKey },
-                style: { stroke: '#3b82f6', strokeDasharray: '5,5' },
+                style: { stroke: 'var(--cm-cat-control)', strokeDasharray: '5,5' },
             });
         }
     });
@@ -288,7 +288,7 @@ function parseDecisionTask(task: TaskDef, startId: number, taskMap: Record<strin
             label: 'default',
             animated: true,
             data: { branchCase: 'default' },
-            style: { stroke: '#f59e0b' }
+            style: { stroke: 'var(--cm-text-muted)' }
         });
     } else if (!hideEmptyBranches) {
         // 编辑模式：创建默认分支占位节点
@@ -309,11 +309,11 @@ function parseDecisionTask(task: TaskDef, startId: number, taskMap: Record<strin
             targetPosition: direction === 'LR' ? Position.Left : Position.Top,
             style: {
                 background: 'transparent',
-                border: '2px dashed var(--border-secondary, #64748b)',
+                border: '2px dashed var(--border-secondary)',
                 borderRadius: '8px',
                 padding: '6px 12px',
                 fontSize: '11px',
-                color: 'var(--text-tertiary, #94a3b8)',
+                color: 'var(--text-muted)',
                 minWidth: '80px',
                 textAlign: 'center',
             } as React.CSSProperties,
@@ -325,7 +325,7 @@ function parseDecisionTask(task: TaskDef, startId: number, taskMap: Record<strin
             label: 'default',
             animated: true,
             data: { branchCase: 'default' },
-            style: { stroke: '#f59e0b', strokeDasharray: '5,5' },
+            style: { stroke: 'var(--cm-text-muted)', strokeDasharray: '5,5' },
         });
     }
 
@@ -387,7 +387,7 @@ function parseForkJoinTask(task: TaskDef, startId: number, taskMap: Record<strin
             source: task.taskReferenceName,
             target: placeholderId,
             animated: true,
-            style: { stroke: '#10b981', strokeDasharray: '5,5', strokeWidth: 2 },
+            style: { stroke: 'var(--cm-cat-control)', strokeDasharray: '5,5', strokeWidth: 2 },
         });
         localTaskMap[placeholderId] = {
             taskReferenceName: placeholderId,
@@ -417,7 +417,7 @@ function parseForkJoinTask(task: TaskDef, startId: number, taskMap: Record<strin
                     label: `分支 ${branchIndex + 1}`,
                     animated: true,
                     data: { forkIndex: branchIndex },
-                    style: { stroke: '#10b981' }
+                    style: { stroke: 'var(--cm-cat-control)' }
                 });
             }
         });
@@ -659,7 +659,7 @@ function parseJoinTask(task: TaskDef, startId: number, taskMap: Record<string, T
                 target: task.taskReferenceName,
                 animated: true,
                 style: {
-                    stroke: '#10b981',
+                    stroke: 'var(--cm-cat-control)',
                     strokeWidth: 2,
                     strokeDasharray: '5,5',
                     opacity: 0.8
@@ -669,29 +669,50 @@ function parseJoinTask(task: TaskDef, startId: number, taskMap: Record<string, T
             // 对于静态 Fork，如果分支中有空分支（即 joinOn 没涵盖的部分），需要处理
             const forkTasks = prevTask.forkTasks || [];
             forkTasks.forEach((branch, idx) => {
+                if (branch && branch.length > 0) {
+                    // joinOn 只等待部分分支时（Conductor 合法设计），未被等待的分支末尾用虚线连到 JOIN 并标注
+                    const lastTask = branch[branch.length - 1];
+                    if (!joinOn.includes(lastTask.taskReferenceName)) {
+                        getLastNodeIds(lastTask, hideEmptyBranches).forEach(lastNodeId => {
+                            const edgeId = `e-${lastNodeId}-${task.taskReferenceName}`;
+                            if (edges.some(e => e.id === edgeId)) return;
+                            edges.push({
+                                id: edgeId,
+                                source: lastNodeId,
+                                target: task.taskReferenceName,
+                                label: '不等待',
+                                animated: false,
+                                data: { notJoined: true },
+                                style: { strokeDasharray: '4,4', opacity: 0.6 },
+                            });
+                        });
+                    }
+                }
                 if (!branch || branch.length === 0) {
                     if (!hideEmptyBranches) {
-                        // 编辑模式：创建占位节点
+                        // 编辑模式：创建可点击的占位 "+" 节点，点击即向该分支插入第一个任务（E6）
                         const placeholderId = `${prevTask.taskReferenceName}_empty_branch_${idx}`;
                         nodes.push({
                             id: placeholderId,
-                            type: 'default',
+                            type: 'plusNode',
                             data: {
                                 label: `分支 ${idx + 1} (空)`,
                                 layoutDirection: direction,
                                 taskReferenceName: placeholderId,
                                 taskType: 'EMPTY_BRANCH',
+                                parentRef: prevTask.taskReferenceName,
+                                edgeData: { forkIndex: idx },
                             },
                             position: { x: 0, y: 0 },
                             sourcePosition: direction === 'LR' ? Position.Right : Position.Bottom,
                             targetPosition: direction === 'LR' ? Position.Left : Position.Top,
                             style: {
                                 background: 'transparent',
-                                border: '2px dashed var(--border-secondary, #64748b)',
+                                border: '2px dashed var(--border-secondary)',
                                 borderRadius: '8px',
                                 padding: '6px 12px',
                                 fontSize: '11px',
-                                color: 'var(--text-tertiary, #94a3b8)',
+                                color: 'var(--text-muted)',
                                 minWidth: '80px',
                                 textAlign: 'center',
                             } as React.CSSProperties,
@@ -704,13 +725,15 @@ function parseJoinTask(task: TaskDef, startId: number, taskMap: Record<string, T
                             label: `分支 ${idx + 1}`,
                             animated: true,
                             data: { forkIndex: idx },
-                            style: { stroke: '#10b981', strokeDasharray: '5,5' },
+                            style: { stroke: 'var(--cm-cat-control)', strokeDasharray: '5,5' },
                         });
                         edges.push({
                             id: `e-${placeholderId}-${task.taskReferenceName}`,
                             source: placeholderId,
                             target: task.taskReferenceName,
                             animated: true,
+                            // 在这条边上点 "+" 同样插入到该空分支
+                            data: { forkIndex: idx, branchParentRef: prevTask.taskReferenceName },
                             style: { strokeDasharray: '5,5' },
                         });
                     }
@@ -774,6 +797,8 @@ function connectTasks(fromTask: TaskDef, toTask: TaskDef, edges: Edge[], hideEmp
 
     const fromIds = getLastNodeIds(fromTask, hideEmptyBranches);
     const toId = toTask.taskReferenceName;
+    // E16：SWITCH / DECISION 的出口边记录所属的条件任务，"+" 插到条件任务之后（同层），而不是分支内部
+    const isSwitchExit = fromTask.type === 'DECISION' || fromTask.type === 'SWITCH';
 
     fromIds.forEach(fromId => {
         // 避免重复边
@@ -783,7 +808,8 @@ function connectTasks(fromTask: TaskDef, toTask: TaskDef, edges: Edge[], hideEmp
                 id: edgeId,
                 source: fromId,
                 target: toId,
-                animated: true
+                animated: true,
+                ...(isSwitchExit ? { data: { exitOf: fromTask.taskReferenceName } } : {}),
             });
         }
     });

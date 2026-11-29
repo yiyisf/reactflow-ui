@@ -2,22 +2,47 @@ import React, { useState, useEffect, useRef } from 'react';
 import useWorkflowStore from '../../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
 import useAiStoreSingleton from '../../store/aiStore';
+import useLibraryStoreSingleton from '../../store/libraryStore';
 import { useIdeStoresOptional } from '../../store/ideStoresContext';
-import { computeDiff } from '../../services/ai/toolExecutor';
-import { callAICopilot, AIServiceConfig } from '../../services/aiService';
+import { AgentRunner } from '../../services/ai/agentRunner';
+import { toolRegistry as toolRegistrySingleton } from '../../services/ai/toolRegistry';
+import { AI_NOT_CONFIGURED_MESSAGE, isAiConfigured, type AIServiceConfig } from '../../services/aiService';
 import { getUpstreamAncestors } from '../../services/wlsp/workflowLsp';
 import { TASK_TYPES } from '../../config/taskTypes';
+import { CircleCheck, CircleX, CornerDownLeft, GitBranch, Globe, Loader, Settings, ShieldCheck, TriangleAlert, Braces, X, type LucideIcon } from 'lucide-react';
 
 interface InlineCanvasCopilotProps {
+  /** Overrides the AI config read from the active aiStore (optional; normally not needed). */
   aiConfig?: Partial<AIServiceConfig>;
 }
 
-const QUICK_ACTIONS = [
-  { label: '➕ 在下方插入 HTTP 请求', type: 'HTTP', name: 'http_call_task' },
-  { label: '⚖️ 在下方插入条件分支 (SWITCH)', type: 'SWITCH', name: 'switch_router' },
-  { label: '🔍 在下方插入 JQ 转换节点', type: 'JSON_JQ_TRANSFORM', name: 'jq_transform_task' },
-  { label: '🛡️ 为当前节点开启自动重试与容错', action: 'retry_hardening' },
+/**
+ * Builds the instruction sent through the normal AI pipeline: the anchor task and its
+ * upstream scope travel with the user's words, so the model edits the right place.
+ */
+function buildInlineInstruction(prompt: string, anchor: { ref: string; name?: string; type?: string } | null, upstreamRefs: string[]): string {
+  if (!anchor) return `【⌘K 画布指令】${prompt}`;
+  const scope = upstreamRefs.length > 0 ? `；可引用的上游任务：${upstreamRefs.join(', ')}` : '';
+  return `【⌘K 画布指令 · 锚点任务 ${anchor.ref}${anchor.type ? `（${anchor.type}）` : ''}${scope}】${prompt}\n请在锚点任务附近修改，并生成变更方案供我确认。`;
+}
+
+const QUICK_ACTIONS: { label: string; icon: LucideIcon; type?: string; name?: string; action?: string }[] = [
+  { label: '在下方插入 HTTP 请求', icon: Globe, type: 'HTTP', name: 'http_call_task' },
+  { label: '在下方插入条件分支 (SWITCH)', icon: GitBranch, type: 'SWITCH', name: 'switch_router' },
+  { label: '在下方插入 JQ 转换节点', icon: Braces, type: 'JSON_JQ_TRANSFORM', name: 'jq_transform_task' },
+  { label: '为当前节点开启自动重试与容错', icon: ShieldCheck, action: 'retry_hardening' },
 ];
+
+type StatusTone = 'success' | 'warning' | 'failed' | 'working';
+const STATUS_META: Record<StatusTone, { icon: LucideIcon; color: string }> = {
+  success: { icon: CircleCheck, color: 'var(--cm-status-success)' },
+  warning: { icon: TriangleAlert, color: 'var(--cm-status-warning)' },
+  failed: { icon: CircleX, color: 'var(--cm-status-failed)' },
+  working: { icon: Loader, color: 'var(--cm-ai)' },
+};
+const ICON_14 = { size: 14, strokeWidth: 1.75, 'aria-hidden': true } as const;
+/* Text on a filled --cm-ai surface: the lightest surface in dark mode reads on light indigo, and vice versa. */
+const ON_AI = 'var(--cm-surface-0)';
 
 export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConfig }) => {
   const { inlineCopilotTaskRef, setInlineCopilotTaskRef, selectedTask, workflowDef, taskMap, addNode, updateTask, selectTaskAction } = useWorkflowStore(useShallow((s) => ({
@@ -32,10 +57,15 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
       })));
 
   const ideStores = useIdeStoresOptional();
-  const setProposal = (ideStores?.aiStore ?? useAiStoreSingleton)((s) => s.setProposal);
+  const activeAiStore = ideStores?.aiStore ?? useAiStoreSingleton;
+  const storeConfig = activeAiStore((s) => s.config);
+  const isStreaming = activeAiStore((s) => s.isStreaming);
+  const mode = useWorkflowStore((s) => s.mode);
+  const runnerRef = useRef<AgentRunner | null>(null);
+  useEffect(() => () => { runnerRef.current?.abort(); }, []);
   const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ tone: StatusTone; text: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const targetRef = inlineCopilotTaskRef || selectedTask?.taskReferenceName || null;
@@ -78,8 +108,13 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
       ? getUpstreamAncestors(workflowDef as any, targetRef)
       : [];
 
+  // Quick actions are ordinary (undoable) canvas edits through the store's own actions — not AI.
   const handleQuickAction = (item: (typeof QUICK_ACTIONS)[number]) => {
     if (!targetRef || targetRef === '__canvas_root__') return;
+    if (mode === 'run') {
+      setStatusMsg({ tone: 'warning', text: '运行视图下不能修改流程。请切换到编辑模式后再试。' });
+      return;
+    }
     if (item.action === 'retry_hardening' && targetTask) {
       updateTask(targetRef, {
         retryCount: 3,
@@ -87,12 +122,12 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
         retryDelaySeconds: 2,
         timeoutSeconds: 60,
       });
-      setStatusMsg('✅ 已为当前节点开启指数退避重试 (3次) 与 60s 超时保护');
+      setStatusMsg({ tone: 'success', text: '已为当前节点开启指数退避重试（3 次）与 60s 超时保护' });
       setTimeout(() => setInlineCopilotTaskRef(null), 900);
       return;
     }
 
-    if (item.type) {
+    if (item.type && item.name) {
       const cfg = TASK_TYPES.find((t) => t.type === item.type);
       const newRef = `${item.name}_${Date.now().toString(36).slice(-4)}`;
       addNode(
@@ -109,7 +144,7 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
         `inline-cmdk-${newRef}`,
         {}
       );
-      setStatusMsg(`✅ 已在 ${targetRef} 后插入 ${item.type} 节点`);
+      setStatusMsg({ tone: 'success', text: `已在 ${targetRef} 后插入 ${item.type} 节点` });
       setTimeout(() => setInlineCopilotTaskRef(null), 700);
     }
   };
@@ -119,92 +154,59 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
     const q = prompt.trim();
     if (!q || !workflowDef) return;
 
-    // Deterministic fast-path for local commands when no API key is configured or user asks for direct node insertion
-    const apiKey = aiConfig?.apiKey || localStorage.getItem('AI_API_KEY') || '';
-    if (!apiKey) {
-      const lower = q.toLowerCase();
-      const anchor =
-        targetRef && targetRef !== '__canvas_root__'
-          ? targetRef
-          : workflowDef.tasks[workflowDef.tasks.length - 1]?.taskReferenceName;
-
-      if (anchor) {
-        let inferredType = 'SIMPLE';
-        if (lower.includes('http') || lower.includes('接口') || lower.includes('请求')) {
-          inferredType = 'HTTP';
-        } else if (lower.includes('switch') || lower.includes('分支') || lower.includes('判断')) {
-          inferredType = 'SWITCH';
-        } else if (lower.includes('loop') || lower.includes('循环')) {
-          inferredType = 'DO_WHILE';
-        } else if (lower.includes('jq') || lower.includes('转换')) {
-          inferredType = 'JSON_JQ_TRANSFORM';
-        } else if (lower.includes('wait') || lower.includes('等待')) {
-          inferredType = 'WAIT';
-        }
-        const cfg = TASK_TYPES.find((t) => t.type === inferredType);
-        const newRef = `${inferredType.toLowerCase()}_${Date.now().toString(36).slice(-4)}`;
-        addNode(
-          {
-            data: {
-              label: q.slice(0, 24) || cfg?.label || inferredType,
-              taskName: newRef,
-              taskReferenceName: newRef,
-              taskType: inferredType,
-            },
-          },
-          anchor,
-          '',
-          `inline-cmdk-${newRef}`,
-          {}
-        );
-        setPrompt('');
-        setInlineCopilotTaskRef(null);
-        return;
-      }
+    // Same AI config as the chat panel — never a demo-only localStorage key, never a
+    // "prompt as node name" fallback when nothing is configured.
+    const config = { ...storeConfig, ...(aiConfig ?? {}) };
+    if (!isAiConfigured(config)) {
+      setStatusMsg({ tone: 'warning', text: ideStores ? '未配置 AI 服务。请点击 AI 对话面板右上角的设置按钮填写 API Key 后重试。' : AI_NOT_CONFIGURED_MESSAGE });
+      return;
+    }
+    if (isStreaming) {
+      setStatusMsg({ tone: 'warning', text: 'AI 正在处理上一条指令，请等它完成后再发送。' });
+      return;
     }
 
+    const anchorRef = targetRef && targetRef !== '__canvas_root__' ? targetRef : null;
+    const instruction = buildInlineInstruction(
+      q,
+      anchorRef ? { ref: anchorRef, name: targetTask?.name, type: targetTask?.type } : null,
+      upstreamTasks.map((u) => u.taskReferenceName),
+    );
+
+    if (ideStores) {
+      // Inside <AiWorkflowIDE>: hand the instruction to the chat's AgentRunner, which applies the
+      // host's aiPermissions, system prompt and proposal pipeline (normalize / verify / pin,
+      // builds on a pending proposal instead of replacing it).
+      ideStores.aiStore.getState().setPendingAutoSend(instruction);
+      setPrompt('');
+      setStatusMsg({ tone: 'success', text: '已发送给 AI 助手。方案生成后会在画布上等待你确认，可在对话面板查看进度。' });
+      setTimeout(() => setInlineCopilotTaskRef(null), 1200);
+      return;
+    }
+
+    // Standalone canvas (WorkflowIDE): run the same AgentRunner against the shared stores.
+    if (aiConfig) activeAiStore.getState().setConfig({ ...aiConfig });
+    const runner = runnerRef.current ?? new AgentRunner(
+      () => ({ aiPermissions: { canEdit: useWorkflowStore.getState().mode !== 'run' } }),
+      { aiStore: useAiStoreSingleton, libraryStore: useLibraryStoreSingleton, toolRegistry: toolRegistrySingleton },
+    );
+    runnerRef.current = runner;
     setLoading(true);
-    setStatusMsg('🤖 正在基于当前节点拓扑上下文生成 Shadow Graph 变更提案...');
+    setStatusMsg({ tone: 'working', text: '正在基于当前节点上下文生成变更方案…' });
     try {
-      const baseUrl = aiConfig?.baseUrl || localStorage.getItem('AI_BASE_URL') || '';
-      const model = aiConfig?.model || localStorage.getItem('AI_MODEL') || '';
-      const config: Partial<AIServiceConfig> = { apiKey };
-      if (baseUrl) config.baseUrl = baseUrl;
-      if (model) config.model = model;
-
-      const sysPrompt = `You are a Conductor Workflow Architect. The user is invoking inline Cmd+K on task "${targetRef}" (type: ${targetTask?.type || 'ROOT'}).
-Upstream tasks in scope: ${upstreamTasks.map((u) => u.taskReferenceName).join(', ') || 'none'}.
-Current workflow JSON:
-${JSON.stringify(workflowDef, null, 2)}
-
-Return ONLY the updated full WorkflowDef JSON object (wrapped in \`\`\`json ... \`\`\`) that fulfills the user's instruction.`;
-
-      const resp = await callAICopilot(
-        [
-          { role: 'system', content: sysPrompt },
-          { role: 'user', content: q },
-        ],
-        config
-      );
-
-      const match = resp.match(/```(?:json)?\s*([\s\S]*?)```/) || resp.match(/(\{[\s\S]*\})/);
-      if (match) {
-        const proposedDef = JSON.parse(match[1]);
-        if (proposedDef && Array.isArray(proposedDef.tasks)) {
-          const diff = computeDiff(workflowDef, proposedDef);
-          setProposal({
-            proposedDef,
-            diff,
-            messageId: `inline-cmdk-${Date.now()}`,
-          });
-          setPrompt('');
-          setInlineCopilotTaskRef(null);
-          return;
-        }
+      const before = useAiStoreSingleton.getState().pendingProposal?.id;
+      await runner.send(instruction);
+      const st = useAiStoreSingleton.getState();
+      if (st.pendingProposal && st.pendingProposal.id !== before) {
+        setPrompt('');
+        setStatusMsg({ tone: 'success', text: '已生成变更方案，请在画布上方确认应用或放弃。' });
+        setTimeout(() => setInlineCopilotTaskRef(null), 1200);
+      } else {
+        const last = [...st.messages].reverse().find((m) => m.role === 'assistant');
+        const text = (last?.content ?? '').replace(/\*\*/g, '').trim();
+        const failed = text.includes('出错了');
+        setStatusMsg({ tone: failed ? 'failed' : 'warning', text: text ? text.slice(0, 160) : 'AI 没有生成变更方案。请换个说法重试。' });
       }
-      setStatusMsg('⚠️ 未能解析 AI 返回的工作流 JSON，请重试');
-    } catch (err: any) {
-      setStatusMsg(`❌ 调用失败: ${err?.message || '未知错误'}`);
     } finally {
       setLoading(false);
     }
@@ -220,11 +222,11 @@ Return ONLY the updated full WorkflowDef JSON object (wrapped in \`\`\`json ... 
         width: 540,
         maxWidth: 'calc(100vw - 40px)',
         zIndex: 2200,
-        background: 'rgba(15, 23, 42, 0.96)',
+        background: 'color-mix(in srgb, var(--cm-surface-1) 96%, transparent)',
         backdropFilter: 'blur(20px)',
-        border: '1px solid rgba(99, 102, 241, 0.45)',
+        border: '1px solid color-mix(in srgb, var(--cm-ai) 45%, transparent)',
         borderRadius: 14,
-        boxShadow: '0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(99, 102, 241, 0.15)',
+        boxShadow: 'var(--cm-shadow-float), 0 0 0 1px color-mix(in srgb, var(--cm-ai) 15%, transparent)',
         overflow: 'hidden',
       }}
     >
@@ -235,8 +237,8 @@ Return ONLY the updated full WorkflowDef JSON object (wrapped in \`\`\`json ... 
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '8px 14px',
-          background: 'linear-gradient(90deg, rgba(99, 102, 241, 0.18), rgba(56, 189, 248, 0.1))',
-          borderBottom: '1px solid rgba(148, 163, 184, 0.15)',
+          background: 'linear-gradient(90deg, color-mix(in srgb, var(--cm-ai) 18%, transparent), transparent)',
+          borderBottom: '1px solid var(--cm-border-subtle)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -246,20 +248,20 @@ Return ONLY the updated full WorkflowDef JSON object (wrapped in \`\`\`json ... 
               fontWeight: 700,
               padding: '2px 7px',
               borderRadius: 5,
-              background: '#6366f1',
-              color: '#fff',
+              background: 'var(--cm-ai)',
+              color: ON_AI,
             }}
           >
             ⌘K 画布内联指令
           </span>
-          <span style={{ fontSize: 11, color: '#cbd5e1', fontFamily: 'monospace' }}>
+          <span style={{ fontSize: 11, color: 'var(--cm-text-secondary)', fontFamily: 'var(--cm-font-mono)' }}>
             锚点:{' '}
-            <strong style={{ color: '#38bdf8' }}>
+            <strong style={{ color: 'var(--cm-data)' }}>
               {targetTask ? `${targetTask.name} (${targetTask.taskReferenceName})` : '画布全局'}
             </strong>
           </span>
           {upstreamTasks.length > 0 && (
-            <span style={{ fontSize: 10, color: '#94a3b8' }}>
+            <span style={{ fontSize: 10, color: 'var(--cm-text-muted)' }}>
               · 可见上游 {upstreamTasks.length} 个节点
             </span>
           )}
@@ -270,12 +272,16 @@ Return ONLY the updated full WorkflowDef JSON object (wrapped in \`\`\`json ... 
           style={{
             background: 'none',
             border: 'none',
-            color: '#94a3b8',
+            color: 'var(--cm-text-muted)',
             cursor: 'pointer',
-            fontSize: 13,
+            fontSize: 12,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
           }}
+          aria-label="关闭内联指令（Esc）"
         >
-          ESC ✕
+          Esc <X {...ICON_14} />
         </button>
       </div>
 
@@ -292,9 +298,9 @@ Return ONLY the updated full WorkflowDef JSON object (wrapped in \`\`\`json ... 
             flex: 1,
             padding: '9px 12px',
             borderRadius: 8,
-            border: '1px solid rgba(148, 163, 184, 0.25)',
-            background: 'rgba(2, 6, 23, 0.65)',
-            color: '#f8fafc',
+            border: '1px solid var(--cm-border-default)',
+            background: 'var(--cm-surface-0)',
+            color: 'var(--cm-text-primary)',
             fontSize: 13,
             outline: 'none',
           }}
@@ -306,15 +312,18 @@ Return ONLY the updated full WorkflowDef JSON object (wrapped in \`\`\`json ... 
             padding: '0 16px',
             borderRadius: 8,
             border: 'none',
-            background: 'linear-gradient(135deg, #6366f1, #38bdf8)',
-            color: '#fff',
+            background: 'var(--cm-ai)',
+            color: ON_AI,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
             fontSize: 12,
             fontWeight: 700,
             cursor: loading || !prompt.trim() ? 'not-allowed' : 'pointer',
             opacity: loading || !prompt.trim() ? 0.6 : 1,
           }}
         >
-          {loading ? '生成中...' : '执行 ↵'}
+          {loading ? '生成中…' : <>运行 <CornerDownLeft {...ICON_14} /></>}
         </button>
       </form>
 
@@ -337,12 +346,16 @@ Return ONLY the updated full WorkflowDef JSON object (wrapped in \`\`\`json ... 
                 fontSize: 11,
                 padding: '4px 10px',
                 borderRadius: 999,
-                border: '1px solid rgba(148, 163, 184, 0.2)',
-                background: 'rgba(30, 41, 59, 0.65)',
-                color: '#cbd5e1',
+                border: '1px solid var(--cm-border-default)',
+                background: 'var(--cm-surface-2)',
+                color: 'var(--cm-text-secondary)',
                 cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
               }}
             >
+              <item.icon size={12} strokeWidth={1.75} aria-hidden="true" />
               {item.label}
             </button>
           ))}
@@ -356,13 +369,17 @@ Return ONLY the updated full WorkflowDef JSON object (wrapped in \`\`\`json ... 
               fontSize: 11,
               padding: '4px 10px',
               borderRadius: 999,
-              border: '1px solid rgba(56, 189, 248, 0.3)',
-              background: 'rgba(56, 189, 248, 0.1)',
-              color: '#38bdf8',
+              border: '1px solid var(--cm-border-default)',
+              background: 'var(--cm-surface-2)',
+              color: 'var(--cm-text-secondary)',
               cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
             }}
           >
-            ⚙️ 打开属性抽屉
+            <Settings size={12} strokeWidth={1.75} aria-hidden="true" />
+            打开属性抽屉
           </button>
         </div>
       )}
@@ -372,11 +389,16 @@ Return ONLY the updated full WorkflowDef JSON object (wrapped in \`\`\`json ... 
           style={{
             padding: '6px 14px 10px',
             fontSize: 11,
-            color: '#38bdf8',
-            borderTop: '1px solid rgba(148, 163, 184, 0.1)',
+            color: STATUS_META[statusMsg.tone].color,
+            borderTop: '1px solid var(--cm-border-subtle)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
           }}
+          role="status"
         >
-          {statusMsg}
+          {React.createElement(STATUS_META[statusMsg.tone].icon, { size: 12, strokeWidth: 1.75, 'aria-hidden': true })}
+          {statusMsg.text}
         </div>
       )}
     </div>

@@ -1,10 +1,11 @@
 import type { ActionDefinition } from '../types';
+import { toNumberField } from './coerce';
 
 export const notifySendMessageAction: ActionDefinition = {
   id: 'notify.send_message',
   name: '发送运维通知',
   category: 'notify',
-  icon: '📢',
+  icon: 'megaphone',
   description: '向指定运维协同群（钉钉/企微/飞书）或负责人发送通知卡片',
   riskLevel: 'safe',
   fields: [
@@ -49,6 +50,8 @@ export const notifySendMessageAction: ActionDefinition = {
     name: 'send_operation_notification',
     taskReferenceName: ctx.taskReferenceName,
     type: 'EVENT',
+    // E26：Conductor 注册 EVENT 任务时要求 sink；conductor 表示发到 Conductor 内部事件队列，可在专业模式改成 kafka:topic 等
+    sink: 'conductor',
     description: `发送通知: ${values.title || ctx.taskReferenceName}`,
     inputParameters: {
       _actionId: 'notify.send_message',
@@ -80,7 +83,7 @@ export const humanApprovalAction: ActionDefinition = {
   id: 'human.approval',
   name: '人工确认 / 审批',
   category: 'human',
-  icon: '👤',
+  icon: 'user',
   description: '在执行高危变动或财务扣费前，暂停流程并等待指定责任人点击确认',
   riskLevel: 'safe',
   fields: [
@@ -108,13 +111,14 @@ export const humanApprovalAction: ActionDefinition = {
     },
     {
       key: 'timeoutMinutes',
-      label: '超时自动处理',
+      label: '无人审批时',
       type: 'select',
       defaultValue: 60,
+      help: '超时后流程以"已超时"结束，不会继续执行后续步骤',
       options: [
-        { label: '30 分钟无响应自动拒绝', value: 30 },
-        { label: '60 分钟无响应自动拒绝', value: 60 },
-        { label: '24 小时等待', value: 1440 },
+        { label: '30 分钟后超时结束流程', value: 30 },
+        { label: '60 分钟后超时结束流程', value: 60 },
+        { label: '24 小时后超时结束流程', value: 1440 },
       ],
     },
   ],
@@ -124,19 +128,26 @@ export const humanApprovalAction: ActionDefinition = {
     { key: 'comment', label: '审批意见', type: 'string', example: '已核实变更方案，同意执行' },
     { key: 'decisionTime', label: '审批时间', type: 'string', example: '2026-10-20T14:40:00Z' },
   ],
-  compile: (values, ctx) => ({
-    name: 'human_operation_approval',
-    taskReferenceName: ctx.taskReferenceName,
-    type: 'HUMAN',
-    description: `人工审批: ${values.promptMessage || ctx.taskReferenceName}`,
-    inputParameters: {
-      _actionId: 'human.approval',
-      actionName: '人工确认 / 审批',
-      assigneeRole: values.assigneeRole ?? 'devops_lead',
-      promptMessage: values.promptMessage,
-      timeoutMinutes: Number(values.timeoutMinutes ?? 60),
-    },
-  }),
+  compile: (values, ctx) => {
+    const timeoutMinutes = toNumberField(values.timeoutMinutes, 60);
+    return {
+      name: 'human_operation_approval',
+      taskReferenceName: ctx.taskReferenceName,
+      type: 'HUMAN',
+      description: `人工审批: ${values.promptMessage || ctx.taskReferenceName}`,
+      // 超时真正生效靠任务级 timeoutSeconds + timeoutPolicy；运行时取值（数据胶囊）无法静态换算，只保留在入参中
+      ...(typeof timeoutMinutes === 'number' && timeoutMinutes > 0
+        ? { timeoutSeconds: timeoutMinutes * 60, timeoutPolicy: 'TIME_OUT_WF' as const }
+        : {}),
+      inputParameters: {
+        _actionId: 'human.approval',
+        actionName: '人工确认 / 审批',
+        assigneeRole: values.assigneeRole ?? 'devops_lead',
+        promptMessage: values.promptMessage,
+        timeoutMinutes,
+      },
+    };
+  },
   decompile: (task) => {
     if (task.inputParameters?._actionId === 'human.approval') {
       return {
@@ -159,7 +170,7 @@ export const controlWaitAction: ActionDefinition = {
   id: 'control.wait',
   name: '等待缓冲',
   category: 'logic',
-  icon: '⏳',
+  icon: 'hourglass',
   description: '在两个步骤之间暂停等待一段时间（等待系统自检、镜像就绪等）',
   riskLevel: 'safe',
   fields: [
@@ -197,8 +208,14 @@ export const controlWaitAction: ActionDefinition = {
     if (task.inputParameters?._actionId === 'control.wait') {
       return { duration: task.inputParameters.duration ?? '10s' };
     }
+    // 只认领"仅有 duration"的原始 WAIT；until（等到某个时间点）或无参数（等待外部信号）的 WAIT
+    // 语义不同，交给专业步骤无损保留，避免被改写成"等待 10 秒"
     if (task.type === 'WAIT') {
-      return { duration: task.inputParameters?.duration ?? '10s' };
+      const keys = Object.keys(task.inputParameters || {});
+      const duration = task.inputParameters?.duration;
+      if (keys.length === 1 && keys[0] === 'duration' && typeof duration === 'string' && duration.trim() !== '') {
+        return { duration };
+      }
     }
     return null;
   },
@@ -212,7 +229,7 @@ export const controlDecisionAction: ActionDefinition = {
   id: 'control.decision',
   name: '条件分支',
   category: 'logic',
-  icon: '🔀',
+  icon: 'shuffle',
   description: '根据输入参数或上下文表达式，精准分流执行不同业务分支',
   riskLevel: 'safe',
   fields: [
@@ -257,7 +274,7 @@ export const controlForkAction: ActionDefinition = {
   id: 'control.fork',
   name: '并行并发组',
   category: 'logic',
-  icon: '⚡',
+  icon: 'zap',
   description: '同时并发执行多条独立业务泳道，并在全部完成后汇聚向下流转',
   riskLevel: 'safe',
   fields: [],
@@ -289,7 +306,7 @@ export const controlLoopAction: ActionDefinition = {
   id: 'control.loop',
   name: '循环迭代',
   category: 'logic',
-  icon: '🔁',
+  icon: 'repeat',
   description: '重复循环执行内部步骤，直到满足退出条件或达到最大轮次',
   riskLevel: 'safe',
   fields: [
@@ -298,8 +315,8 @@ export const controlLoopAction: ActionDefinition = {
       label: '循环继续条件表达式',
       type: 'text',
       required: true,
-      defaultValue: '$.status == "PENDING"',
-      placeholder: '例如 $.status == "PENDING"',
+      defaultValue: "if ($.loop_ref['iteration'] < 3) { true; } else { false; }",
+      placeholder: "例如 if ($.loop_ref['iteration'] < 3) { true; } else { false; }",
       acceptsPills: true,
     },
   ],

@@ -3,9 +3,10 @@ import { useStore } from 'zustand';
 import useWorkflowStore from '../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
 import { getLayoutedElements } from '../layout/autoLayout';
+import { describeTaskRemoval } from '../utils/taskEditing';
 
 interface ShortcutCallbacks {
-    confirm?: (message: string) => Promise<boolean>;
+    confirm?: (message: string, confirmLabel?: string) => Promise<boolean>;
     showToast?: (text: string, type?: 'success' | 'error' | 'info') => void;
     onSave?: (def: any) => void;
 }
@@ -15,11 +16,12 @@ interface ShortcutCallbacks {
  * 管理流程图编辑器的全局键盘快捷键
  */
 export const useShortcuts = (callbacks?: ShortcutCallbacks) => {
-    const { mode, removeNode, selectedTask, pasteTask } = useWorkflowStore(useShallow((s) => ({
+    const { mode, removeNode, selectedTask, pasteTask, copyTask } = useWorkflowStore(useShallow((s) => ({
             mode: s.mode,
             removeNode: s.removeNode,
             selectedTask: s.selectedTask,
             pasteTask: s.pasteTask,
+            copyTask: s.copyTask,
         })));
 
     // 使用 zundo 提供的 temporal store
@@ -68,14 +70,17 @@ export const useShortcuts = (callbacks?: ShortcutCallbacks) => {
         relayoutAfterUndoRedo();
     }, [mode, redo]);
 
-    // 绑定删除键: delete, backspace
+    // 绑定删除键: delete, backspace（画布的 ReactFlow 内置删除已关闭，这是唯一的键盘删除入口，E10）
+    // 画布只有一个"当前选中任务"（selectedTask），删除即删它；FORK / JOIN / 容器任务的连带删除在确认文案中写明（E13）
     useHotkeys('delete, backspace', (e) => {
         if (mode !== 'edit' || !selectedTask) return;
         if (isTyping(e as any)) return;
 
         e.preventDefault();
-        confirmFn('确定要删除此任务吗？').then(ok => {
-            if (ok) removeNode(selectedTask.taskReferenceName);
+        const ref = selectedTask.taskReferenceName;
+        const { message } = describeTaskRemoval(useWorkflowStore.getState().workflowDef, ref);
+        confirmFn(message, '删除').then(ok => {
+            if (ok) removeNode(ref);
         });
     }, [mode, selectedTask, removeNode, confirmFn]);
 
@@ -90,13 +95,10 @@ export const useShortcuts = (callbacks?: ShortcutCallbacks) => {
         }
 
         e.preventDefault();
-        try {
-            localStorage.setItem('conductor-clipboard', JSON.stringify(selectedTask));
-            toastFn?.('任务已复制', 'success');
-        } catch {
-            toastFn?.('复制失败', 'error');
-        }
-    }, [mode, selectedTask, toastFn]);
+        // R20：剪贴板只放内存，不写 localStorage（HTTP 任务可能带手写的 Authorization 等请求头）
+        copyTask(JSON.parse(JSON.stringify(selectedTask)));
+        toastFn?.('任务已复制', 'success');
+    }, [mode, selectedTask, copyTask, toastFn]);
 
     // 绑定粘贴键: mod+v
     useHotkeys('mod+v', (e) => {
@@ -104,26 +106,35 @@ export const useShortcuts = (callbacks?: ShortcutCallbacks) => {
         if (isTyping(e as any)) return;
 
         e.preventDefault();
-        try {
-            const data = localStorage.getItem('conductor-clipboard');
-            if (data) {
-                const task = JSON.parse(data);
-                pasteTask(task);
-                toastFn?.('任务已粘贴', 'success');
-            }
-        } catch {
-            toastFn?.('粘贴失败', 'error');
+        const task = useWorkflowStore.getState().copiedTask;
+        if (!task) {
+            toastFn?.('剪贴板里没有任务：先选中一个任务按 ⌘C 复制', 'info');
+            return;
         }
+        pasteTask(task);
+        toastFn?.('任务已粘贴', 'success');
     }, [mode, pasteTask, toastFn]);
 
-    // 绑定保存: mod+s
+    // 绑定保存: mod+s（输入框里也生效，并且总是给出反馈）
     useHotkeys('mod+s', (e) => {
         e.preventDefault();
-        const def = useWorkflowStore.getState().workflowDef;
-        if (def && callbacks?.onSave) {
-            callbacks.onSave(def);
+        // R19：运行态画布展示的是实例定义，保存的永远是编辑中的定义
+        const def = useWorkflowStore.getState().getEditingWorkflowDef();
+        if (!def) {
+            toastFn?.('没有可保存的工作流：请先打开或新建一个工作流', 'info');
+            return;
         }
-    }, [callbacks?.onSave]);
+        if (!callbacks?.onSave) {
+            toastFn?.('当前页面没有接入保存（未提供 onSave）：修改只保留在画布中，请导出 JSON 保存', 'info');
+            return;
+        }
+        try {
+            callbacks.onSave(def);
+            toastFn?.('已交给宿主保存', 'success');
+        } catch (err: any) {
+            toastFn?.(`保存失败：${err?.message || '宿主保存回调出错'}，请稍后重试`, 'error');
+        }
+    }, { enableOnFormTags: true, enableOnContentEditable: true }, [callbacks?.onSave, toastFn]);
 
     return {};
 };

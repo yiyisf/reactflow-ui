@@ -8,14 +8,13 @@ export const templateEcsAutoProvision: WorkflowTemplate = {
   version: '1.0.0',
   title: '云主机自动化交付与环境配置',
   category: 'compute',
-  icon: '🚀',
+  icon: 'rocket',
   valueProposition: '一键完成主机创建、运行时环境自动化部署、基线快照与交付群通知，单次节省 35 分钟手工操作。',
   description: '面向新业务系统上线场景，自动根据指定规格在云平台创建云主机，通过远程免密脚本自动安装 Docker 与运行时依赖，并在验证就绪后自动归档基线快照向运维协同群发送交付卡片。',
   connectors: ['cloud_host', 'dingtalk'],
   roi: {
     minutesSavedPerRun: 35,
     typicalRunsPerWeek: 12,
-    popularityCount: 1420,
   },
   difficulty: 'starter',
   variables: [
@@ -113,6 +112,7 @@ export const templateEcsAutoProvision: WorkflowTemplate = {
         name: 'send_operation_notification',
         taskReferenceName: 'notify_devops',
         type: 'EVENT',
+        sink: 'conductor',
         description: '向运维协同群发送交付卡片',
         inputParameters: {
           _actionId: 'notify.send_message',
@@ -155,14 +155,13 @@ export const templateEcsDailySnapshotBackup: WorkflowTemplate = {
   version: '1.0.0',
   title: '核心云主机每日定时快照备份',
   category: 'security',
-  icon: '💾',
+  icon: 'save',
   valueProposition: '每日自动化创建增量快照并自动清理超期备份，防勒索防误删，单次节省 15 分钟人工检查。',
   description: '自动对生产数据库或核心应用所在的云主机创建带时间戳的增量快照，保留 14 天自动循环轮转，并在完成备份后发送健康汇报。',
   connectors: ['cloud_host', 'dingtalk'],
   roi: {
     minutesSavedPerRun: 15,
     typicalRunsPerWeek: 7,
-    popularityCount: 2310,
   },
   difficulty: 'starter',
   variables: [
@@ -218,6 +217,7 @@ export const templateEcsDailySnapshotBackup: WorkflowTemplate = {
         name: 'send_operation_notification',
         taskReferenceName: 'notify_result',
         type: 'EVENT',
+        sink: 'conductor',
         description: '发送备份执行简报',
         inputParameters: {
           _actionId: 'notify.send_message',
@@ -251,14 +251,13 @@ export const templateEcsHighLoadAutoscale: WorkflowTemplate = {
   version: '1.0.0',
   title: '主机高负载告警与在线自动升配',
   category: 'ops',
-  icon: '⚡',
+  icon: 'zap',
   valueProposition: '检测到 CPU 利用率超标时自动发起升配流程，内置人工审批安全网，秒级在线完成 4C8G -> 8C16G 弹性扩容。',
   description: '自动轮询主机性能指标，一旦触发瓶颈阈值，系统即刻生成规格变更提案并向架构师推送一键审批卡片，审批后自动在线变配，保障大促不卡顿。',
   connectors: ['cloud_host', 'dingtalk', 'approval'],
   roi: {
     minutesSavedPerRun: 40,
     typicalRunsPerWeek: 5,
-    popularityCount: 980,
   },
   difficulty: 'intermediate',
   variables: [
@@ -329,6 +328,7 @@ export const templateEcsHighLoadAutoscale: WorkflowTemplate = {
         name: 'send_operation_notification',
         taskReferenceName: 'notify_upgrade_done',
         type: 'EVENT',
+        sink: 'conductor',
         description: '发送变配完成汇报',
         inputParameters: {
           _actionId: 'notify.send_message',
@@ -363,14 +363,13 @@ export const templateEcsVulnerabilityPatch: WorkflowTemplate = {
   version: '1.0.0',
   title: '生产主机一键漏洞巡检与修复',
   category: 'security',
-  icon: '🛡️',
+  icon: 'shield',
   valueProposition: '修补前自动创建保护快照，免密下发 OS 补丁脚本，带审批确认软重启，消除系统 CVE 高危隐患。',
   description: '解决企业 Linux 主机补丁升级流程繁琐、缺少回滚预案的问题。流程自动先对磁盘建立防护快照，执行补丁更新后通知责任人确认软重启。',
   connectors: ['cloud_host', 'dingtalk', 'approval'],
   roi: {
     minutesSavedPerRun: 45,
     typicalRunsPerWeek: 4,
-    popularityCount: 760,
   },
   difficulty: 'intermediate',
   variables: [
@@ -444,6 +443,7 @@ export const templateEcsVulnerabilityPatch: WorkflowTemplate = {
         name: 'send_operation_notification',
         taskReferenceName: 'report_patch_result',
         type: 'EVENT',
+        sink: 'conductor',
         description: '发送合规汇报',
         inputParameters: {
           _actionId: 'notify.send_message',
@@ -479,14 +479,13 @@ export const templateEcsNightIdleShutdown: WorkflowTemplate = {
   version: '1.0.0',
   title: '非生产环境夜间定时关机降本',
   category: 'cost',
-  icon: '🌙',
+  icon: 'moon',
   valueProposition: '工作日 21:00 自动停止闲置研发测试主机，次日晨自动开机，降低约 65% 计算资源账单。',
   description: '自动在夜间巡检开发测试集群，若无活跃计算任务，则下发优雅安全关机指令，并在协同群汇报当晚关机台数与预计节约的算力金额。',
   connectors: ['cloud_host', 'dingtalk'],
   roi: {
     minutesSavedPerRun: 20,
     typicalRunsPerWeek: 5,
-    popularityCount: 3100,
   },
   difficulty: 'starter',
   variables: [
@@ -540,6 +539,7 @@ export const templateEcsNightIdleShutdown: WorkflowTemplate = {
         name: 'send_operation_notification',
         taskReferenceName: 'notify_cost_saving',
         type: 'EVENT',
+        sink: 'conductor',
         description: '发送夜间节能降本简报',
         inputParameters: {
           _actionId: 'notify.send_message',
@@ -573,14 +573,13 @@ export const templateEcsMorningBoot: WorkflowTemplate = {
   version: '1.0.0',
   title: '测试环境工作日早晨定时自动开机',
   category: 'cost',
-  icon: '🌅',
+  icon: 'sunrise',
   valueProposition: '工作日 08:30 自动唤醒测试主机，自检网络并广播就绪通知，研发开工即可联调无需等待。',
   description: '与夜间关机模板形成完整的节能闭环，在工作日上班前 30 分钟定时批量启动主机，校验网络联通性后发送早报。',
   connectors: ['cloud_host', 'dingtalk'],
   roi: {
     minutesSavedPerRun: 15,
     typicalRunsPerWeek: 5,
-    popularityCount: 2890,
   },
   difficulty: 'starter',
   variables: [
@@ -635,6 +634,7 @@ export const templateEcsMorningBoot: WorkflowTemplate = {
         name: 'send_operation_notification',
         taskReferenceName: 'notify_team_ready',
         type: 'EVENT',
+        sink: 'conductor',
         description: '向研发测试群发送环境就绪广播',
         inputParameters: {
           _actionId: 'notify.send_message',
@@ -669,14 +669,13 @@ export const templateEcsDiskExpansion: WorkflowTemplate = {
   version: '1.0.0',
   title: '磁盘容量告警与在线自动扩容',
   category: 'ops',
-  icon: '💽',
+  icon: 'hard-drive',
   valueProposition: '磁盘利用率超 85% 自动快照并在线扩充云盘容量，免停机扩展文件系统，杜绝业务写爆宕机。',
   description: '自动对磁盘快满的主机执行保护性快照，随后免停机远程下发 growpart 与 resize2fs 脚本刷新空间，最后在运维群反馈扩容结果。',
   connectors: ['cloud_host', 'dingtalk'],
   roi: {
     minutesSavedPerRun: 30,
     typicalRunsPerWeek: 6,
-    popularityCount: 1650,
   },
   difficulty: 'intermediate',
   variables: [
@@ -738,6 +737,7 @@ export const templateEcsDiskExpansion: WorkflowTemplate = {
         name: 'send_operation_notification',
         taskReferenceName: 'notify_expand_done',
         type: 'EVENT',
+        sink: 'conductor',
         description: '发送扩容完成通知',
         inputParameters: {
           _actionId: 'notify.send_message',
@@ -772,14 +772,13 @@ export const templateEcsEmergencyIsolation: WorkflowTemplate = {
   version: '1.0.0',
   title: '突发入侵应急响应与快照取证',
   category: 'security',
-  icon: '🚨',
+  icon: 'bell-ring',
   valueProposition: '发生高危网络入侵威胁时，秒级冻结证据快照并强制关机隔离，将安全暴露面降至最低。',
   description: '面对勒索病毒、WebShell 或异常爆破入侵时，自动对受害主机创建取证快照保存现场内存与日志，随后强制关机切断危害，并向 SecOps 安全小组发送紧急红色通知。',
   connectors: ['cloud_host', 'dingtalk'],
   roi: {
     minutesSavedPerRun: 60,
     typicalRunsPerWeek: 1,
-    popularityCount: 890,
   },
   difficulty: 'advanced',
   variables: [
@@ -827,11 +826,12 @@ export const templateEcsEmergencyIsolation: WorkflowTemplate = {
         name: 'send_operation_notification',
         taskReferenceName: 'alert_secops_incident',
         type: 'EVENT',
+        sink: 'conductor',
         description: '发送安全应急处置最高级别预警',
         inputParameters: {
           _actionId: 'notify.send_message',
           channel: 'webhook_dingtalk',
-          title: '🚨【紧急安全通报】入侵主机已隔离取证',
+          title: '【紧急安全通报】入侵主机已隔离取证',
           content: '受害主机 ${forensics_snapshot.output.instanceId} 已完成现场留证快照 (${forensics_snapshot.output.snapshotId}) 并被强制关机隔离，请 SecOps 立即启动应急调查。',
         },
       },

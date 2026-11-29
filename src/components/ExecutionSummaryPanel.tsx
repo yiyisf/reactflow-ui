@@ -1,34 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import useWorkflowStore from '../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
+import { CmIcon } from './icons/CmIcon';
 import { analyzeExecution, formatDuration, getCategoryIcon, getCategoryColor, ExecutionSummary } from '../utils/executionAnalyzer';
-import { ExecutionStatus } from '../types/workflow';
+import { getStatusMeta } from '../utils/statusMeta';
 import { TemplateExtractor } from './template/TemplateExtractor';
 import './ExecutionSummaryPanel.css';
+import { ArrowRight, ChartColumn, CircleAlert, Hammer, X } from 'lucide-react';
 
-const STATUS_LABELS: Record<ExecutionStatus, string> = {
-    COMPLETED: '完成',
-    COMPLETED_WITH_ERRORS: '完成(含错误)',
-    FAILED: '失败',
-    FAILED_WITH_TERMINAL_ERROR: '终态失败',
-    IN_PROGRESS: '执行中',
-    SCHEDULED: '等待中',
-    TIMED_OUT: '超时',
-    SKIPPED: '跳过',
-    CANCELED: '已取消',
-};
-
-const STATUS_COLORS: Record<string, string> = {
-    COMPLETED: 'var(--status-completed)',
-    COMPLETED_WITH_ERRORS: 'var(--status-completed)',
-    FAILED: 'var(--status-failed)',
-    FAILED_WITH_TERMINAL_ERROR: 'var(--status-failed)',
-    IN_PROGRESS: 'var(--status-running)',
-    SCHEDULED: 'var(--status-scheduled)',
-    TIMED_OUT: 'var(--status-failed)',
-    SKIPPED: 'var(--status-skipped, #6b7280)',
-    CANCELED: 'var(--status-failed)',
-};
+/** Sandbox dry runs use this id prefix; they are not real runs, so they cannot become templates (R17). */
+const isSandboxInstance = (workflowId?: string) => !!workflowId && workflowId.startsWith('sandbox-dryrun-');
 
 const ExecutionSummaryPanel: React.FC = () => {
     const [showExtractor, setShowExtractor] = useState(false);
@@ -53,25 +34,24 @@ const ExecutionSummaryPanel: React.FC = () => {
     const successRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
     const wfStatus = workflowInstance?.status;
-    const statusColor = wfStatus ? STATUS_COLORS[wfStatus] ?? 'var(--text-secondary)' : 'var(--text-secondary)';
+    const wfMeta = wfStatus ? getStatusMeta(wfStatus) : null;
+    const WfIcon = wfMeta?.icon;
 
     return (
         <div className="esp-panel glass-panel">
             {/* Header */}
             <div className="esp-header">
                 <div className="esp-title">
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                        <rect x="2" y="2" width="12" height="12" rx="2" />
-                        <path d="M5 8h6M5 5h3M5 11h4" />
-                    </svg>
+                    <ChartColumn size={14} strokeWidth={1.75} aria-hidden="true" />
                     执行分析
                 </div>
-                {wfStatus && (
-                    <span className="esp-wf-status" style={{ color: statusColor }}>
-                        {STATUS_LABELS[wfStatus as ExecutionStatus] ?? wfStatus}
+                {wfMeta && WfIcon && (
+                    <span className="esp-wf-status" style={{ color: wfMeta.color, display: 'inline-flex', alignItems: 'center', gap: 4 }} title={wfStatus}>
+                        <WfIcon size={12} strokeWidth={1.75} aria-hidden="true" />
+                        {wfMeta.label}
                     </span>
                 )}
-                {workflowInstance && (
+                {workflowInstance && !isSandboxInstance(workflowInstance.workflowId) && (
                     <button
                         onClick={() => setShowExtractor(true)}
                         style={{
@@ -91,11 +71,11 @@ const ExecutionSummaryPanel: React.FC = () => {
                         }}
                         title="将本次执行实例脱敏并提炼为公共标准化模板"
                     >
-                        <span>🛠️</span>
+                        <span><Hammer size={14} strokeWidth={1.75} aria-hidden="true" /></span>
                         <span>提取为模板</span>
                     </button>
                 )}
-                <button className="esp-close" onClick={() => setShowAnalysisPanel(false)}>✕</button>
+                <button className="esp-close" onClick={() => setShowAnalysisPanel(false)}><X size={14} strokeWidth={1.75} aria-hidden="true" /></button>
             </div>
 
             <div className="esp-content">
@@ -133,15 +113,13 @@ const ExecutionSummaryPanel: React.FC = () => {
                 {steps.filter(s => s.diagnostics.length > 0).map(step => (
                     <div key={step.taskRef} className="esp-diagnostic-card">
                         <div className="esp-diag-task-ref">
-                            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" style={{ color: 'var(--status-failed)', flexShrink: 0 }}>
-                                <path d="M8 1a7 7 0 100 14A7 7 0 008 1zm-.75 4a.75.75 0 011.5 0v3.5a.75.75 0 01-1.5 0V5zm.75 7a1 1 0 110-2 1 1 0 010 2z" />
-                            </svg>
+                            <CircleAlert size={12} strokeWidth={1.75} aria-hidden="true" style={{ color: 'var(--status-failed)', flexShrink: 0 }} />
                             {step.taskRef}
                         </div>
                         {step.diagnostics.map((diag, i) => (
                             <div key={i} className="esp-diag-item" style={{ borderLeftColor: getCategoryColor(diag.category) }}>
                                 <div className="esp-diag-title">
-                                    <span>{getCategoryIcon(diag.category)}</span>
+                                    <span style={{ display: 'inline-flex' }}><CmIcon name={getCategoryIcon(diag.category)} size={14} /></span>
                                     {diag.title}
                                 </div>
                                 <p className="esp-diag-explanation">{diag.explanation}</p>
@@ -150,9 +128,7 @@ const ExecutionSummaryPanel: React.FC = () => {
                                     onClick={() => switchToEditAndFocusParam(step.taskRef, diag.suggestEditParam)}
                                 >
                                     去修复
-                                    <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                                        <path d="M5 8h6M9 5l3 3-3 3" />
-                                    </svg>
+                                    <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
                                 </button>
                             </div>
                         ))}
@@ -170,7 +146,8 @@ const ExecutionSummaryPanel: React.FC = () => {
                         <span>重试</span>
                     </div>
                     {steps.map((step, idx) => {
-                        const color = STATUS_COLORS[step.status] ?? 'var(--text-secondary)';
+                        const meta = getStatusMeta(step.status);
+                        const StepIcon = meta.icon;
                         const task = taskMap[step.taskRef];
                         return (
                             <button
@@ -181,13 +158,14 @@ const ExecutionSummaryPanel: React.FC = () => {
                             >
                                 <span className="esp-step-idx">{idx + 1}</span>
                                 <span className="esp-step-ref">{step.taskRef}</span>
-                                <span className="esp-step-status" style={{ color }}>
-                                    <span className="esp-status-dot" style={{ background: color }} />
-                                    {STATUS_LABELS[step.status] ?? step.status}
+                                <span className="esp-step-status" style={{ color: meta.color }} title={step.status}>
+                                    <StepIcon size={12} strokeWidth={1.75} aria-hidden="true" />
+                                    {meta.label}
                                 </span>
                                 <span className="esp-step-duration">{formatDuration(step.durationMs)}</span>
-                                <span className="esp-step-retry" style={{ color: step.retryCount > 0 ? 'var(--status-failed)' : 'var(--text-secondary)' }}>
-                                    {step.retryCount > 0 ? `${step.retryCount}次` : '-'}
+                                <span className="esp-step-retry" style={{ color: step.retryCount > 0 ? 'var(--status-failed)' : 'var(--text-secondary)' }}
+                                    title={step.iterationCount > 0 ? `${step.iterationCount} 轮迭代` : undefined}>
+                                    {step.retryCount > 0 ? `${step.retryCount} 次` : '-'}
                                 </span>
                             </button>
                         );
@@ -202,7 +180,7 @@ const ExecutionSummaryPanel: React.FC = () => {
                     instance={workflowInstance}
                     onClose={() => setShowExtractor(false)}
                     onPublished={() => {
-                        console.log('[ExecutionSummaryPanel] 模板已成功发布到场景中心');
+                        console.log('[ExecutionSummaryPanel] 模板已发布到本页模板中心');
                     }}
                 />
             )}

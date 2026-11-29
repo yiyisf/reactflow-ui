@@ -1,3 +1,4 @@
+import { redactForModel } from './ai/redact';
 import { WorkflowDef, TaskDef } from '../types/conductor';
 
 /**
@@ -56,7 +57,7 @@ Task Reference Name: ${task.taskReferenceName}
 Task Type: ${task.type}
 
 Full Workflow Structure for reference:
-${JSON.stringify(workflow, null, 2)}
+${JSON.stringify(redactForModel(workflow), null, 2)}
 
 Requirement: Suggest 3 meaningful 'inputParameters' or JSONPath expressions for this task based on the workflow context.
 Return the suggestions as a JSON array of objects with { label, value, description }.

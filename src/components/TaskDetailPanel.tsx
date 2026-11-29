@@ -1,3 +1,4 @@
+import { restoreRedacted, unresolvedRedactionMessage } from '../services/ai/redact';
 import { memo, useState, useEffect, useMemo, useRef } from 'react';
 import useWorkflowStore from '../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -149,11 +150,15 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
                 config
             );
             if (requestId !== aiFillRequestRef.current) return;
+            // A24：发给模型的入参已打码，写回前把「已隐藏」占位还原成原值；还原不了的提示用户重新填写
+            const original = effectiveTask.inputParameters ?? {};
+            const restored = restoreRedacted(generated, original);
             setAiFillDiff({
                 ref: requestRef,
-                generated,
-                original: effectiveTask.inputParameters ?? {},
+                generated: restored.value,
+                original,
             });
+            if (restored.unresolved.length > 0) setAiNotice(unresolvedRedactionMessage(restored.unresolved));
         } catch (err: any) {
             if (requestId !== aiFillRequestRef.current) return;
             setAiNotice(`AI 填充失败：${err?.message || 'AI 服务返回了无法识别的错误，请重试'}`);

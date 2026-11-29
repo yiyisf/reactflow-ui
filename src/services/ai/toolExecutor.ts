@@ -26,6 +26,7 @@ import type { WorkflowDef, TaskDef } from '../../types/conductor';
 import type { WorkflowLibraryItem, WorkflowLevel } from '../../types/workflowLibrary';
 import type { ValidationResults } from '../../types/workflow';
 import { syncForkJoinOn } from '../../parser/conductorGenerator';
+import { redactForModel, restoreRedacted, unresolvedRedactionMessage } from './redact';
 
 // ─── Patch operation types ───────────────────────────────────────────────────
 
@@ -278,6 +279,12 @@ export function applyPatchWithReport(def: WorkflowDef, ops: PatchOp[]): PatchRep
                     miss(op, '缺少 task 定义');
                     break;
                 }
+                // A22：引用名重复时不生成方案，让模型换名重试
+                const existing = collectAllTasksInOrder(result.tasks ?? []).map(t => t.taskReferenceName);
+                if (task.taskReferenceName && existing.includes(task.taskReferenceName)) {
+                    miss(op, `引用名 ${task.taskReferenceName} 已被其他任务使用：换一个工作流内唯一的 taskReferenceName`);
+                    break;
+                }
                 if (op.parentRef) {
                     let found = false;
                     let supported = true;
@@ -384,6 +391,7 @@ export function applyPatchWithReport(def: WorkflowDef, ops: PatchOp[]): PatchRep
                 let found = false;
                 let supported = true;
                 const hasFirstTask = !!op.task && typeof op.task === 'object' && !!op.task.taskReferenceName;
+                const firstTaskDuplicate = hasFirstTask && collectAllTasksInOrder(result.tasks ?? []).some(t => t.taskReferenceName === op.task!.taskReferenceName);
                 result.tasks = transformTasksRecursively(
                     result.tasks,
                     t => t.taskReferenceName === op.ref,
@@ -393,7 +401,7 @@ export function applyPatchWithReport(def: WorkflowDef, ops: PatchOp[]): PatchRep
                             supported = false;
                             return t;
                         }
-                        if (!hasFirstTask) return t;
+                        if (!hasFirstTask || firstTaskDuplicate) return t;
                         const forkTasks = (t.forkTasks ?? []) as TaskDef[][];
                         return { ...t, forkTasks: [...forkTasks, [op.task as TaskDef]] };
                     },
@@ -401,6 +409,7 @@ export function applyPatchWithReport(def: WorkflowDef, ops: PatchOp[]): PatchRep
                 if (!found) miss(op, `找不到 FORK_JOIN 任务 ${op.ref}`);
                 else if (!supported) miss(op, `任务 ${op.ref} 不是 FORK_JOIN，不能添加并行分支`);
                 else if (!hasFirstTask) miss(op, '新分支需要带上第一个任务：在 task 里给出完整的 TaskDef（name、taskReferenceName、type）');
+                else if (firstTaskDuplicate) miss(op, `引用名 ${op.task!.taskReferenceName} 已被其他任务使用：换一个工作流内唯一的 taskReferenceName`);
                 break;
             }
 
@@ -619,6 +628,38 @@ export function executeToolCall(
     args: Record<string, any>,
     ctx: ToolExecutionContext,
 ): ToolCallResult {
+    const result = executeToolCallInner(toolName, args, ctx);
+    return restoreRedactedInResult(result, ctx);
+}
+
+/**
+ * A24：模型看到的是打码后的定义，写回的方案 / 草稿里可能带着「已隐藏」占位。
+ * 按任务引用名与字段路径还原成画布上的原值，再按还原后的定义重算 diff；还原不了的位置记为方案的校验错误。
+ */
+function restoreRedactedInResult(result: ToolCallResult, ctx: ToolExecutionContext): ToolCallResult {
+    const original = ctx.workflowDef;
+    if (result.type === 'stage' && result.workingDraft) {
+        return { ...result, workingDraft: restoreRedacted(result.workingDraft, original).value };
+    }
+    if (result.type !== 'propose' || !result.proposed) return result;
+    const { value: proposed, unresolved } = restoreRedacted(result.proposed, original);
+    if (proposed === result.proposed && unresolved.length === 0) return result;
+    const next: ToolCallResult = { ...result, proposed, diff: computeDiff(original, proposed) };
+    if (unresolved.length > 0 && result.verification) {
+        next.verification = {
+            ...result.verification,
+            isValid: false,
+            errors: [...result.verification.errors, { type: 'GLOBAL', ref: '', message: unresolvedRedactionMessage(unresolved) }],
+        };
+    }
+    return next;
+}
+
+function executeToolCallInner(
+    toolName: string,
+    args: Record<string, any>,
+    ctx: ToolExecutionContext,
+): ToolCallResult {
     // Sentinel from protocolAdapter when SSE JSON was truncated (output token limit hit).
     if (args.__truncated__) {
         return { type: 'error', text: `工具调用参数被截断（输出超出 token 限制）。请将工作流拆分为更小的步骤，或先创建骨架工作流再通过 patch_workflow 逐步完善。` };
@@ -786,7 +827,8 @@ export function executeToolCall(
             if (args.includeFull) {
                 return {
                     type: 'info',
-                    text: `工作流「${targetDef.name}」完整定义：\n\`\`\`json\n${JSON.stringify(targetDef, null, 2)}\n\`\`\``,
+                    // A24：发给模型前打码手写的凭据
+                    text: `工作流「${targetDef.name}」完整定义：\n\`\`\`json\n${JSON.stringify(redactForModel(targetDef), null, 2)}\n\`\`\``,
                 };
             }
             // Return per-task detail (inputParameters, timeoutSeconds, retryCount, etc.)
@@ -796,7 +838,7 @@ export function executeToolCall(
                 if (t.timeoutSeconds) detail.push(`超时: ${t.timeoutSeconds}s`);
                 if (t.retryCount !== undefined) detail.push(`重试: ${t.retryCount}`);
                 if (t.inputParameters && Object.keys(t.inputParameters).length > 0) {
-                    detail.push(`inputParameters: ${JSON.stringify(t.inputParameters)}`);
+                    detail.push(`inputParameters: ${JSON.stringify(redactForModel(t.inputParameters))}`);
                 }
                 if (t.type === 'HTTP' && t.httpRequest) {
                     detail.push(`HTTP: ${t.httpRequest.method} ${t.httpRequest.uri}`);

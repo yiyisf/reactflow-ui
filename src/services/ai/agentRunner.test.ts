@@ -296,6 +296,34 @@ describe('AgentRunner', () => {
             expect(useAiStore.getState().timelineEntries.some(e => e.label.includes('已拒绝调用 replace_workflow'))).toBe(true);
         });
 
+        it('[A23-01] 本轮的拒绝记录保存在助手消息上，下一轮清空时间线后仍可查看', async () => {
+            const { transport } = scriptedTransport([
+                [{ type: 'tool_call', id: 't1', name: 'replace_workflow', args: { workflow: validWorkflow } }],
+                [{ type: 'text', content: '好的' }, { type: 'done' }],
+                [{ type: 'text', content: '第二轮' }, { type: 'done' }],
+            ]);
+            useAiStore.getState().setConfig({ apiKey: '', transport });
+
+            const runner = new AgentRunner(() => ({ aiPermissions: { canEdit: false } }), testStores);
+            await runner.send('改成并行');
+            const firstReply = fromEnd(useAiStore.getState().messages)!;
+            expect(firstReply.role).toBe('assistant');
+            expect(firstReply.notices?.some(n => n.includes('已拒绝调用 replace_workflow'))).toBe(true);
+
+            await runner.send('再问一次');
+            const msgs = useAiStore.getState().messages;
+            expect(msgs.find(m => m.id === firstReply.id)?.notices?.some(n => n.includes('已拒绝调用 replace_workflow'))).toBe(true);
+            expect(fromEnd(msgs)!.notices).toBeUndefined();
+        });
+
+        it('[A23-02] 没有拦截时消息不带记录', async () => {
+            const { transport } = scriptedTransport([[{ type: 'text', content: '你好' }, { type: 'done' }]]);
+            useAiStore.getState().setConfig({ apiKey: '', transport });
+            const runner = new AgentRunner(() => ({}), testStores);
+            await runner.send('你好');
+            expect(fromEnd(useAiStore.getState().messages)!.notices).toBeUndefined();
+        });
+
         it('[A17-02] 运行态下 patch_workflow 与草稿阶段工具都被拒绝，安全网也不自动提交方案', async () => {
             useWorkflowStore.getState().setMode('run');
             const { transport } = scriptedTransport([

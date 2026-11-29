@@ -194,8 +194,11 @@ export const validateWorkflow = (workflowDef: WorkflowDef | null): ValidationRes
     });
 
     // 3. 结构性校验 (环路检测)
-    const cycleErrors = detectCycles(workflowDef.tasks);
-    errors.push(...cycleErrors);
+    // A22：有重复引用名时依赖图按名字合并了不同任务，会算出不存在的「环路」；此时只报重复引用名
+    const hasDuplicateRefs = errors.some(e => e.message === '引用名在工作流中必须唯一');
+    if (!hasDuplicateRefs) {
+        errors.push(...detectCycles(workflowDef.tasks));
+    }
 
     // 4. Custom rules from rule engine (injected by integrators)
     if (ruleEngine.hasRules()) {

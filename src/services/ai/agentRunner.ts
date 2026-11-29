@@ -891,6 +891,9 @@ export class AgentRunner {
             }
         } finally {
             if (isCurrent()) {
+                // A23：本轮的拦截 / 警告记录随助手消息保存，时间线清空后仍可查看
+                const notices = ai.getState().timelineEntries.filter(e => e.icon === 'warning').map(e => e.label);
+                ai.getState().appendMessageNotices(assistantMsgId, notices);
                 ai.getState().setStreaming(false);
                 ai.getState().setStreamingText('');
                 ai.getState().setToolStatus('');

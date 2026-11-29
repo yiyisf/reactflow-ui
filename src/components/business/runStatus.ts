@@ -6,7 +6,7 @@ export interface RunStatusBadge {
   label: string;
   /** 颜色 token（var(--cm-status-*)） */
   color: string;
-  icon: 'check' | 'x' | 'timer' | 'skip' | 'loader' | 'circle' | 'ban' | 'alert';
+  icon: 'check' | 'x' | 'timer' | 'skip' | 'loader' | 'circle' | 'ban' | 'alert' | 'history';
 }
 
 const BADGES: Record<string, RunStatusBadge> = {
@@ -19,7 +19,12 @@ const BADGES: Record<string, RunStatusBadge> = {
   IN_PROGRESS: { label: '运行中', color: 'var(--cm-status-running)', icon: 'loader' },
   SCHEDULED: { label: '等待中', color: 'var(--cm-status-pending)', icon: 'circle' },
   CANCELED: { label: '已取消', color: 'var(--cm-status-skipped)', icon: 'ban' },
+  /** B23：试跑后流程又改过，结果不再代表当前定义（SDK 内部状态，不是 Conductor 状态） */
+  STALE: { label: '结果已过期', color: 'var(--cm-status-skipped)', icon: 'history' },
 };
+
+/** B23：试跑结果过期时卡片徽标使用的状态值 */
+export const STALE_RUN_STATUS = 'STALE';
 
 export function runStatusBadge(status: string | undefined | null): RunStatusBadge {
   return (status && BADGES[status]) || { label: '等待中', color: 'var(--cm-status-pending)', icon: 'circle' };

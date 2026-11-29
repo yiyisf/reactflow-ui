@@ -6,6 +6,7 @@
  * 以 WorkflowSnapshot 形式传入，使本模块保持纯函数、可脱离 store 单测。
  */
 
+import { redactForModel } from './redact';
 import type { Edge } from 'reactflow';
 import type { WorkflowDef, TaskDef, WorkflowInstance } from '../../types/conductor';
 import type { EditorMode, TaskExecutionData, ValidationResults } from '../../types/workflow';
@@ -205,7 +206,7 @@ export function formatContextForPrompt(ctx: WorkflowContext): string {
             `- 下游: ${ft.downstreamRefs.join(', ') || '无'}` +
             execLine +
             (ft.task.inputParameters
-                ? `\n- 参数: ${JSON.stringify(ft.task.inputParameters)}`
+                ? `\n- 参数: ${JSON.stringify(redactForModel(ft.task.inputParameters))}`
                 : '')
         );
     }
@@ -219,7 +220,7 @@ export function formatContextForPrompt(ctx: WorkflowContext): string {
     if (ctx.fullDef) {
         parts.push(
             `### 画布工作流完整 JSON（以此为权威数据源，生成流程图或分析必须基于此）\n` +
-            `\`\`\`json\n${JSON.stringify(ctx.fullDef, null, 2)}\n\`\`\``
+            `\`\`\`json\n${JSON.stringify(redactForModel(ctx.fullDef), null, 2)}\n\`\`\``
         );
     }
 

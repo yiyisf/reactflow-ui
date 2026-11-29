@@ -142,23 +142,33 @@ export function maskTextBodySecrets(text: string, contentType: string, warnings:
             .join('&');
     }
 
+    const out = maskSecretsInText(text, mark);
+    warnings.push('请求体按文本整体导入，已替换能识别出的敏感字段；其他写法里的凭据识别不到，请导入后检查请求体');
+    return out;
+}
+
+/**
+ * 在文本中查找 `"key": "value"` / `"key": value`、`<key>value</key>`、`key=value` 三种写法，
+ * 敏感字段名的值交给 `replace(name)` 生成替换文本。已是 `${...}` 的值原样保留。
+ * 接口导入（替换为 `${workflow.input.xxx}`）与发给模型前打码（替换为「已隐藏」）共用。
+ */
+export function maskSecretsInText(text: string, replace: (name: string) => string): string {
     let out = text;
     // "key": "value"  /  "key": 123 / true / 裸值
     out = out.replace(/"([^"\\]+)"(\s*:\s*)("(?:[^"\\]|\\.)*"|[^,}\]\s]+)/g, (whole, name: string, sep: string, value: string) => {
         if (!isSensitiveName(name) || !NOT_PLACEHOLDER(value)) return whole;
-        return `"${name}"${sep}"${mark(name)}"`;
+        return `"${name}"${sep}"${replace(name)}"`;
     });
     // <key>value</key>
     out = out.replace(/<([A-Za-z_][\w.-]*)(\s[^>]*)?>([^<]*)<\/\1>/g, (whole, name: string, attrs: string | undefined, value: string) => {
         if (!isSensitiveName(name) || !value.trim() || !NOT_PLACEHOLDER(value)) return whole;
-        return `<${name}${attrs ?? ''}>${mark(name)}</${name}>`;
+        return `<${name}${attrs ?? ''}>${replace(name)}</${name}>`;
     });
     // key=value（以 & ; 换行 空白分隔）
     out = out.replace(/(^|[&;\s?])([A-Za-z_][\w.-]*)=([^&;\s]+)/g, (whole, lead: string, name: string, value: string) => {
         if (!isSensitiveName(name) || !NOT_PLACEHOLDER(value)) return whole;
-        return `${lead}${name}=${mark(name)}`;
+        return `${lead}${name}=${replace(name)}`;
     });
 
-    warnings.push('请求体按文本整体导入，已替换能识别出的敏感字段；其他写法里的凭据识别不到，请导入后检查请求体');
     return out;
 }

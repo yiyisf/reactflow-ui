@@ -10,6 +10,7 @@
  */
 
 import { getConductorTarget, type ConductorTarget } from '../../utils/conductorTarget';
+import { redactForModel, REDACTED } from './redact';
 import { formatContextForPrompt, buildContext } from './contextEngine';
 import type { WorkflowSnapshot } from './contextEngine';
 import { classifyIntent, getContextOptions } from './intentClassifier';
@@ -136,6 +137,8 @@ export function buildSystemPrompt(
     const parts = [systemPrompt ?? BASE_SYSTEM_PROMPT];
     // E29 / E30：目标引擎的求值器与脚本版本（服务端事实，自定义 systemPrompt 时同样注入）
     parts.push(buildConductorTargetHint());
+    // A24：画布上下文里的凭据已打码，告诉模型如何对待占位
+    parts.push(`## 已隐藏的敏感值\n上下文里值为「${REDACTED}」的字段是凭据等敏感信息，已对你隐藏。修改任务时原样保留这个占位（系统会还原成真实值），不要编造、改写或删除它；需要用户提供新值时直接说明。`);
 
     // Pending proposal awaiting user confirmation (M2.2: proposal no longer blocks chat input)
     if (pendingProposalDef) {
@@ -146,7 +149,7 @@ export function buildSystemPrompt(
             `新方案的差异仍相对画布计算，因此方案里已有的改动会保留。` +
             `如果用户是在此方案基础上继续调整，用 patch_workflow 只提交新增的修改即可；` +
             `只有用户提出全新需求时才用 replace_workflow 重新生成完整方案。\n\n` +
-            `\`\`\`json\n${JSON.stringify(pendingProposalDef, null, 2)}\n\`\`\``
+            `\`\`\`json\n${JSON.stringify(redactForModel(pendingProposalDef), null, 2)}\n\`\`\``
         );
     }
 

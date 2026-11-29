@@ -14,6 +14,7 @@ import {
   Timer,
   Trash2,
   TriangleAlert,
+  History as HistoryIcon,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ const RUN_ICONS: Record<RunStatusBadge['icon'], LucideIcon> = {
   circle: Circle,
   ban: Ban,
   alert: TriangleAlert,
+  history: HistoryIcon,
 };
 
 const pill = (color: string): React.CSSProperties => ({
@@ -68,7 +70,7 @@ export const RunBadge: React.FC<{ status?: string }> = ({ status }) => {
   const b = runStatusBadge(status);
   const Icon = RUN_ICONS[b.icon];
   return (
-    <span style={pill(b.color)} title={`试跑结果：${b.label}（${status}）`}>
+    <span style={pill(b.color)} title={status === 'STALE' ? '流程在试跑之后修改过，这个结果不代表当前流程：请重新试跑' : `试跑结果：${b.label}（${status}）`}>
       <Icon {...ICON} />
       试跑{b.label}
     </span>

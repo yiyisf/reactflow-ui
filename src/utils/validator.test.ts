@@ -50,8 +50,9 @@ describe('validateWorkflow', () => {
         expect(result.warnings.some(w => w.message.includes('Method'))).toBe(true);
     });
 
-    it('detects an illegal cycle between tasks (excluding DO_WHILE)', () => {
-        // SWITCH branch that loops back to an earlier task creates a genuine cycle.
+    it('a task that "loops back" to an earlier ref is reported as a duplicate reference name, not a cycle (A22)', () => {
+        // Conductor 的定义是一棵任务树，不能跳回前面的任务；分支里写同名任务只会是重复引用名，
+        // 服务端报「taskReferenceName: start should be unique」。只报重复，不再附带误导性的「检测到环路」。
         const def: WorkflowDef = {
             name: 'wf', version: 1,
             tasks: [
@@ -59,8 +60,9 @@ describe('validateWorkflow', () => {
                 task('sw', { type: 'SWITCH', decisionCases: { back: [task('start')] } } as any),
             ],
         } as any;
-        const result = validateWorkflow(def);
-        expect(result.errors.some(e => e.message.toLowerCase().includes('环') || e.message.toLowerCase().includes('cycle'))).toBe(true);
+        const messages = validateWorkflow(def).errors.map(e => e.message);
+        expect(messages).toContain('引用名在工作流中必须唯一');
+        expect(messages.some(m => m.includes('环路'))).toBe(false);
     });
 });
 

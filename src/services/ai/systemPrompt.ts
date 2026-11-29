@@ -9,6 +9,7 @@
  * BASE_SYSTEM_PROMPT 和 buildSystemPrompt 均已导出，集成方可按需复用。
  */
 
+import { getConductorTarget, type ConductorTarget } from '../../utils/conductorTarget';
 import { formatContextForPrompt, buildContext } from './contextEngine';
 import type { WorkflowSnapshot } from './contextEngine';
 import { classifyIntent, getContextOptions } from './intentClassifier';
@@ -92,6 +93,23 @@ export const BASE_SYSTEM_PROMPT = `你是 Netflix Conductor 工作流建模专�
  *                           用户可以继续描述修改意见——注入此上下文后 AI 会把新消息理解为
  *                           "基于这份提案继续调整"，而非从当前画布另起炉灶。
  */
+/** 目标 Conductor 引擎的约束（v1.3.3 · E29 / E30），随 setConductorTarget 变化 */
+export function buildConductorTargetHint(target: ConductorTarget = getConductorTarget()): string {
+    const es = target.scriptEcmaVersion === 5 ? 'ES5.1' : 'ES2015';
+    const banned = target.scriptEcmaVersion === 5
+        ? '不能用 const / let、箭头函数、模板字符串、解构、class，只用 var 与 function'
+        : (target.unsupportedScriptSyntax.length ? `不能用这些语法：${target.unsupportedScriptSyntax.join('、')}` : '可以使用 ES2015 语法');
+    return [
+        `## 目标引擎：${target.label}`,
+        `- 求值器只能用 ${target.evaluators.map(e => `\`${e}\``).join('、')}（INLINE 写在 \`inputParameters.evaluatorType\`，SWITCH 写在 \`evaluatorType\`）；脚本一律用 \`javascript\`，不要用 graaljs`,
+        `- 脚本（INLINE 的 expression、SWITCH 的 javascript expression、DO_WHILE 的 loopCondition）按 ${es} 执行：${banned}`,
+        '- 脚本直接执行、不包函数：顶层不能写 return，最后一个表达式的值就是结果；需要多行逻辑时写成 (function () { ...; return x; })()',
+        '- SWITCH / DECISION 的表达式和 loopCondition 里不能写 ${...}，用 $.xxx 读取输入；只有 INLINE 的 expression 会先替换 ${...}',
+        '- TERMINATE 必须写 inputParameters.terminationStatus（COMPLETED / FAILED / TERMINATED），且不能设为 optional',
+        '- DO_WHILE 必须有 loopCondition 且 loopOver 不能为空；不要用 inputParameters.items 列表迭代（不支持）；keepLastN 写在 inputParameters 里',
+    ].join('\n');
+}
+
 export function buildSystemPrompt(
     userInput: string,
     workflowSnapshot: WorkflowSnapshot,
@@ -116,6 +134,8 @@ export function buildSystemPrompt(
 
     // Base layer: use custom or built-in
     const parts = [systemPrompt ?? BASE_SYSTEM_PROMPT];
+    // E29 / E30：目标引擎的求值器与脚本版本（服务端事实，自定义 systemPrompt 时同样注入）
+    parts.push(buildConductorTargetHint());
 
     // Pending proposal awaiting user confirmation (M2.2: proposal no longer blocks chat input)
     if (pendingProposalDef) {

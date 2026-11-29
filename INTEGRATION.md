@@ -84,6 +84,25 @@ const [def, setDef] = useState<WorkflowDef>(loaded);
 
 传入内容不同的定义时 IDE 会重新加载它：流程名变了视为换了一个流程，会清空撤销历史；同一流程被宿主改动时保留撤销历史。`AiWorkflowIDE` 同样适用。
 
+### 目标 Conductor 引擎（v1.3.3）
+
+校验器、浏览器沙箱与 AI 都按「目标引擎」判断定义能不能在服务端执行。默认是 Conductor OSS v3.21.20：
+
+| 项目 | 默认值 | 影响 |
+| --- | --- | --- |
+| 求值器 | `javascript`、`python`、`value-param` | 用 `graaljs` 等未注册的求值器时报错；AI 规范化自动改为 `javascript` |
+| 脚本版本 | ES5.1（Nashorn 默认） | SWITCH / DECISION 表达式、INLINE、LAMBDA、`loopCondition` 里的 `const`、`let`、箭头函数、模板字符串等报错；沙箱同样判为失败 |
+
+服务端设置了 `CONDUCTOR_NASHORN_ES6_ENABLED=true` 后，在应用启动时调用一次即可，不需要等 SDK 发版：
+
+```ts
+import { setConductorTarget } from '@yiyi_zhang/reactflow-ui';
+
+setConductorTarget({ scriptEcmaVersion: 2015 });
+```
+
+Nashorn 只实现了部分 ES6。开启前请在目标服务端实测，把不支持的语法（acorn 的 AST 节点类型）写进 `unsupportedScriptSyntax`，例如 `setConductorTarget({ scriptEcmaVersion: 2015, unsupportedScriptSyntax: ['ClassDeclaration', 'ClassExpression'] })`。同一页面上的所有 IDE 实例共用这份配置。也可以单独调用 `checkConductorScript(code, kind)` 检查一段脚本。
+
 ### 运行态集成 (Runtime)
 
 如果需要展示工作流的执行状态，请传入 `workflowExecution` 属性。

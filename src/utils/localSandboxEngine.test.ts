@@ -192,7 +192,7 @@ describe('In-Browser Deterministic Dry-Run Sandbox Engine', () => {
   it('sync API does not invent script results: INLINE is marked not executed', () => {
     const wf: WorkflowDef = {
       name: 'sync_inline',
-      tasks: [{ name: 'calc', taskReferenceName: 'calc', type: 'INLINE', inputParameters: { evaluatorType: 'graaljs', expression: '1 + 1' } }],
+      tasks: [{ name: 'calc', taskReferenceName: 'calc', type: 'INLINE', inputParameters: { evaluatorType: 'javascript', expression: '1 + 1' } }],
     };
     const instance = executeLocalSandboxDryRun(wf);
     expect(instance.isSandbox).toBe(true);
@@ -219,7 +219,7 @@ describe('Async sandbox: tasks without outside systems run for real', () => {
         name: 'calc',
         taskReferenceName: 'calc',
         type: 'INLINE',
-        inputParameters: { evaluatorType: 'graaljs', a: '${workflow.input.a}', expression: '(function(){ return $.a * 2; })()' },
+        inputParameters: { evaluatorType: 'javascript', a: '${workflow.input.a}', expression: '(function(){ return $.a * 2; })()' },
       },
       {
         name: 'sum',

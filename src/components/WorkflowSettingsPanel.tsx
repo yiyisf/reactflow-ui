@@ -104,7 +104,7 @@ const WorkflowSettingsPanel = ({ isOpen, onClose }: WorkflowSettingsPanelProps) 
         fontWeight: 600,
     };
 
-    const renderInput = (label: string, field: string, type: 'text' | 'number' = 'text', opts?: { readOnly?: boolean; placeholder?: string }) => (
+    const renderInput = (label: string, field: string, type: 'text' | 'number' = 'text', opts?: { readOnly?: boolean; placeholder?: string; hint?: string }) => (
         <div style={{ marginBottom: '20px' }}>
             <label style={labelStyle}>{label.toUpperCase()}</label>
             <input
@@ -116,6 +116,7 @@ const WorkflowSettingsPanel = ({ isOpen, onClose }: WorkflowSettingsPanelProps) 
                 placeholder={opts?.placeholder}
                 style={{ ...inputStyle, opacity: (isReadOnly || opts?.readOnly) ? 0.6 : 1 }}
             />
+            {opts?.hint && <div style={{ marginTop: '6px', fontSize: '11px', color: 'var(--text-secondary)' }}>{opts.hint}</div>}
         </div>
     );
 
@@ -207,7 +208,11 @@ const WorkflowSettingsPanel = ({ isOpen, onClose }: WorkflowSettingsPanelProps) 
                 {renderInput('版本号', 'version', 'number')}
             </div>
             {renderTextArea('描述信息', 'description', false, 3)}
-            {renderInput('负责人邮箱', 'ownerEmail', 'text', { placeholder: 'owner@example.com' })}
+            {/* E34：Conductor 默认要求 ownerEmail；用户环境由治理服务在保存时补充，这里只提示、不进校验结果 */}
+            {renderInput('负责人邮箱', 'ownerEmail', 'text', {
+                placeholder: 'owner@example.com',
+                hint: (localDef as any)?.ownerEmail ? undefined : 'Conductor 要求填写负责人邮箱；留空时由治理服务在保存时补充',
+            })}
             {renderInput('Schema 版本', 'schemaVersion', 'number', { readOnly: true })}
         </>
     );

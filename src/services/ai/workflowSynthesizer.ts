@@ -9,6 +9,7 @@
  */
 
 import { validateWorkflow } from '../../utils/validator';
+import { getConductorTarget, isEvaluatorSupported } from '../../utils/conductorTarget';
 import type { WorkflowDef, TaskDef } from '../../types/conductor';
 import type { ValidationItem } from '../../types/workflow';
 
@@ -228,6 +229,17 @@ export function normalizeTaskDef(task: TaskDef, autoFixed: string[] = [], option
             delete t.inputParameters.sink;
         }
         autoFixed.push(`为事件任务「${t.taskReferenceName}」设置 sink：${t.sink}`);
+    }
+
+    // E29：目标引擎没有注册 graaljs（OSS 3.21）时迁移为 javascript（两者都按 JS 执行脚本）
+    const migrateGraal = (where: string) => autoFixed.push(`把「${t.taskReferenceName}」的${where}从 graaljs 改为 javascript（${getConductorTarget().label} 没有注册 graaljs）`);
+    if (t.type === 'INLINE' && t.inputParameters?.evaluatorType === 'graaljs' && !isEvaluatorSupported('graaljs') && isEvaluatorSupported('javascript')) {
+        t.inputParameters = { ...t.inputParameters, evaluatorType: 'javascript' };
+        migrateGraal('脚本引擎');
+    }
+    if (t.type === 'SWITCH' && t.evaluatorType === 'graaljs' && !isEvaluatorSupported('graaljs') && isEvaluatorSupported('javascript')) {
+        t.evaluatorType = 'javascript';
+        migrateGraal('评估模式');
     }
 
     // E26：INLINE 只读 inputParameters.expression；scriptExpression 是 LAMBDA 的字段

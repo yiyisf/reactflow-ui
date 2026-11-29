@@ -59,6 +59,7 @@
     "test:visual:update": "playwright test --update-snapshots"
   },
   "dependencies": {
+    "acorn": "^8.19.0",
     "dagre": "^0.8.5",
     "lucide-react": "^0.562.0",
     "react-hotkeys-hook": "^5.2.1",

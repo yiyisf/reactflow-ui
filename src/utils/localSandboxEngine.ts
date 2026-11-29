@@ -7,6 +7,8 @@ import type {
 } from '../types/conductor';
 import { parseWorkflowInputParams } from '../types/conductor';
 import { JqError, runJq } from './sandbox/jq';
+import { checkConductorScript, type ScriptKind } from './scriptSyntax';
+import { getConductorTarget, isEvaluatorSupported, unsupportedEvaluatorMessage } from './conductorTarget';
 import {
   createWorkerScriptEvaluator,
   notExecutedEvaluator,
@@ -287,7 +289,13 @@ export function generateDefaultTaskOutputPreview(
 const truthy = (v: unknown) => v !== null && v !== undefined && v !== false && v !== 0 && v !== '';
 
 /** Ask the driver to run a script; the generator receives the result. */
-function* runScript(expression: string, input: Record<string, unknown>): Gen<ScriptResult> {
+/**
+ * 执行脚本前先按目标 Conductor 引擎检查语法（E30）：服务端会拒绝或运行失败的脚本（如 ES5.1 下的
+ * const / 箭头函数），沙箱同样判为失败，不再用浏览器的现代 JS 跑通后显示「成功」。
+ */
+function* runScript(expression: string, input: Record<string, unknown>, kind: ScriptKind): Gen<ScriptResult> {
+  const check = checkConductorScript(expression, kind);
+  if (!check.ok) return { ok: false, error: check.message };
   return yield { expression, input };
 }
 
@@ -370,13 +378,17 @@ function* chooseCase(task: WorkflowTask, input: Record<string, any>, warnings: s
     if (!(param in input)) warnings.push(`入参里没有 "${param}"，走默认分支`);
     return { value: input[param] };
   }
-  if (evaluator === 'javascript' || evaluator === 'graaljs') {
+  // E29：求值器必须在目标引擎上注册（OSS 3.21 没有 graaljs）
+  if (!isDecision && !isEvaluatorSupported(evaluator)) {
+    return { value: undefined, error: unsupportedEvaluatorMessage(evaluator) };
+  }
+  if (evaluator === 'javascript') {
     const src = isDecision ? task.caseExpression : task.expression;
     if (!src) {
       warnings.push('没有配置判断表达式，走默认分支');
       return { value: undefined };
     }
-    const r = yield* runScript(src, input);
+    const r = yield* runScript(src, input, isDecision ? 'decision' : 'switch');
     if (r.ok) return { value: r.value };
     if (r.notExecuted) {
       warnings.push(`条件脚本未执行，走默认分支：${r.error}`);
@@ -384,7 +396,7 @@ function* chooseCase(task: WorkflowTask, input: Record<string, any>, warnings: s
     }
     return { value: undefined, error: `条件脚本执行失败：${r.error}` };
   }
-  return { value: undefined, error: `沙箱不支持 ${evaluator} 求值器` };
+  return { value: undefined, error: `沙箱不执行 ${evaluator} 条件（服务端可以执行），请在配置台强制指定分支` };
 }
 
 function* executeSingleTask(task: WorkflowTask, ctx: SandboxRuntimeContext, iteration?: number): Gen<Flow> {
@@ -609,7 +621,7 @@ function* executeLoop(
     }
     // Conductor binds the loop's own output (with `iteration`), each child's output and the loop's inputs to `$`.
     const scope: Record<string, unknown> = { ...base.resolvedInput, ...iterationOutputs, [task.taskReferenceName]: exec.outputData };
-    const cond = yield* runScript(task.loopCondition, scope);
+    const cond = yield* runScript(task.loopCondition, scope, 'loopCondition');
     if (!cond.ok) {
       if (cond.notExecuted) {
         warnings.push(`循环条件未执行：${cond.error}`);
@@ -682,11 +694,23 @@ function* executeLocalTask(
     case 'LAMBDA': {
       const isLambda = task.type === 'LAMBDA';
       const expression = isLambda ? input.scriptExpression : input.expression;
-      const evaluator = isLambda ? 'javascript' : input.evaluatorType || task.evaluatorType || 'javascript';
+      // E34：Conductor 只从 inputParameters 读 evaluatorType，没有就终止流程
+      const evaluator = isLambda ? 'javascript' : input.evaluatorType;
       if (typeof expression !== 'string' || !expression.trim()) return fail('没有配置脚本（inputParameters.expression）');
+      if (!evaluator) return fail('INLINE 任务没有在 inputParameters 中指定 evaluatorType，Conductor 运行时会终止流程');
+      if (!isLambda && !isEvaluatorSupported(evaluator)) return fail(unsupportedEvaluatorMessage(evaluator));
       if (evaluator === 'value-param') return done({ result: input[expression] ?? null }, 4);
-      if (evaluator !== 'javascript' && evaluator !== 'graaljs') return fail(`沙箱不支持 ${evaluator} 求值器`);
-      const r = yield* runScript(expression, input);
+      if (evaluator !== 'javascript') {
+        ctx.currentTimeMs += 1;
+        record(ctx, task, base, {
+          status: 'SKIPPED',
+          reasonForIncompletion: `沙箱不执行 ${evaluator} 脚本（${getConductorTarget().label} 可以执行），可在配置台为该任务设置模拟输出`,
+          outputData: {},
+          sandboxExecution: 'not_executed',
+        }, iteration);
+        return 'COMPLETED';
+      }
+      const r = yield* runScript(expression, input, isLambda ? 'lambda' : 'inline');
       if (r.ok) return done({ result: r.value }, 6);
       if (r.notExecuted) {
         ctx.currentTimeMs += 1;

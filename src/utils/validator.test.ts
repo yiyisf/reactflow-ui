@@ -118,12 +118,13 @@ describe('validateWorkflow · v1.3.1 结构规则（E21）', () => {
         expect(result.errors.some(e => e.ref === 'sw' && e.message.includes('evaluatorType'))).toBe(true);
     });
 
-    it('[E24-01] TERMINATE 没填 terminationStatus 只警告，填错才报错', () => {
+    it('[E31-01] TERMINATE 没填 terminationStatus 报错（Conductor OSS 3.21 拒绝保存，取代 E24 的警告），填错也报错', () => {
         const missing = validateWorkflow(wf([task('t', { type: 'TERMINATE', inputParameters: {} } as any)]));
-        expect(missing.errors).toEqual([]);
-        expect(missing.warnings.some(w => w.ref === 't' && w.message.includes('terminationStatus'))).toBe(true);
+        expect(missing.errors.some(e => e.ref === 't' && e.message.includes('terminationStatus'))).toBe(true);
         const wrong = validateWorkflow(wf([task('t', { type: 'TERMINATE', inputParameters: { terminationStatus: 'DONE' } } as any)]));
         expect(wrong.errors.some(e => e.ref === 't')).toBe(true);
+        const ok = validateWorkflow(wf([task('t', { type: 'TERMINATE', inputParameters: { terminationStatus: 'TERMINATED' } } as any)]));
+        expect(ok.errors).toEqual([]);
     });
 
     it('requires FORK_JOIN to be immediately followed by JOIN', () => {
@@ -179,8 +180,8 @@ describe('validateWorkflow · v1.3.2 E26 补齐的规则', () => {
     });
 
     it('[E26-04] INLINE 只认 expression，写在 scriptExpression 里会提示移过去', () => {
-        expect(errorsOf({ type: 'INLINE', inputParameters: { evaluatorType: 'graaljs', expression: '1' } })).toEqual([]);
-        const lambdaStyle = errorsOf({ type: 'INLINE', inputParameters: { evaluatorType: 'graaljs', scriptExpression: '1' } });
+        expect(errorsOf({ type: 'INLINE', inputParameters: { evaluatorType: 'javascript', expression: '1' } })).toEqual([]);
+        const lambdaStyle = errorsOf({ type: 'INLINE', inputParameters: { evaluatorType: 'javascript', scriptExpression: '1' } });
         expect(lambdaStyle.some(m => m.includes('scriptExpression') && m.includes('expression'))).toBe(true);
     });
 

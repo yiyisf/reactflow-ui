@@ -14,6 +14,19 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 - **E28 任务面板的 AI 填充建议只作用于生成它的任务**：切换任务时清空建议，并丢弃还没返回的结果。原来在任务 A 生成的建议可以应用到任务 B，把 B 的入参整体覆盖。
 - **R24 文本请求体里的凭据不再写进流程定义**：Postman 的 raw 请求体（表单格式、XML、不是合法 JSON 的文本）和 curl 的非表单文本请求体，按敏感字段名把 `"key": "value"`、`<key>value</key>`、`key=value` 的值替换为 `${workflow.input.xxx}` 占位。非表单文本一律提示导入后检查。新增共用函数 `maskTextBodySecrets`。
 
+### Fixed · 批次 2（校验与默认值对齐 Conductor OSS v3.21.20）
+- **目标引擎可配置**：新增 `src/utils/conductorTarget.ts`。校验器、沙箱、AI 规范化与提示词都按同一份目标引擎配置判断，默认 Conductor OSS 3.21：求值器只有 `javascript` / `python` / `value-param`，脚本按 ES5.1 执行。服务端开启 `CONDUCTOR_NASHORN_ES6_ENABLED` 后，宿主调用 `setConductorTarget({ scriptEcmaVersion: 2015 })` 即可，不用等 SDK 发版；Nashorn 不支持的 ES6 语法可以写进 `unsupportedScriptSyntax`。用法见 `INTEGRATION.md`「目标 Conductor 引擎」。
+- **E29 不再默认用 graaljs**：新建的 INLINE 默认为 `javascript`；面板的求值器选项按目标引擎列出，没填时显示「未设置」，当前值不在可选项中时显示「当前值，不可用」。INLINE / SWITCH 用了未注册的求值器时报错。AI 规范化把 `graaljs` 迁移为 `javascript`。沙箱遇到 `graaljs` 判为失败（原来当作 JS 跑通）；`python` 脚本标为未执行。
+- **E30 脚本按 ES5.1 检查**：新增 `checkConductorScript`（基于 `acorn`）。SWITCH 的 javascript 表达式、DECISION 的 `caseExpression`、INLINE、LAMBDA、`loopCondition` 里用了 `const` / `let`、箭头函数、模板字符串等写法时，校验器报错并给出行列位置；顶层 `return`、SWITCH / 循环条件里的 `${...}` 也单独说明怎么改。沙箱同样判为失败，不再用浏览器的现代 JS 跑通后显示成功。AI 提示词按目标引擎写明脚本版本。
+- **E31 TERMINATE**：缺少 `terminationStatus` 恢复为错误（1.3.2 的 E24 误降为警告，Conductor 会拒绝保存）；新增「终止任务不能设为可选」。
+- **E32 DO_WHILE**：`loopCondition` 必填（`items` 列表迭代是 Orkes 的功能，OSS 不支持），`loopOver` 不能为空。面板去掉「列表迭代」模式，旧定义里有 `items` 时提示并提供删除。`keepLastN` 改写到 `inputParameters.keepLastN`（Conductor 从这里读取），写在任务顶层时给警告。
+- **E33 FORK_JOIN_DYNAMIC**：按服务端规则要求 `dynamicForkTasksParam` + `dynamicForkTasksInputParamName`，或只用旧字段 `dynamicForkJoinTasksParam`，两种写法不能混用。只填 `forkTaskName` / `forkTaskWorkflow` 的简单模式，面板提示并提供「补上这两个参数」。
+- **E34 其他规则**：`schemaVersion` 只能是 2；INLINE 缺少 `evaluatorType` 由警告改为错误（沙箱也判失败）；DECISION 缺少 `caseValueParam` / `caseExpression`、FORK_JOIN 的 `forkTasks` 为空数组时报错；WAIT 的 `duration` / `until` 按 Conductor 支持的格式检查（`${...}` 跳过）。`ownerEmail` 不进校验结果：由治理服务在保存时补充，只在流程设置里提示。
+- 校验规则的 `custom` 检查可以直接返回错误文案（用于带行列位置的脚本错误）。
+
+### Changed
+- 新增运行时依赖 `acorn`（ES5 / ES2015 语法解析），库构建产物增加约 160 KB（未压缩）。`package-lock.json` 同时清掉了 1.0.0 移除 mermaid 后残留的条目。
+
 ---
 
 ## [1.3.2] - 2026-10-29

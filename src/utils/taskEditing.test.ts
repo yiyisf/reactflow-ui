@@ -24,7 +24,7 @@ describe('createDefaultTask', () => {
     });
 
     it('INLINE / HTTP / KAFKA_PUBLISH put their config under inputParameters', () => {
-        expect(createDefaultTask('INLINE', 'i', 'i').inputParameters?.evaluatorType).toBe('graaljs');
+        expect(createDefaultTask('INLINE', 'i', 'i').inputParameters?.evaluatorType).toBe('javascript');
         expect((createDefaultTask('INLINE', 'i', 'i') as any).evaluatorType).toBeUndefined();
         expect(createDefaultTask('HTTP', 'h', 'h').inputParameters?.http_request?.uri).toBeTruthy();
         expect((createDefaultTask('HTTP', 'h', 'h') as any).httpRequest).toBeUndefined();

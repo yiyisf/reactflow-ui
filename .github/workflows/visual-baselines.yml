@@ -41,8 +41,10 @@ jobs:
 
       # =all rewrites every baseline; the default (changed) skips diffs under maxDiffPixelRatio,
       # so small icon fixes would never land in the baselines.
+      # Baselines are kept for Chromium only (the firefox / webkit projects run behaviour tests without screenshots),
+      # and Firefox refuses to start as root with a $HOME it does not own, so only the chromium project runs here.
       - name: Regenerate baselines
-        run: npx playwright test --update-snapshots=all
+        run: npx playwright test --project=chromium --update-snapshots=all
 
       - name: Commit baselines
         run: |

@@ -53,7 +53,6 @@ const FullscreenEditor = ({
         };
         window.addEventListener('keydown', handleKeyDown, true);
         return () => window.removeEventListener('keydown', handleKeyDown, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [draft, onSave, onClose]);
 
     const LANG_COLORS: Record<string, string> = {

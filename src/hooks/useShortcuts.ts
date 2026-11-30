@@ -28,6 +28,8 @@ export const useShortcuts = (callbacks?: ShortcutCallbacks) => {
     const temporalStore = (useWorkflowStore as any).temporal;
     const { undo, redo } = useStore(temporalStore, (state: any) => state);
 
+    // 宿主没有传确认回调时退回到原生 confirm（IDE 内部都会传入 ConfirmDialog 版本）
+    // eslint-disable-next-line no-alert
     const confirmFn = callbacks?.confirm || ((msg: string) => Promise.resolve(window.confirm(msg)));
     const toastFn = callbacks?.showToast;
 

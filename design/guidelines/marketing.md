@@ -29,9 +29,10 @@
 | v1.1.0 | `v1-1.html` | Nebula |
 | v1.2.0 | `v1-2.html` | Signal |
 | v1.3.0 | `v1-3.html` | Glacier |
-| v1.3.1 + v1.3.2 | `index.html` | Ember |
+| v1.3.1 + v1.3.2 | `v1-3-2.html` | Ember |
+| v1.3.3 | `index.html` | Glacier |
 
-发新版本时：把当前 `index.html` 另存为 `v1-<n>.html` 归档，新首页选一个与上一版不同的主题色，并在上表加一行。
+发新版本时：把当前 `index.html` 另存为 `v1-<n>.html` 归档（同一小版本的补丁页用 `v1-<n>-<patch>.html`，如 `v1-3-2.html`），新首页选一个与上一版不同的主题色，并在上表加一行。
 
 ## Bento 网格
 

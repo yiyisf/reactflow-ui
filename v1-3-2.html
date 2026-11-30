@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="dark" data-campaign="ember">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="CMASTER Workflow IDE v1.3.1 与 v1.3.2：补齐与打磨。沙箱真实执行无外部依赖的任务，生成的 JSON 按 Conductor 规范写，编辑中的修改不会被运行覆盖，界面只显示真实状态。" />
+  <link rel="icon" type="image/svg+xml" href="./logo.svg" />
+  <title>CMASTER v1.3.2 · 补齐与打磨 · 试跑结果按 Conductor 的规则来</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" />
+  <link rel="stylesheet" href="/src/styles/cmaster-tokens.css" />
+  <link rel="stylesheet" href="/design/reference/components.css" />
+  <link rel="stylesheet" href="/src/marketing/campaign.css" />
+  <style>
+    /* STYLE: Bento Launchpad · campaign Ember（v1.3.0 用 Glacier）
+       structure: design/guidelines/marketing.md「版本宣传页结构」, design/examples/landing-release-v1.3.0.html
+       components: design/reference/components.css; accent = --a / --a-hi / --on (src/marketing/campaign.css) */
+
+    html { scroll-behavior: smooth; }
+    body { font-family: var(--cm-font-sans); }
+    a:not(.cm-btn) { color: var(--a-hi); text-decoration: none; }
+    a:not(.cm-btn):hover { color: var(--cm-text-primary); }
+    .cm-btn--primary { background: var(--a); border-color: var(--a); color: var(--on); }
+    .cm-btn--primary:hover { background: var(--a-hi); border-color: var(--a-hi); color: var(--on); }
+
+    /* one campaign palette: syntax colours stay inside the accent and neutral text */
+    .cm-codeblock .kw, .cm-term__body .k { color: var(--a-hi); }
+    .cm-codeblock .attr { color: var(--cm-text-primary); }
+    .cm-codeblock .str { color: var(--cm-text-secondary); }
+
+    .nav {
+      position: sticky; top: 0; z-index: 10;
+      display: flex; flex-wrap: wrap; align-items: center; gap: var(--cm-space-4);
+      box-sizing: border-box; min-height: 64px; padding: 0 max(var(--cm-space-4), 4vw);
+      background: color-mix(in srgb, var(--cm-surface-0) 80%, transparent);
+      border-bottom: 1px solid var(--cm-border-subtle);
+      backdrop-filter: blur(12px);
+    }
+    .nav__brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; letter-spacing: -0.02em; color: var(--cm-text-primary); }
+    .nav__brand em { font-style: normal; color: var(--a); }
+    .nav__links { display: flex; flex-wrap: wrap; gap: var(--cm-space-4); }
+    .nav__links a:not(.cm-btn) { color: var(--cm-text-secondary); font-size: 13px; }
+    .nav__links a:not(.cm-btn):hover { color: var(--cm-text-primary); }
+    .nav__spacer { flex-grow: 1; }
+
+    .versions { position: relative; }
+    .versions summary {
+      list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      height: 28px; padding: 0 10px; border-radius: var(--cm-radius-md);
+      border: 1px solid var(--cm-border-default); color: var(--cm-text-secondary); font: 500 12px/1 var(--cm-font-mono);
+    }
+    .versions summary::-webkit-details-marker { display: none; }
+    .versions[open] summary .ic { transform: rotate(180deg); }
+    .versions__menu {
+      position: absolute; right: 0; top: 34px; min-width: 200px; padding: 6px;
+      display: flex; flex-direction: column; gap: 2px;
+      background: var(--cm-surface-2); border: 1px solid var(--cm-border-default);
+      border-radius: var(--cm-radius-lg); box-shadow: var(--cm-shadow-dialog);
+    }
+    .versions__menu a:not(.cm-btn) { padding: 8px 10px; border-radius: var(--cm-radius-md); color: var(--cm-text-secondary); font-size: 13px; }
+    .versions__menu a:not(.cm-btn):hover { background: var(--cm-surface-3); color: var(--cm-text-primary); }
+    .versions__menu a[aria-current] { color: var(--a-hi); font-weight: 600; }
+
+    .version-pill {
+      display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px 0 6px;
+      border-radius: var(--cm-radius-pill); background: var(--a-tint); border: 1px solid var(--a-line);
+      font: 500 12px/1 var(--cm-font-mono); color: var(--a-hi);
+    }
+    .version-pill b { height: 18px; padding: 0 8px; border-radius: var(--cm-radius-pill); background: var(--a); color: var(--on); font-weight: 600; line-height: 18px; }
+
+    .hero {
+      max-width: 880px; margin: 0 auto; padding: 56px var(--cm-space-4) 72px;
+      display: flex; flex-direction: column; align-items: center; text-align: center; gap: 22px;
+    }
+    .hero h1 { margin: 0; font: var(--cm-type-display-xl); letter-spacing: var(--cm-tracking-display-xl); text-wrap: balance; }
+    .hero__lead { margin: 0; max-width: 680px; text-wrap: balance; font: var(--cm-type-prose); color: var(--cm-text-secondary); }
+    .row-center { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--cm-space-2); }
+    .cm-chip .ic { color: var(--a-hi); }
+    .cm-grad { background: linear-gradient(90deg, var(--cm-text-primary), var(--a-hi)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .cm-eyebrow { color: var(--a-hi); }
+
+    .main { max-width: 1120px; margin: 0 auto; padding: 0 var(--cm-space-4); display: flex; flex-direction: column; gap: 96px; }
+    .block { display: flex; flex-direction: column; gap: 32px; scroll-margin-top: 80px; }
+    .bento { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--cm-space-4); }
+    .s3 { grid-column: span 3; } .s4 { grid-column: span 4; } .s5 { grid-column: span 5; } .s6 { grid-column: span 6; }
+    .s7 { grid-column: span 7; } .s8 { grid-column: span 8; } .s12 { grid-column: span 12; }
+    .cm-card.is-key { border-color: color-mix(in srgb, var(--a) 70%, transparent); }
+    .cm-card__label { background: var(--a-tint); color: var(--a-hi); }
+    .cm-stat::before { background: linear-gradient(90deg, transparent, var(--a), transparent); }
+    .cm-term__tabs span.is-on { border-color: var(--a); }
+    .cm-term__body i { color: var(--a-hi); }
+    .ver { align-self: flex-start; font: 600 13px/1 var(--cm-font-mono); color: var(--a-hi); }
+
+    /* a run result, shown as the IDE shows it */
+    .run { display: flex; flex-direction: column; border: 1px solid var(--cm-border-default); border-radius: var(--cm-radius-lg); background: var(--cm-surface-1); overflow: hidden; }
+    .run__bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cm-space-2); padding: 10px var(--cm-space-4); border-bottom: 1px solid var(--cm-border-subtle); font-size: 12px; color: var(--cm-text-muted); }
+    .run__row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 112px; gap: var(--cm-space-3); align-items: center; padding: 12px var(--cm-space-4); border-bottom: 1px solid var(--cm-border-subtle); }
+    .run__row:last-child { border-bottom: 0; }
+    .run__name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .run__name b { font: 600 13px/18px var(--cm-font-mono); overflow: hidden; text-overflow: ellipsis; }
+    .run__name span { font-size: 12px; line-height: 18px; color: var(--cm-text-muted); }
+    .source { justify-self: start; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: var(--cm-radius-sm); font: 500 11px/1 var(--cm-font-mono); color: var(--cm-text-secondary); border: 1px solid var(--cm-border-default); }
+    .run__row .cm-badge { justify-self: start; }
+    .run__note { grid-column: 1 / -1; margin-top: -4px; font-size: 12px; line-height: 18px; color: var(--cm-text-muted); }
+    .cm-badge--terminated { --fg: var(--cm-status-failed); --bg: var(--cm-failed-tint); }
+
+    .notice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--cm-radius-md); background: var(--cm-warning-tint); color: var(--cm-text-primary); font-size: 13px; line-height: 22px; }
+    .notice .ic { color: var(--cm-status-warning); margin-top: 3px; }
+
+    .code-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .changes { counter-reset: n; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
+    .changes li { display: grid; grid-template-columns: 22px 1fr; gap: 10px; font-size: 13px; line-height: 22px; color: var(--cm-text-secondary); }
+    .changes li::before { counter-increment: n; content: counter(n); width: 22px; height: 22px; border-radius: 999px; display: grid; place-items: center; background: var(--cm-surface-3); color: var(--cm-text-primary); font: 600 11px/1 var(--cm-font-mono); }
+    .changes b { color: var(--cm-text-primary); font-weight: 600; }
+
+    .cta { align-items: center; text-align: center; padding: 56px var(--cm-space-6); background: var(--cm-surface-2); }
+    .cta h2 { margin: 0; font-size: 40px; line-height: 48px; font-weight: 700; letter-spacing: -0.01em; }
+    .cta p { max-width: 560px; }
+
+    .footer { margin-top: 96px; border-top: 1px solid var(--cm-border-default); background: var(--cm-surface-0); padding: 28px var(--cm-space-4); display: flex; flex-wrap: wrap; gap: 12px 20px; justify-content: center; font-size: 13px; color: var(--cm-text-muted); }
+    .footer a:not(.cm-btn) { color: var(--cm-text-secondary); }
+
+    @media (max-width: 900px) {
+      .s3 { grid-column: span 6; }
+      .s4, .s5, .s6, .s7, .s8 { grid-column: span 12; }
+    }
+    @media (max-width: 640px) {
+      .nav__links, .version-pill { display: none; }
+      .hero { padding-top: 56px; }
+      .hero h1 { font-size: 36px; line-height: 44px; }
+      .cm-section h2, .cta h2 { font-size: 28px; line-height: 36px; }
+      .main { gap: 72px; }
+      .bento { gap: var(--cm-space-3); }
+      .cm-card { padding: var(--cm-space-4); }
+      .run__row { grid-template-columns: minmax(0, 1fr) auto; }
+      .run__row .cm-badge { justify-self: end; }
+      .run__row .source { grid-row: 2; }
+      .cm-stat b { font-size: 32px; line-height: 36px; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Lucide icons (stroke 1.75 via .ic), referenced with <use> -->
+  <svg width="0" height="0" style="position: absolute;" aria-hidden="true">
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-circle-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 24 24"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></symbol>
+    <symbol id="i-skip" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></symbol>
+    <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></symbol>
+    <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="i-flask" viewBox="0 0 24 24"><path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></symbol>
+    <symbol id="i-braces" viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+    <symbol id="i-package" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7"/><path d="m7.5 4.27 9 5.15"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  </svg>
+
+  <nav class="nav" aria-label="页面导航">
+    <a href="./" class="nav__brand" aria-label="CMASTER 首页">
+      <svg width="24" height="24" viewBox="0 0 100 100" aria-hidden="true"><path d="M75.46 24.54A36 36 0 1 0 75.46 75.46" fill="none" stroke="#ff6a13" stroke-width="10" stroke-linecap="round"/><g stroke="#ff6a13" stroke-width="4" opacity=".7"><line x1="50" y1="50" x2="75.5" y2="24.5"/><line x1="50" y1="50" x2="14" y2="50"/><line x1="50" y1="50" x2="75.5" y2="75.5"/></g><g fill="var(--cm-canvas)" stroke="#ff6a13" stroke-width="6"><circle cx="75.46" cy="24.54" r="7"/><circle cx="14" cy="50" r="7"/><circle cx="75.46" cy="75.46" r="7"/></g><circle cx="50" cy="50" r="11" fill="#ff6a13"/></svg>
+      <span><em>C</em>MASTER</span>
+    </a>
+    <a href="./" class="version-pill" title="切换到最新的 v1.3.3 宣传页"><b>v1.3.2</b>历史版本 · 查看最新 v1.3.3</a>
+    <div class="nav__links">
+      <a href="#sandbox">沙箱真实执行</a>
+      <a href="#spec">规范 JSON</a>
+      <a href="#safe">修改不丢</a>
+      <a href="#honest">界面如实</a>
+      <a href="#upgrade">升级须知</a>
+    </div>
+    <span class="nav__spacer"></span>
+    <details class="versions">
+      <summary aria-label="切换版本宣传页，当前 v1.3.2">版本 <svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+      <div class="versions__menu">
+        <a href="./">v1.3.3 最新发布</a>
+        <a href="./v1-3-2.html" aria-current="page">v1.3.2 补齐与打磨（含 v1.3.1）</a>
+        <a href="./v1-3.html">v1.3.0 自助接入</a>
+        <a href="./v1-2.html">v1.2.0 流程库就绪</a>
+        <a href="./v1-1.html">v1.1.0 业务全融合</a>
+        <a href="./v1-0.html">v1.0.0 首发</a>
+      </div>
+    </details>
+    <a href="./app" class="cm-btn cm-btn--sm cm-btn--primary">进入工作台</a>
+  </nav>
+
+  <header class="hero">
+    <span class="cm-eyebrow">CMASTER WORKFLOW IDE · RELEASE 1.3.1 + 1.3.2</span>
+    <h1>补齐与打磨<br /><span class="cm-grad">试跑结果按 Conductor 的规则来</span></h1>
+    <p class="hero__lead">两个补丁版本不加新能力，把已经发布的功能做对：沙箱真实执行不依赖外部系统的任务，生成的 JSON 按 Conductor 规范写，编辑中的修改不会被运行覆盖，界面只显示真实状态。</p>
+    <div class="row-center">
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-flask"/></svg>沙箱真实执行</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-braces"/></svg>规范 JSON，往返不变</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-shield"/></svg>修改不丢，权限不越</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-eye"/></svg>界面如实</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-layers"/></svg>CMASTER 设计系统</span>
+    </div>
+    <div class="cm-term" style="margin-top: 6px;">
+      <div class="cm-term__tabs"><span class="is-on">npm</span></div>
+      <div class="cm-term__body"><i>$</i><code id="install-cmd"><span class="k">npm install</span> @yiyi_zhang/reactflow-ui@1.3.2 reactflow react react-dom</code><button type="button" class="cm-btn cm-btn--sm" id="copy-install"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg><span>复制命令</span></button></div>
+    </div>
+    <div class="row-center" style="gap: 12px; margin-top: 4px;">
+      <a href="./app" class="cm-btn cm-btn--lg cm-btn--primary cm-btn--cta"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>进入工作台试跑</a>
+      <a href="#upgrade" class="cm-btn cm-btn--lg"><svg class="ic" aria-hidden="true"><use href="#i-package"/></svg>查看升级须知</a>
+      <a href="https://github.com/yiyisf/reactflow-ui/blob/master/CHANGELOG.md" target="_blank" rel="noreferrer" class="cm-btn cm-btn--lg cm-btn--ghost">阅读完整变更记录</a>
+    </div>
+    <span class="cm-cap">v1.3.1 于 2026-10-25 发布 · v1.3.2 于 2026-10-29 发布 · 演示站运行在模拟治理服务上，没有接真实后端</span>
+  </header>
+
+  <main class="main">
+    <div class="bento" aria-label="v1.3.1 与 v1.3.2 概览">
+      <div class="cm-stat s3"><b>0<small>处</small></b><strong>公开接口破坏性变更</strong><span>两个补丁版本只新增可选属性</span></div>
+      <div class="cm-stat s3"><b>1660<small>个</small></b><strong>单元测试</strong><span>v1.3.2 发版时全部通过</span></div>
+      <div class="cm-stat s3"><b>6<small>项</small></b><strong>发布前走查</strong><span>深色、浅色主题各走一遍</span></div>
+      <div class="cm-stat s3"><b>5<small>批</small></b><strong>v1.3.2 修复批次</strong><span>每批一个 PR，<span class="cm-mono">#81</span> 至 <span class="cm-mono">#85</span></span></div>
+    </div>
+
+    <section id="sandbox" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">SANDBOX</span>
+        <h2>沙箱里<span class="cm-grad">真的跑一遍</span></h2>
+        <p><span class="cm-code">INLINE</span> <span class="cm-code">JQ</span> <span class="cm-code">SWITCH</span> <span class="cm-code">DO_WHILE</span> 等不依赖外部系统的任务，在浏览器里按 Conductor 语义真实执行；依赖外部系统的任务仍用模拟数据，结果里标得清清楚楚。</p>
+      </div>
+      <div class="bento">
+        <div class="cm-card is-key s8">
+          <span class="cm-card__label">一次本地试运行的结果</span>
+          <h3>哪步真跑、哪步模拟，一眼分清</h3>
+          <div class="run" role="group" aria-label="试运行结果示意">
+            <div class="run__bar"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-flask"/></svg>沙箱试运行 · 模拟数据<span class="nav__spacer"></span><span class="cm-tag cm-tag--std">示意</span></div>
+            <div class="run__row">
+              <div class="run__name"><b>reserve_stock</b><span>HTTP · 可选任务</span></div>
+              <span class="source">模拟数据</span>
+              <span class="cm-badge cm-badge--warning"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-alert"/></svg>带错完成</span>
+              <span class="run__note">模拟失败：可选任务按 Conductor 记为带错完成，流程继续</span>
+            </div>
+            <div class="run__row">
+              <div class="run__name"><b>route_level</b><span>SWITCH · value-param</span></div>
+              <span class="source">真实执行</span>
+              <span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>成功</span>
+            </div>
+            <div class="run__row">
+              <div class="run__name"><b>calc_price</b><span>INLINE · graaljs</span></div>
+              <span class="source">真实执行</span>
+              <span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>成功</span>
+            </div>
+            <div class="run__row">
+              <div class="run__name"><b>stop_here</b><span>TERMINATE · terminationStatus = TERMINATED</span></div>
+              <span class="source">真实执行</span>
+              <span class="cm-badge cm-badge--terminated"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle-stop"/></svg>已终止</span>
+              <span class="run__note">实例状态取 <span class="cm-mono">terminationStatus</span>，输出取 <span class="cm-mono">workflowOutput</span></span>
+            </div>
+          </div>
+        </div>
+        <div class="cm-card s4">
+          <span class="cm-card__label">脚本隔离</span>
+          <h3>脚本碰不到网络</h3>
+          <ul class="cm-list">
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>v1.3.2 起脚本在 CSP 沙箱 iframe 里运行，每次求值新建 Worker</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><span class="cm-code">import()</span> <span class="cm-code">FontFace</span> <span class="cm-code">fetch</span> 都发不出请求</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>一个脚本不能篡改后面脚本的结果，也读不到它们的入参</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>单个脚本默认 2 秒超时，死循环会被终止</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>宿主页面不允许沙箱时，如实标为「未执行」并说明原因</span></li>
+          </ul>
+        </div>
+        <div class="cm-card s6">
+          <span class="cm-card__label">入参</span>
+          <h3>模拟入参带对类型</h3>
+          <p>默认模拟入参按 <span class="cm-code">inputSchema</span> 的类型、示例和 <span class="cm-code">inputTemplate</span> 的默认值生成，数字给数字；执行前用 <span class="cm-code">inputTemplate</span> 补齐没给的入参，<span class="cm-code">variables</span> 取定义里的初值。</p>
+        </div>
+        <div class="cm-card s6">
+          <span class="cm-card__label">结果可区分</span>
+          <h3>每个任务都标明来源</h3>
+          <p>任务结果带 <span class="cm-code">sandboxExecution</span>：<span class="cm-code">executed</span> 真实执行、<span class="cm-code">mocked</span> 模拟数据、<span class="cm-code">not_executed</span> 未执行；取不到值的引用记入 <span class="cm-code">sandboxWarnings</span>。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="spec" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">CONDUCTOR SPEC</span>
+        <h2>三种编辑方式，<span class="cm-grad">写出同一份规范 JSON</span></h2>
+        <p>专业编辑器、业务卡片流和 AI 生成的定义都按 Conductor 的字段要求写；在业务模式和画布之间来回切换，定义逐字段不变。</p>
+      </div>
+      <div class="bento">
+        <div class="cm-codeblock s7" style="box-shadow: var(--cm-shadow-card);">
+          <div class="cm-codeblock__bar">SWITCH 的写法</div>
+<pre><span class="cmt">// 旧写法：DECISION 的字段写在 SWITCH 上，Conductor 保存时会拒绝</span>
+{ <span class="attr">"type"</span>: <span class="str">"SWITCH"</span>, <span class="attr">"caseValueParam"</span>: <span class="str">"level"</span> }
+
+<span class="cmt">// v1.3.2：校验直接报错并给出改法，AI 规范化自动迁移成</span>
+{
+  <span class="attr">"type"</span>: <span class="str">"SWITCH"</span>,
+  <span class="attr">"evaluatorType"</span>: <span class="str">"value-param"</span>,
+  <span class="attr">"expression"</span>: <span class="str">"level"</span>,
+  <span class="attr">"inputParameters"</span>: { <span class="attr">"level"</span>: <span class="str">"${workflow.input.level}"</span> }
+}</pre>
+        </div>
+        <div class="cm-card s5">
+          <span class="cm-card__label">往返不变</span>
+          <h3>切来切去，定义不走样</h3>
+          <ul class="cm-list">
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>只等部分分支的 FORK，<span class="cm-code">joinOn</span> 原样保留</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>没有 <span class="cm-code">description</span> / <span class="cm-code">version</span> 的定义不会被补出字段</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>任务上的 <span class="cm-code">optional</span> <span class="cm-code">retryCount</span> <span class="cm-code">timeoutSeconds</span> 等配置往返不丢</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>超时与重试策略写进 <span class="cm-code">taskDefinition</span></span></li>
+          </ul>
+        </div>
+        <div class="cm-card s12">
+          <span class="cm-card__label">校验器</span>
+          <h3>保存前就拦下 Conductor 会拒的写法</h3>
+          <p>新增与补强的检查，每条提示都写明怎么改：</p>
+          <div class="code-chips">
+            <span class="cm-code">SWITCH 缺 evaluatorType / expression</span>
+            <span class="cm-code">KAFKA_PUBLISH 缺 topic / bootStrapServers</span>
+            <span class="cm-code">EVENT 缺 sink</span>
+            <span class="cm-code">WAIT 同时配了 duration 与 until</span>
+            <span class="cm-code">INLINE 脚本写在 scriptExpression</span>
+            <span class="cm-code">TERMINATE 的 terminationStatus 写错</span>
+            <span class="cm-code">表达式引用了不存在的任务</span>
+            <span class="cm-code">FORK 后未紧跟 JOIN</span>
+            <span class="cm-code">joinOn 引用不存在的任务</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="safe" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">SAFE BY DEFAULT</span>
+        <h2>修改不丢，<span class="cm-grad">权限不越</span></h2>
+        <p>执行验证、复制粘贴、AI 对话这些日常操作，不再悄悄改掉或带走你的东西。</p>
+      </div>
+      <div class="bento">
+        <div class="cm-card s6">
+          <span class="cm-card__label">执行验证</span>
+          <h3>运行完，修改还在</h3>
+          <div class="notice" role="note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-alert"/></svg><span>画布有未保存的修改。将运行已保存的版本（<span class="cm-code">order_flow</span> v3），这些修改不会参与本次执行；要验证修改，先保存再执行。</span></div>
+          <p>运行视图用实例里的定义渲染，编辑中的定义单独保存；回到编辑态原样换回，不进撤销历史。运行态下保存，存的也是编辑中的定义。</p>
+        </div>
+        <div class="cm-card s6">
+          <span class="cm-card__label">AI 权限</span>
+          <h3>AI 只做你允许的事</h3>
+          <ul class="cm-list">
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>只读权限或运行态下，越权的工具调用被拒绝，时间线记一条「已拒绝调用 <span class="cm-mono">replace_workflow</span>：当前没有编辑权限」</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>有可续跑的断点时，新消息先问「继续上次」还是「放弃断点并发送」，不再静默丢弃</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><span class="cm-code">transport</span> 与请求头不再写进 localStorage</span></li>
+          </ul>
+        </div>
+        <div class="cm-card s6">
+          <span class="cm-card__label">剪贴板</span>
+          <h3>复制的任务只放内存</h3>
+          <p>复制的 HTTP 任务可能带着 <span class="cm-code">Authorization</span> 头，现在不再写进 localStorage；旧版本留下的内容在升级后第一次加载时清除。接口导入时，请求体任意层级的敏感字段都换成 <span class="cm-code">${workflow.input.…}</span> 占位。</p>
+        </div>
+        <div class="cm-card s6">
+          <span class="cm-card__label">撤销</span>
+          <h3>替换之前先问，替换之后能撤</h3>
+          <p>新建流程、从模板中心选模板会替换画布上的流程时，先确认替换哪个，替换后可以撤销。宿主用受控方式回写定义时，连续编辑也能一步步撤回。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="honest" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">HONEST UI</span>
+        <h2>界面<span class="cm-grad">只说真话</span></h2>
+        <p>状态、数字和提示都来自真实数据；拿不到的就不显示，不再编。</p>
+      </div>
+      <div class="bento">
+        <div class="cm-card s8">
+          <span class="cm-card__label">状态</span>
+          <h3>颜色 + 图标 + 中文，处处一致</h3>
+          <p>一套共用的状态映射覆盖 Conductor 的全部任务与工作流状态，节点角标、执行状态栏、任务详情、执行分析、瀑布图与运行故事线显示一致。</p>
+          <div class="row-center" style="justify-content: flex-start;">
+            <span class="cm-badge cm-badge--running"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-loader"/></svg>运行中</span>
+            <span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>成功</span>
+            <span class="cm-badge cm-badge--failed"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg>失败</span>
+            <span class="cm-badge cm-badge--warning"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-timer"/></svg>已超时</span>
+            <span class="cm-badge cm-badge--warning"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-alert"/></svg>带错完成</span>
+            <span class="cm-badge cm-badge--terminated"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle-stop"/></svg>已终止</span>
+            <span class="cm-badge cm-badge--skipped"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-skip"/></svg>已跳过</span>
+            <span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>等待中</span>
+          </div>
+        </div>
+        <div class="cm-card s4">
+          <span class="cm-card__label">不再编数字</span>
+          <h3>没有就不写</h3>
+          <ul class="cm-list">
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>模板中心去掉编造的使用次数</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>运行故事线按真实输出生成，缺数据时不写</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>模板试跑失败时写出失败任务与原因，不再一律「试跑通过」</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>没接执行回调时不显示「执行验证」</span></li>
+          </ul>
+        </div>
+        <div class="cm-card s12">
+          <span class="cm-card__label">CMASTER 设计系统</span>
+          <h3>人和 AI 按同一套规则做界面，同一套检查把关</h3>
+          <div class="bento" style="gap: var(--cm-space-3);">
+            <ul class="cm-list s6">
+              <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><span class="cm-code">design/tokens.json</span> 是唯一来源，生成 <span class="cm-code">--cm-*</span> 变量，深浅两套主题</span></li>
+              <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>图标统一用 Lucide，线宽 1.75；橙色底上的文字用深色</span></li>
+            </ul>
+            <ul class="cm-list s6">
+              <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>守卫测试拦下 emoji、写死的颜色和手画的内联 <span class="cm-code">&lt;svg&gt;</span></span></li>
+              <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>Playwright 截图回归覆盖深浅两套主题</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="upgrade" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">UPGRADE</span>
+        <h2>从 v1.3.0 <span class="cm-grad">直接升级</span></h2>
+        <p>公开接口没有破坏性变更。下面几条行为变化建议升级前看一眼。</p>
+      </div>
+      <div class="bento">
+        <div class="cm-codeblock s7" style="box-shadow: var(--cm-shadow-card);">
+          <div class="cm-codeblock__bar">WorkflowStudio.tsx · v1.3.2 新增的可选属性</div>
+<pre>&lt;WorkflowIDE
+  <span class="attr">workflowDef</span>={def}
+  <span class="cmt">// 传入本地文件、草稿等还没保存的定义时设为 false</span>
+  <span class="attr">workflowDefSaved</span>={<span class="kw">false</span>}
+  <span class="cmt">// 可以返回 Promise：resolve 后才记为已保存，reject 时继续提示未保存</span>
+  <span class="attr">onSave</span>={<span class="kw">async</span> (def) =&gt; { <span class="kw">await</span> api.saveWorkflow(def); }}
+  <span class="attr">onTriggerExecution</span>={trigger}
+/&gt;
+
+<span class="cmt">// 用其它方式确认保存了服务端定义后，告诉 IDE 以它为已保存版本</span>
+ideRef.current.markSaved(def);</pre>
+        </div>
+        <div class="cm-card s5">
+          <span class="cm-card__label">行为变化</span>
+          <h3>升级前看一眼</h3>
+          <ol class="changes">
+            <li><span><b>SWITCH 校验变严</b>：只写了 <span class="cm-code">caseValueParam</span> / <span class="cm-code">caseExpression</span> 的 SWITCH 由警告改为错误；AI 规范化会自动迁移。</span></li>
+            <li><span><b>新增必填</b>：EVENT 的 <span class="cm-code">sink</span>，KAFKA_PUBLISH 的 <span class="cm-code">topic</span> 与 <span class="cm-code">bootStrapServers</span>。</span></li>
+            <li><span><b>本地缓存清理</b>：升级后第一次加载会删除旧版本存下的剪贴板任务。</span></li>
+            <li><span><b>沙箱同步接口</b>：<span class="cm-code">executeLocalSandboxDryRun</span> 不再伪造脚本结果，建议改用 <span class="cm-code">executeLocalSandboxDryRunAsync</span>。</span></li>
+            <li><span><b>执行验证入口</b>：没传 <span class="cm-code">onTriggerExecution</span> 时不再显示「执行验证」。</span></li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="next" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">WHAT'S NEXT</span>
+        <h2>接下来</h2>
+        <p>小步发版，每个小版本一个主题；每个扩展点同时提供契约文档与演示站的模拟实现。</p>
+      </div>
+      <div class="bento">
+        <div class="cm-card s4"><span class="ver">v1.4.0</span><h3>放心上线</h3><p>发布审核流、影子运行与一键回滚、AI 产出体检报告、默认可靠性模板。</p><span class="cm-cap">目标 2026-11-20 · 规划中</span></div>
+        <div class="cm-card s4"><span class="ver">v1.5.0</span><h3>持续好用</h3><p>Schema 助手、模板中心接入组织模板源、新手引导与「解释这个流程」。</p><span class="cm-cap">目标 2026-12-18 · 规划中</span></div>
+        <div class="cm-card s4"><span class="ver">Labs</span><h3>前沿探索</h3><p>先做可验证的意图到流程、历史回放回归。</p><span class="cm-cap">与稳定线并行 · 不承诺版本</span></div>
+      </div>
+    </section>
+
+    <section class="cm-card is-key cta">
+      <span class="cm-eyebrow">TRY IT</span>
+      <h2>拖一拖，<span class="cm-grad">流程就跑起来</span></h2>
+      <p>首个流程，我们陪你跑通。在工作台里点「沙箱试运行」，看看哪一步真跑、哪一步模拟。</p>
+      <div class="row-center" style="gap: 12px; margin-top: 8px;">
+        <a href="./app" class="cm-btn cm-btn--lg cm-btn--primary cm-btn--cta"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>进入工作台</a>
+        <a href="https://github.com/yiyisf/reactflow-ui/blob/master/docs/integration-guide.md" target="_blank" rel="noreferrer" class="cm-btn cm-btn--lg"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg>阅读宿主接入指南</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <a href="./">v1.3.3 最新宣传页</a>
+    <a href="./v1-3.html">v1.3.0 历史页</a>
+    <a href="./v1-2.html">v1.2.0 历史页</a>
+    <a href="./v1-1.html">v1.1.0 历史页</a>
+    <a href="./v1-0.html">v1.0.0 历史页</a>
+    <a href="./app">在线演练场</a>
+    <a href="https://github.com/yiyisf/reactflow-ui/blob/master/CHANGELOG.md" target="_blank" rel="noreferrer">变更记录</a>
+    <a href="https://github.com/yiyisf/reactflow-ui" target="_blank" rel="noreferrer">GitHub</a>
+    <a href="https://www.npmjs.com/package/@yiyi_zhang/reactflow-ui" target="_blank" rel="noreferrer">npm</a>
+    <span>© 2026 CMASTER · @yiyi_zhang/reactflow-ui</span>
+  </footer>
+
+  <script>
+    // 复制安装命令；浏览器拒绝时说明原因并给出替代办法
+    (function () {
+      var btn = document.getElementById('copy-install');
+      var label = btn.querySelector('span');
+      var cmd = document.getElementById('install-cmd').textContent.trim();
+      btn.addEventListener('click', function () {
+        var done = function (text) { label.textContent = text; setTimeout(function () { label.textContent = '复制命令'; }, 2400); };
+        if (!navigator.clipboard) { done('浏览器不允许复制，请手动选中命令'); return; }
+        navigator.clipboard.writeText(cmd).then(function () { done('已复制'); }, function () { done('复制失败，请手动选中命令'); });
+      });
+    })();
+  </script>
+</body>
+</html>

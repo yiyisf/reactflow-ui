@@ -423,7 +423,8 @@ const useWorkflowStore = create<WorkflowStore>()(
                         get().importExecutionJSON(data);
                     } catch (err) {
                         console.error('Failed to load sample execution:', err);
-                        alert('加载示例运行数据失败');
+                        // 在执行状态栏显示原因与处理方式（不用阻塞式的原生 alert）
+                        get().setRunState('error', undefined, '加载示例运行数据失败：请检查网络或演示站的 sample-workflows 目录后重试');
                     }
                 },
 

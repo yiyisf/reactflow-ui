@@ -263,8 +263,8 @@ function layoutFlatGraph(nodes: WorkflowNode[], edges: Edge[], options: AutoLayo
     const realNodeCount = nodes.filter(n => n.type !== 'plusNode').length;
 
     // 1. 间距配置
-    let baseRankSep = direction === 'LR' ? 150 : 120;
-    let baseNodeSep = direction === 'LR' ? 120 : 100;
+    const baseRankSep = direction === 'LR' ? 150 : 120;
+    const baseNodeSep = direction === 'LR' ? 120 : 100;
     let rankSep = baseRankSep;
     let nodeSep = baseNodeSep;
 

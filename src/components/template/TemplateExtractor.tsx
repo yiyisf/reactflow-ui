@@ -6,7 +6,7 @@ import type { WorkflowInstance } from '../../types/conductor';
 import type { WorkflowTemplate, TemplateCategory } from '../../template/types';
 import { extractTemplateFromInstance } from '../../template/sanitizer/anonymize';
 import { defaultTemplateStore } from '../../template/templateStore';
-import { Check, Hammer, Rocket, X } from 'lucide-react';
+import { Check, Hammer, Rocket, X, CircleX } from 'lucide-react';
 
 export interface TemplateExtractorProps {
   isOpen: boolean;
@@ -50,6 +50,7 @@ export const TemplateExtractor: React.FC<TemplateExtractorProps> = ({
   // 发布中状态
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishedSuccess, setPublishedSuccess] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
 
   if (!isOpen) return null;
   if (typeof document === 'undefined') return null;
@@ -63,6 +64,7 @@ export const TemplateExtractor: React.FC<TemplateExtractorProps> = ({
 
   const handlePublish = () => {
     setIsPublishing(true);
+    setPublishError(null);
 
     try {
       // 组装最终模板
@@ -89,7 +91,7 @@ export const TemplateExtractor: React.FC<TemplateExtractorProps> = ({
         onClose();
       }, 1500);
     } catch (err: any) {
-      alert(`发布模板出错: ${err.message}`);
+      setPublishError(`发布模板失败：${err?.message || '未知原因'}。请检查模板内容后重试`);
     } finally {
       setIsPublishing(false);
     }
@@ -486,6 +488,11 @@ export const TemplateExtractor: React.FC<TemplateExtractorProps> = ({
           </div>
 
           <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            {publishError && !publishedSuccess && (
+              <span role="alert" style={{ fontSize: 12, color: 'var(--cm-status-failed)', fontWeight: 600 }}>
+                <CircleX size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />{publishError}
+              </span>
+            )}
             {publishedSuccess && (
               <span style={{ fontSize: 12, color: 'var(--cm-status-success)', fontWeight: 600 }}>
                 <Check size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />已发布到本页模板中心

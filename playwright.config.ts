@@ -30,6 +30,18 @@ export default defineConfig({
             name: 'chromium',
             use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
         },
+        // Q1（v1.3.3）：浏览器沙箱的脚本隔离（CSP sandbox iframe + Worker）在 Firefox / WebKit 上同样验证。
+        // 只跑行为用例，不比对截图（截图基线只按 Chromium 维护）。
+        {
+            name: 'firefox',
+            use: { ...devices['Desktop Firefox'] },
+            testMatch: /script-sandbox\.spec\.ts/,
+        },
+        {
+            name: 'webkit',
+            use: { ...devices['Desktop Safari'] },
+            testMatch: /script-sandbox\.spec\.ts/,
+        },
     ],
     webServer: {
         command: `npx vite --port ${PORT} --strictPort --host 127.0.0.1`,

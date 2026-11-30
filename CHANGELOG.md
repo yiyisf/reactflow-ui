@@ -4,7 +4,7 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 
 ---
 
-## [Unreleased] - 1.3.3
+## [1.3.3] - 2026-11-30
 
 > 主题：批次 0 补审与 1.3.2 遗留问题，校验与默认值对齐 Conductor OSS v3.21.20。编号与验收见 `docs/v1.3.3-release-plan.md`。
 
@@ -30,6 +30,12 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 - **A24 发给模型的上下文打码**：新增 `services/ai/redact.ts`。系统提示词里的画布 JSON、选中任务、待确认方案，`get_workflow_state`，以及任务面板的 AI 填充和参数提示，发给模型前都会把手写的凭据替换为「[已隐藏]」：判断依据是敏感字段名（与接口导入同一套规则）、`Bearer` / `Basic` 这类值，以及文本里的 `password=…`。`${...}` 引用不受影响。模型写回的方案、草稿和 AI 填充结果，会按任务引用名与字段路径还原成原值，再重算 diff；还原不了的位置记为方案的校验错误，提醒采纳后重新填写。
 - **B23 试跑结果过期**：业务模式试跑后再修改流程，卡片上的试跑徽标改为「试跑结果已过期」（灰色 + 图标 + 中文），工具栏提示重新试跑，不再显示旧的成功 / 失败。
 - **B24 并行组汇聚提示如实反映 joinOn**：JOIN 只等待部分泳道时，写出「等待 X / N 条泳道」，并点名不被完整等待的泳道；对应泳道标「不等待」或「部分等待」，与画布的虚线一致。新增 `stepmodel/joinStatus.ts`。
+
+### Fixed · 批次 4（质量与收尾）
+- **Q1 跨浏览器验证沙箱**：Playwright 新增 Firefox、WebKit 两个项目，运行脚本沙箱用例（正常求值；`import()` / `FontFace` / `fetch` 发不出请求；脚本不能篡改后续结果；死循环被终止；默认求值器端到端；宿主 CSP 不允许沙箱时如实报「未执行」），三个浏览器全部通过。截图基线仍只按 Chromium 维护。
+- **Q2 `@types/node`**：新增开发依赖 `@types/node@22`，类型检查不再排除 `transport.test.ts`。
+- **Q3 TS/TSX 纳入 lint**：新增开发依赖 `typescript-eslint`，ESLint 开始检查 TS/TSX（规则为警告级别）。`npm run lint` 设 `--max-warnings=764`，存量只能减少不能增加。顺带修掉无效的 eslint-disable 注释与 `prefer-const`。两处原生 `alert` 改为界面内提示：加载示例运行数据失败显示在执行状态栏，发布模板失败显示在提取面板里。
+- **D1 版本与文档**：版本 1.3.3；`ROADMAP.md`、`docs/roadmap.md` 补 1.3.3 条目，1.3.2 标为已发布；`docs/v1.3.2-release-plan.md` 的批次 0 指向本版。
 
 ### Changed
 - 新增运行时依赖 `acorn`（ES5 / ES2015 语法解析），库构建产物增加约 160 KB（未压缩）。`package-lock.json` 同时清掉了 1.0.0 移除 mermaid 后残留的条目。

@@ -86,6 +86,9 @@
     .s3 { grid-column: span 3; } .s4 { grid-column: span 4; } .s5 { grid-column: span 5; } .s6 { grid-column: span 6; }
     .s7 { grid-column: span 7; } .s8 { grid-column: span 8; } .s12 { grid-column: span 12; }
     .cm-card.is-key { border-color: color-mix(in srgb, var(--a) 70%, transparent); }
+    /* components.css glows are brand orange (--cm-glow-select / --cm-glow-brand); outside Ember they take the campaign accent (CLAUDE.md rule 10) */
+    .cm-card.is-key { box-shadow: 0 0 0 3px color-mix(in srgb, var(--a) 25%, transparent), var(--cm-shadow-card); }
+    .cm-btn--cta { box-shadow: 0 0 0 1px var(--a), 0 8px 28px color-mix(in srgb, var(--a) 35%, transparent); }
     .cm-card__label { background: var(--a-tint); color: var(--a-hi); }
     .cm-stat::before { background: linear-gradient(90deg, transparent, var(--a), transparent); }
     .cm-term__tabs span.is-on { border-color: var(--a); }
@@ -150,6 +153,8 @@
       .run__row .cm-badge { justify-self: end; }
       .run__row .source { grid-row: 2; }
       .cm-stat b { font-size: 32px; line-height: 36px; }
+      /* long inline identifiers wrap inside the card instead of running past its edge */
+      .cm-card p .cm-code, .cm-list .cm-code { display: inline; height: auto; white-space: normal; overflow-wrap: anywhere; line-height: 22px; }
     }
   </style>
 </head>
@@ -423,7 +428,10 @@
       <div class="bento">
         <div class="cm-codeblock s7" style="box-shadow: var(--cm-shadow-card);">
           <div class="cm-codeblock__bar">app.ts · v1.3.3 新增的目标引擎配置</div>
-<pre><span class="kw">import</span> { setConductorTarget, checkConductorScript } <span class="kw">from</span> <span class="str">'@yiyi_zhang/reactflow-ui'</span>;
+<pre><span class="kw">import</span> {
+  setConductorTarget,
+  checkConductorScript,
+} <span class="kw">from</span> <span class="str">'@yiyi_zhang/reactflow-ui'</span>;
 
 <span class="cmt">// 默认按 Conductor OSS 3.21：javascript / python / value-param，脚本 ES5.1</span>
 <span class="cmt">// 服务端设置了 CONDUCTOR_NASHORN_ES6_ENABLED=true 后：</span>

@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-mode="dark" data-campaign="ember">
+<html lang="zh-CN" data-mode="dark" data-campaign="glacier">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="CMASTER Workflow IDE v1.3.1 与 v1.3.2：补齐与打磨。沙箱真实执行无外部依赖的任务，生成的 JSON 按 Conductor 规范写，编辑中的修改不会被运行覆盖，界面只显示真实状态。" />
+  <meta name="description" content="CMASTER Workflow IDE v1.3.3：对齐 Conductor 3.21。校验、默认值与本地沙箱按 Conductor OSS v3.21.20 的规则逐条对齐，手写的凭据不再发给模型，导入、AI 修改与试跑结果如实反映定义。" />
   <link rel="icon" type="image/svg+xml" href="./logo.svg" />
-  <title>CMASTER v1.3.2 · 补齐与打磨 · 试跑结果按 Conductor 的规则来</title>
+  <title>CMASTER v1.3.3 · 对齐 Conductor 3.21 · 服务端会拒的写法，本地先拦下</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" />
@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="/design/reference/components.css" />
   <link rel="stylesheet" href="/src/marketing/campaign.css" />
   <style>
-    /* STYLE: Bento Launchpad · campaign Ember（v1.3.0 用 Glacier）
+    /* STYLE: Bento Launchpad · campaign Glacier（数据与集成；上一版 v1.3.2 用 Ember）
        structure: design/guidelines/marketing.md「版本宣传页结构」, design/examples/landing-release-v1.3.0.html
        components: design/reference/components.css; accent = --a / --a-hi / --on (src/marketing/campaign.css) */
 
@@ -121,6 +121,19 @@
     .footer { margin-top: 96px; border-top: 1px solid var(--cm-border-default); background: var(--cm-surface-0); padding: 28px var(--cm-space-4); display: flex; flex-wrap: wrap; gap: 12px 20px; justify-content: center; font-size: 13px; color: var(--cm-text-muted); }
     .footer a:not(.cm-btn) { color: var(--cm-text-secondary); }
 
+
+    /* v1.3.3: lane markers and the stale badge, as the business cards show them */
+    .lane-tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: var(--cm-radius-pill); border: 1px dashed var(--cm-status-skipped); color: var(--cm-status-skipped); font: 500 11px/1 var(--cm-font-sans); }
+    .lanes { display: flex; flex-wrap: wrap; gap: 8px; }
+    .lane { display: inline-flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--cm-radius-md); border: 1px solid var(--cm-border-default); background: var(--cm-surface-2); font-size: 13px; color: var(--cm-text-primary); }
+    .join-note { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: var(--cm-radius-md); background: var(--cm-surface-2); font-size: 13px; line-height: 22px; color: var(--cm-text-secondary); }
+    .join-note .ic { margin-top: 4px; color: var(--cm-text-muted); }
+    .stale-note { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--cm-status-skipped); }
+    .arrow-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .arrow-row .to { color: var(--cm-text-muted); font-size: 13px; }
+    .mini-pre { margin: 0; padding: 10px 12px; border-radius: var(--cm-radius-md); background: var(--cm-surface-2); border: 1px solid var(--cm-border-subtle); font: 12px/20px var(--cm-font-mono); color: var(--cm-text-secondary); white-space: pre-wrap; word-break: break-all; }
+    .mini-pre b { color: var(--a-hi); font-weight: 600; }
+
     @media (max-width: 900px) {
       .s3 { grid-column: span 6; }
       .s4, .s5, .s6, .s7, .s8 { grid-column: span 12; }
@@ -161,6 +174,11 @@
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
     <symbol id="i-package" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7"/><path d="m7.5 4.27 9 5.15"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol>
+    <symbol id="i-unlink" viewBox="0 0 24 24"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" x2="8" y1="2" y2="5"/><line x1="2" x2="5" y1="8" y2="8"/><line x1="16" x2="16" y1="19" y2="22"/><line x1="19" x2="22" y1="16" y2="16"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
   </svg>
 
   <nav class="nav" aria-label="页面导航">
@@ -168,19 +186,20 @@
       <svg width="24" height="24" viewBox="0 0 100 100" aria-hidden="true"><path d="M75.46 24.54A36 36 0 1 0 75.46 75.46" fill="none" stroke="#ff6a13" stroke-width="10" stroke-linecap="round"/><g stroke="#ff6a13" stroke-width="4" opacity=".7"><line x1="50" y1="50" x2="75.5" y2="24.5"/><line x1="50" y1="50" x2="14" y2="50"/><line x1="50" y1="50" x2="75.5" y2="75.5"/></g><g fill="var(--cm-canvas)" stroke="#ff6a13" stroke-width="6"><circle cx="75.46" cy="24.54" r="7"/><circle cx="14" cy="50" r="7"/><circle cx="75.46" cy="75.46" r="7"/></g><circle cx="50" cy="50" r="11" fill="#ff6a13"/></svg>
       <span><em>C</em>MASTER</span>
     </a>
-    <span class="version-pill"><b>v1.3.2</b>最新发布</span>
+    <span class="version-pill"><b>v1.3.3</b>最新发布</span>
     <div class="nav__links">
-      <a href="#sandbox">沙箱真实执行</a>
-      <a href="#spec">规范 JSON</a>
-      <a href="#safe">修改不丢</a>
+      <a href="#align">对齐 3.21</a>
+      <a href="#ai">凭据不发给模型</a>
+      <a href="#import">导入与面板</a>
       <a href="#honest">界面如实</a>
       <a href="#upgrade">升级须知</a>
     </div>
     <span class="nav__spacer"></span>
     <details class="versions">
-      <summary aria-label="切换版本宣传页，当前 v1.3.2">版本 <svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+      <summary aria-label="切换版本宣传页，当前 v1.3.3">版本 <svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
       <div class="versions__menu">
-        <a href="./" aria-current="page">v1.3.2 最新发布（含 v1.3.1）</a>
+        <a href="./" aria-current="page">v1.3.3 最新发布</a>
+        <a href="./v1-3-2.html">v1.3.2 补齐与打磨（含 v1.3.1）</a>
         <a href="./v1-3.html">v1.3.0 自助接入</a>
         <a href="./v1-2.html">v1.2.0 流程库就绪</a>
         <a href="./v1-1.html">v1.1.0 业务全融合</a>
@@ -191,176 +210,162 @@
   </nav>
 
   <header class="hero">
-    <span class="cm-eyebrow">CMASTER WORKFLOW IDE · RELEASE 1.3.1 + 1.3.2</span>
-    <h1>补齐与打磨<br /><span class="cm-grad">试跑结果按 Conductor 的规则来</span></h1>
-    <p class="hero__lead">两个补丁版本不加新能力，把已经发布的功能做对：沙箱真实执行不依赖外部系统的任务，生成的 JSON 按 Conductor 规范写，编辑中的修改不会被运行覆盖，界面只显示真实状态。</p>
+    <span class="cm-eyebrow">CMASTER WORKFLOW IDE · RELEASE 1.3.3</span>
+    <h1>对齐 Conductor 3.21<br /><span class="cm-grad">服务端会拒的写法，本地先拦下</span></h1>
+    <p class="hero__lead">补丁版不加新能力：校验、默认值和本地沙箱按 Conductor OSS v3.21.20 的规则逐条对齐；手写的凭据不再发给模型；接口导入、AI 修改和试跑结果如实反映流程定义。</p>
     <div class="row-center">
-      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-flask"/></svg>沙箱真实执行</span>
-      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-braces"/></svg>规范 JSON，往返不变</span>
-      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-shield"/></svg>修改不丢，权限不越</span>
-      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-eye"/></svg>界面如实</span>
-      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-layers"/></svg>CMASTER 设计系统</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-server"/></svg>对齐 Conductor OSS 3.21</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-braces"/></svg>脚本按 ES5.1 检查</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-eye-off"/></svg>凭据不发给模型</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-eye"/></svg>试跑结果如实</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-globe"/></svg>三种浏览器验证沙箱</span>
     </div>
     <div class="cm-term" style="margin-top: 6px;">
       <div class="cm-term__tabs"><span class="is-on">npm</span></div>
-      <div class="cm-term__body"><i>$</i><code id="install-cmd"><span class="k">npm install</span> @yiyi_zhang/reactflow-ui@1.3.2 reactflow react react-dom</code><button type="button" class="cm-btn cm-btn--sm" id="copy-install"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg><span>复制命令</span></button></div>
+      <div class="cm-term__body"><i>$</i><code id="install-cmd"><span class="k">npm install</span> @yiyi_zhang/reactflow-ui@1.3.3 reactflow react react-dom</code><button type="button" class="cm-btn cm-btn--sm" id="copy-install"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg><span>复制命令</span></button></div>
     </div>
     <div class="row-center" style="gap: 12px; margin-top: 4px;">
       <a href="./app" class="cm-btn cm-btn--lg cm-btn--primary cm-btn--cta"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>进入工作台试跑</a>
       <a href="#upgrade" class="cm-btn cm-btn--lg"><svg class="ic" aria-hidden="true"><use href="#i-package"/></svg>查看升级须知</a>
       <a href="https://github.com/yiyisf/reactflow-ui/blob/master/CHANGELOG.md" target="_blank" rel="noreferrer" class="cm-btn cm-btn--lg cm-btn--ghost">阅读完整变更记录</a>
     </div>
-    <span class="cm-cap">v1.3.1 于 2026-10-25 发布 · v1.3.2 于 2026-10-29 发布 · 演示站运行在模拟治理服务上，没有接真实后端</span>
+    <span class="cm-cap">v1.3.3 于 2026-11-30 发布 · 演示站运行在模拟治理服务上，没有接真实后端</span>
   </header>
 
   <main class="main">
-    <div class="bento" aria-label="v1.3.1 与 v1.3.2 概览">
-      <div class="cm-stat s3"><b>0<small>处</small></b><strong>公开接口破坏性变更</strong><span>两个补丁版本只新增可选属性</span></div>
-      <div class="cm-stat s3"><b>1660<small>个</small></b><strong>单元测试</strong><span>v1.3.2 发版时全部通过</span></div>
-      <div class="cm-stat s3"><b>6<small>项</small></b><strong>发布前走查</strong><span>深色、浅色主题各走一遍</span></div>
-      <div class="cm-stat s3"><b>5<small>批</small></b><strong>v1.3.2 修复批次</strong><span>每批一个 PR，<span class="cm-mono">#81</span> 至 <span class="cm-mono">#85</span></span></div>
+    <div class="bento" aria-label="v1.3.3 概览">
+      <div class="cm-stat s3"><b>0<small>处</small></b><strong>公开接口破坏性变更</strong><span>只新增导出与可选字段</span></div>
+      <div class="cm-stat s3"><b>1764<small>个</small></b><strong>单元测试</strong><span>v1.3.3 发版时全部通过</span></div>
+      <div class="cm-stat s3"><b>3<small>种</small></b><strong>浏览器验证沙箱</strong><span>Chromium、Firefox、WebKit</span></div>
+      <div class="cm-stat s3"><b>4<small>批</small></b><strong>修复批次</strong><span>每批一个 PR，<span class="cm-mono">#89</span> 至 <span class="cm-mono">#92</span></span></div>
     </div>
 
-    <section id="sandbox" class="block">
+    <section id="align" class="block">
       <div class="cm-section">
-        <span class="cm-eyebrow">SANDBOX</span>
-        <h2>沙箱里<span class="cm-grad">真的跑一遍</span></h2>
-        <p><span class="cm-code">INLINE</span> <span class="cm-code">JQ</span> <span class="cm-code">SWITCH</span> <span class="cm-code">DO_WHILE</span> 等不依赖外部系统的任务，在浏览器里按 Conductor 语义真实执行；依赖外部系统的任务仍用模拟数据，结果里标得清清楚楚。</p>
-      </div>
-      <div class="bento">
-        <div class="cm-card is-key s8">
-          <span class="cm-card__label">一次本地试运行的结果</span>
-          <h3>哪步真跑、哪步模拟，一眼分清</h3>
-          <div class="run" role="group" aria-label="试运行结果示意">
-            <div class="run__bar"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-flask"/></svg>沙箱试运行 · 模拟数据<span class="nav__spacer"></span><span class="cm-tag cm-tag--std">示意</span></div>
-            <div class="run__row">
-              <div class="run__name"><b>reserve_stock</b><span>HTTP · 可选任务</span></div>
-              <span class="source">模拟数据</span>
-              <span class="cm-badge cm-badge--warning"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-alert"/></svg>带错完成</span>
-              <span class="run__note">模拟失败：可选任务按 Conductor 记为带错完成，流程继续</span>
-            </div>
-            <div class="run__row">
-              <div class="run__name"><b>route_level</b><span>SWITCH · value-param</span></div>
-              <span class="source">真实执行</span>
-              <span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>成功</span>
-            </div>
-            <div class="run__row">
-              <div class="run__name"><b>calc_price</b><span>INLINE · graaljs</span></div>
-              <span class="source">真实执行</span>
-              <span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>成功</span>
-            </div>
-            <div class="run__row">
-              <div class="run__name"><b>stop_here</b><span>TERMINATE · terminationStatus = TERMINATED</span></div>
-              <span class="source">真实执行</span>
-              <span class="cm-badge cm-badge--terminated"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle-stop"/></svg>已终止</span>
-              <span class="run__note">实例状态取 <span class="cm-mono">terminationStatus</span>，输出取 <span class="cm-mono">workflowOutput</span></span>
-            </div>
-          </div>
-        </div>
-        <div class="cm-card s4">
-          <span class="cm-card__label">脚本隔离</span>
-          <h3>脚本碰不到网络</h3>
-          <ul class="cm-list">
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>v1.3.2 起脚本在 CSP 沙箱 iframe 里运行，每次求值新建 Worker</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><span class="cm-code">import()</span> <span class="cm-code">FontFace</span> <span class="cm-code">fetch</span> 都发不出请求</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>一个脚本不能篡改后面脚本的结果，也读不到它们的入参</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>单个脚本默认 2 秒超时，死循环会被终止</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>宿主页面不允许沙箱时，如实标为「未执行」并说明原因</span></li>
-          </ul>
-        </div>
-        <div class="cm-card s6">
-          <span class="cm-card__label">入参</span>
-          <h3>模拟入参带对类型</h3>
-          <p>默认模拟入参按 <span class="cm-code">inputSchema</span> 的类型、示例和 <span class="cm-code">inputTemplate</span> 的默认值生成，数字给数字；执行前用 <span class="cm-code">inputTemplate</span> 补齐没给的入参，<span class="cm-code">variables</span> 取定义里的初值。</p>
-        </div>
-        <div class="cm-card s6">
-          <span class="cm-card__label">结果可区分</span>
-          <h3>每个任务都标明来源</h3>
-          <p>任务结果带 <span class="cm-code">sandboxExecution</span>：<span class="cm-code">executed</span> 真实执行、<span class="cm-code">mocked</span> 模拟数据、<span class="cm-code">not_executed</span> 未执行；取不到值的引用记入 <span class="cm-code">sandboxWarnings</span>。</p>
-        </div>
-      </div>
-    </section>
-
-    <section id="spec" class="block">
-      <div class="cm-section">
-        <span class="cm-eyebrow">CONDUCTOR SPEC</span>
-        <h2>三种编辑方式，<span class="cm-grad">写出同一份规范 JSON</span></h2>
-        <p>专业编辑器、业务卡片流和 AI 生成的定义都按 Conductor 的字段要求写；在业务模式和画布之间来回切换，定义逐字段不变。</p>
+        <span class="cm-eyebrow">CONDUCTOR OSS 3.21</span>
+        <h2>按你用的版本，<span class="cm-grad">逐条对齐</span></h2>
+        <p>校验规则、新建任务的默认值和本地沙箱，对照 Conductor OSS v3.21.20 的保存校验与运行时实现逐条核对。服务端保存时会拒、运行时会失败的写法，在本地就报错并写明怎么改。</p>
       </div>
       <div class="bento">
         <div class="cm-codeblock s7" style="box-shadow: var(--cm-shadow-card);">
-          <div class="cm-codeblock__bar">SWITCH 的写法</div>
-<pre><span class="cmt">// 旧写法：DECISION 的字段写在 SWITCH 上，Conductor 保存时会拒绝</span>
-{ <span class="attr">"type"</span>: <span class="str">"SWITCH"</span>, <span class="attr">"caseValueParam"</span>: <span class="str">"level"</span> }
+          <div class="cm-codeblock__bar">SWITCH 里的 javascript 表达式</div>
+<pre><span class="cmt">// Conductor OSS 3.21 用 Nashorn 执行脚本，默认只支持 ES5.1；</span>
+<span class="cmt">// SWITCH 的表达式在保存时就会编译，下面这段会被拒</span>
+{ <span class="attr">"evaluatorType"</span>: <span class="str">"javascript"</span>,
+  <span class="attr">"expression"</span>: <span class="str">"const tier = $.amount &gt; 1000 ? 'vip' : 'normal'; tier"</span> }
 
-<span class="cmt">// v1.3.2：校验直接报错并给出改法，AI 规范化自动迁移成</span>
-{
-  <span class="attr">"type"</span>: <span class="str">"SWITCH"</span>,
-  <span class="attr">"evaluatorType"</span>: <span class="str">"value-param"</span>,
-  <span class="attr">"expression"</span>: <span class="str">"level"</span>,
-  <span class="attr">"inputParameters"</span>: { <span class="attr">"level"</span>: <span class="str">"${workflow.input.level}"</span> }
-}</pre>
+<span class="cmt">// v1.3.3 的校验器：</span>
+<span class="str">第 1 行第 1 列：SWITCH 条件表达式用了 Conductor OSS 3.21 不支持的写法
+（只支持 ES5.1，如 const / let、箭头函数、模板字符串、解构都不能用）。
+请改成 var 与 function 的写法</span></pre>
         </div>
-        <div class="cm-card s5">
-          <span class="cm-card__label">往返不变</span>
-          <h3>切来切去，定义不走样</h3>
+        <div class="cm-card is-key s5">
+          <span class="cm-card__label">求值器</span>
+          <h3>不再默认用 graaljs</h3>
+          <p>Conductor OSS 3.21 只注册了 <span class="cm-code">javascript</span> <span class="cm-code">python</span> <span class="cm-code">value-param</span>，没有 <span class="cm-code">graaljs</span>。</p>
           <ul class="cm-list">
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>只等部分分支的 FORK，<span class="cm-code">joinOn</span> 原样保留</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>没有 <span class="cm-code">description</span> / <span class="cm-code">version</span> 的定义不会被补出字段</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>任务上的 <span class="cm-code">optional</span> <span class="cm-code">retryCount</span> <span class="cm-code">timeoutSeconds</span> 等配置往返不丢</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>超时与重试策略写进 <span class="cm-code">taskDefinition</span></span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>新建的 INLINE 默认用 <span class="cm-code">javascript</span></span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>用了未注册的求值器时报错，并提示改为 <span class="cm-code">javascript</span></span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>AI 规范化自动把 <span class="cm-code">graaljs</span> 迁移为 <span class="cm-code">javascript</span></span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>沙箱同样判为失败，不再当作 JS 跑通后显示成功</span></li>
           </ul>
         </div>
         <div class="cm-card s12">
           <span class="cm-card__label">校验器</span>
           <h3>保存前就拦下 Conductor 会拒的写法</h3>
-          <p>新增与补强的检查，每条提示都写明怎么改：</p>
+          <p>新增与改正的检查，每条提示都写明怎么改：</p>
           <div class="code-chips">
-            <span class="cm-code">SWITCH 缺 evaluatorType / expression</span>
-            <span class="cm-code">KAFKA_PUBLISH 缺 topic / bootStrapServers</span>
-            <span class="cm-code">EVENT 缺 sink</span>
-            <span class="cm-code">WAIT 同时配了 duration 与 until</span>
-            <span class="cm-code">INLINE 脚本写在 scriptExpression</span>
-            <span class="cm-code">TERMINATE 的 terminationStatus 写错</span>
-            <span class="cm-code">表达式引用了不存在的任务</span>
-            <span class="cm-code">FORK 后未紧跟 JOIN</span>
-            <span class="cm-code">joinOn 引用不存在的任务</span>
+            <span class="cm-code">TERMINATE 缺 terminationStatus</span>
+            <span class="cm-code">TERMINATE 设为 optional</span>
+            <span class="cm-code">DO_WHILE 缺 loopCondition（不支持 items 迭代）</span>
+            <span class="cm-code">循环体 loopOver 为空</span>
+            <span class="cm-code">keepLastN 写在任务顶层</span>
+            <span class="cm-code">动态并行缺 dynamicForkTasksParam</span>
+            <span class="cm-code">INLINE 缺 evaluatorType</span>
+            <span class="cm-code">DECISION 缺判断依据</span>
+            <span class="cm-code">forkTasks 为空</span>
+            <span class="cm-code">schemaVersion 不是 2</span>
+            <span class="cm-code">WAIT 的时长或时刻格式不对</span>
+            <span class="cm-code">脚本用了 ES5.1 之外的写法</span>
           </div>
+        </div>
+        <div class="cm-card s6">
+          <span class="cm-card__label">以后开启 ES6</span>
+          <h3>服务端升级，调一行配置</h3>
+          <p>目标引擎是一份配置，校验器、沙箱与 AI 都按它判断。服务端设置了 <span class="cm-code">CONDUCTOR_NASHORN_ES6_ENABLED=true</span> 后，宿主调用一次 <span class="cm-code">setConductorTarget({ scriptEcmaVersion: 2015 })</span> 即可，不用等 SDK 发版。</p>
+        </div>
+        <div class="cm-card s6">
+          <span class="cm-card__label">沙箱与校验一致</span>
+          <h3>本地跑通，服务端也认</h3>
+          <p>沙箱执行脚本前先做同样的检查：ES5.1 之外的语法、未注册的求值器判为失败并说明原因；<span class="cm-code">python</span> 脚本标为「未执行」。缺 <span class="cm-code">evaluatorType</span> 的 INLINE 也会失败，与服务端终止流程一致。</p>
         </div>
       </div>
     </section>
 
-    <section id="safe" class="block">
+    <section id="ai" class="block">
       <div class="cm-section">
-        <span class="cm-eyebrow">SAFE BY DEFAULT</span>
-        <h2>修改不丢，<span class="cm-grad">权限不越</span></h2>
-        <p>执行验证、复制粘贴、AI 对话这些日常操作，不再悄悄改掉或带走你的东西。</p>
+        <span class="cm-eyebrow">AI</span>
+        <h2>凭据<span class="cm-grad">不发给模型</span></h2>
+        <p>发给模型的上下文里，手写的凭据替换为「[已隐藏]」；模型写回方案时，按任务和字段还原成原值。AI 改流程的结果也更贴近 Conductor 的语义。</p>
+      </div>
+      <div class="bento">
+        <div class="cm-codeblock s7" style="box-shadow: var(--cm-shadow-card);">
+          <div class="cm-codeblock__bar">模型看到的 http_request（示意）</div>
+<pre>{
+  <span class="attr">"uri"</span>: <span class="str">"https://api.internal/orders"</span>,
+  <span class="attr">"headers"</span>: {
+    <span class="attr">"Authorization"</span>: <span class="kw">"[已隐藏]"</span>,
+    <span class="attr">"X-Trace"</span>: <span class="str">"abc"</span>,
+    <span class="attr">"X-Api-Key"</span>: <span class="str">"${workflow.input.apiKey}"</span>
+  },
+  <span class="attr">"body"</span>: { <span class="attr">"user"</span>: <span class="str">"ops"</span>, <span class="attr">"password"</span>: <span class="kw">"[已隐藏]"</span> }
+}</pre>
+        </div>
+        <div class="cm-card s5">
+          <span class="cm-card__label">打码与还原</span>
+          <h3>模型看不到，方案里还在</h3>
+          <ul class="cm-list">
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>覆盖系统提示词里的画布与选中任务、待确认方案、<span class="cm-code">get_workflow_state</span>、AI 填充与参数提示</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>按敏感字段名、<span class="cm-code">Bearer</span> 这类值、文本里的 <span class="cm-code">password=…</span> 识别</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><span class="cm-code">${...}</span> 引用不是凭据，原样保留</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>模型原样写回时还原成真实值，不算改动；还原不了的位置在方案里报错</span></li>
+          </ul>
+        </div>
+        <div class="cm-card s4">
+          <span class="cm-card__label">并行分支</span>
+          <h3>加了步骤，JOIN 跟着等</h3>
+          <p>AI 往分支末尾加步骤、删掉末尾步骤或新增分支后，<span class="cm-code">joinOn</span> 按专业编辑器的同一规则同步；只等部分分支的设计保持不变。</p>
+        </div>
+        <div class="cm-card s4">
+          <span class="cm-card__label">改动预览</span>
+          <h3>属性改了就写出来</h3>
+          <p>AI 改了 <span class="cm-code">timeoutPolicy</span>、<span class="cm-code">inputTemplate</span> 等流程属性时，预览卡片列出字段名，不再显示「无实质性变更」。</p>
+        </div>
+        <div class="cm-card s4">
+          <span class="cm-card__label">拦截记录</span>
+          <h3>事后也能查</h3>
+          <p>「已拒绝调用 …」等记录随回复保存，可展开查看。AI 加了重复的引用名时退回重试，不再生成方案。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="import" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">IMPORT &amp; PANELS</span>
+        <h2>凭据不进定义，<span class="cm-grad">建议不串任务</span></h2>
+        <p>接口导入和任务面板的两处遗漏补上了。</p>
       </div>
       <div class="bento">
         <div class="cm-card s6">
-          <span class="cm-card__label">执行验证</span>
-          <h3>运行完，修改还在</h3>
-          <div class="notice" role="note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-alert"/></svg><span>画布有未保存的修改。将运行已保存的版本（<span class="cm-code">order_flow</span> v3），这些修改不会参与本次执行；要验证修改，先保存再执行。</span></div>
-          <p>运行视图用实例里的定义渲染，编辑中的定义单独保存；回到编辑态原样换回，不进撤销历史。运行态下保存，存的也是编辑中的定义。</p>
+          <span class="cm-card__label">接口导入</span>
+          <h3>文本请求体里的凭据换成占位</h3>
+          <p>Postman 的 raw 请求体（表单、XML、不是合法 JSON 的文本）和 curl 的文本请求体，敏感字段的值替换为 <span class="cm-code">${workflow.input.xxx}</span>；识别不了的写法提示导入后检查。</p>
+          <pre class="mini-pre">grant_type=password&amp;username=ops&amp;password=<b>${workflow.input.password}</b></pre>
         </div>
         <div class="cm-card s6">
-          <span class="cm-card__label">AI 权限</span>
-          <h3>AI 只做你允许的事</h3>
-          <ul class="cm-list">
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>只读权限或运行态下，越权的工具调用被拒绝，时间线记一条「已拒绝调用 <span class="cm-mono">replace_workflow</span>：当前没有编辑权限」</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>有可续跑的断点时，新消息先问「继续上次」还是「放弃断点并发送」，不再静默丢弃</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><span class="cm-code">transport</span> 与请求头不再写进 localStorage</span></li>
-          </ul>
-        </div>
-        <div class="cm-card s6">
-          <span class="cm-card__label">剪贴板</span>
-          <h3>复制的任务只放内存</h3>
-          <p>复制的 HTTP 任务可能带着 <span class="cm-code">Authorization</span> 头，现在不再写进 localStorage；旧版本留下的内容在升级后第一次加载时清除。接口导入时，请求体任意层级的敏感字段都换成 <span class="cm-code">${workflow.input.…}</span> 占位。</p>
-        </div>
-        <div class="cm-card s6">
-          <span class="cm-card__label">撤销</span>
-          <h3>替换之前先问，替换之后能撤</h3>
-          <p>新建流程、从模板中心选模板会替换画布上的流程时，先确认替换哪个，替换后可以撤销。宿主用受控方式回写定义时，连续编辑也能一步步撤回。</p>
+          <span class="cm-card__label">任务面板</span>
+          <h3>AI 填充只用在生成它的任务上</h3>
+          <p>在任务 A 上生成的「AI 填充」建议，切到任务 B 后不显示、也不能应用；切换后才返回的结果直接丢弃。原来它会把任务 B 的入参整体覆盖。</p>
         </div>
       </div>
     </section>
@@ -368,46 +373,41 @@
     <section id="honest" class="block">
       <div class="cm-section">
         <span class="cm-eyebrow">HONEST UI</span>
-        <h2>界面<span class="cm-grad">只说真话</span></h2>
-        <p>状态、数字和提示都来自真实数据；拿不到的就不显示，不再编。</p>
+        <h2>过期就说过期，<span class="cm-grad">没等就说没等</span></h2>
+        <p>业务模式的卡片如实反映流程定义，不留旧结果，不写想当然的说明。</p>
       </div>
       <div class="bento">
-        <div class="cm-card s8">
-          <span class="cm-card__label">状态</span>
-          <h3>颜色 + 图标 + 中文，处处一致</h3>
-          <p>一套共用的状态映射覆盖 Conductor 的全部任务与工作流状态，节点角标、执行状态栏、任务详情、执行分析、瀑布图与运行故事线显示一致。</p>
-          <div class="row-center" style="justify-content: flex-start;">
-            <span class="cm-badge cm-badge--running"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-loader"/></svg>运行中</span>
-            <span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>成功</span>
-            <span class="cm-badge cm-badge--failed"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg>失败</span>
-            <span class="cm-badge cm-badge--warning"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-timer"/></svg>已超时</span>
-            <span class="cm-badge cm-badge--warning"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-alert"/></svg>带错完成</span>
-            <span class="cm-badge cm-badge--terminated"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle-stop"/></svg>已终止</span>
-            <span class="cm-badge cm-badge--skipped"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-skip"/></svg>已跳过</span>
-            <span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>等待中</span>
+        <div class="cm-card s6">
+          <span class="cm-card__label">试跑结果</span>
+          <h3>改了流程，旧结果标为过期</h3>
+          <div class="arrow-row">
+            <span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>试跑成功</span>
+            <span class="to">修改流程后</span>
+            <span class="cm-badge cm-badge--skipped"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-history"/></svg>试跑结果已过期</span>
           </div>
+          <span class="stale-note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-history"/></svg>流程已修改，试跑结果已过期，请重新试跑</span>
         </div>
-        <div class="cm-card s4">
-          <span class="cm-card__label">不再编数字</span>
-          <h3>没有就不写</h3>
-          <ul class="cm-list">
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>模板中心去掉编造的使用次数</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>运行故事线按真实输出生成，缺数据时不写</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>模板试跑失败时写出失败任务与原因，不再一律「试跑通过」</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>没接执行回调时不显示「执行验证」</span></li>
-          </ul>
+        <div class="cm-card s6">
+          <span class="cm-card__label">并行组</span>
+          <h3>汇聚提示按 joinOn 写</h3>
+          <div class="lanes">
+            <span class="lane">泳道 #1 <span class="lane-tag"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-unlink"/></svg>部分等待</span></span>
+            <span class="lane">泳道 #2</span>
+            <span class="lane">泳道 #3 <span class="lane-tag"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-unlink"/></svg>不等待</span></span>
+          </div>
+          <div class="join-note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-unlink"/></svg><span>汇聚同步点：等待 1 / 3 条泳道执行完毕后继续向下；泳道 #1（只等到中间步骤）、#3 不会被完整等待，可能在后续步骤开始后仍在运行</span></div>
         </div>
         <div class="cm-card s12">
-          <span class="cm-card__label">CMASTER 设计系统</span>
-          <h3>人和 AI 按同一套规则做界面，同一套检查把关</h3>
+          <span class="cm-card__label">质量</span>
+          <h3>沙箱在三种浏览器上验证</h3>
           <div class="bento" style="gap: var(--cm-space-3);">
             <ul class="cm-list s6">
-              <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><span class="cm-code">design/tokens.json</span> 是唯一来源，生成 <span class="cm-code">--cm-*</span> 变量，深浅两套主题</span></li>
-              <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>图标统一用 Lucide，线宽 1.75；橙色底上的文字用深色</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>脚本隔离用例在 Chromium、Firefox、WebKit 全部通过：<span class="cm-code">import()</span> <span class="cm-code">FontFace</span> <span class="cm-code">fetch</span> 发不出请求</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>宿主页面不允许沙箱时，三种浏览器都如实标为「未执行」</span></li>
             </ul>
             <ul class="cm-list s6">
-              <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>守卫测试拦下 emoji、写死的颜色和手画的内联 <span class="cm-code">&lt;svg&gt;</span></span></li>
-              <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>Playwright 截图回归覆盖深浅两套主题</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>TS / TSX 纳入 lint，警告数设上限，只减不增</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>类型检查不再排除任何文件</span></li>
             </ul>
           </div>
         </div>
@@ -417,33 +417,30 @@
     <section id="upgrade" class="block">
       <div class="cm-section">
         <span class="cm-eyebrow">UPGRADE</span>
-        <h2>从 v1.3.0 <span class="cm-grad">直接升级</span></h2>
-        <p>公开接口没有破坏性变更。下面几条行为变化建议升级前看一眼。</p>
+        <h2>从 v1.3.2 <span class="cm-grad">直接升级</span></h2>
+        <p>公开接口没有破坏性变更，只新增导出与可选字段。校验变严了：在 Conductor OSS 3.21 上会被拒的写法，现在本地就报错。</p>
       </div>
       <div class="bento">
         <div class="cm-codeblock s7" style="box-shadow: var(--cm-shadow-card);">
-          <div class="cm-codeblock__bar">WorkflowStudio.tsx · v1.3.2 新增的可选属性</div>
-<pre>&lt;WorkflowIDE
-  <span class="attr">workflowDef</span>={def}
-  <span class="cmt">// 传入本地文件、草稿等还没保存的定义时设为 false</span>
-  <span class="attr">workflowDefSaved</span>={<span class="kw">false</span>}
-  <span class="cmt">// 可以返回 Promise：resolve 后才记为已保存，reject 时继续提示未保存</span>
-  <span class="attr">onSave</span>={<span class="kw">async</span> (def) =&gt; { <span class="kw">await</span> api.saveWorkflow(def); }}
-  <span class="attr">onTriggerExecution</span>={trigger}
-/&gt;
+          <div class="cm-codeblock__bar">app.ts · v1.3.3 新增的目标引擎配置</div>
+<pre><span class="kw">import</span> { setConductorTarget, checkConductorScript } <span class="kw">from</span> <span class="str">'@yiyi_zhang/reactflow-ui'</span>;
 
-<span class="cmt">// 用其它方式确认保存了服务端定义后，告诉 IDE 以它为已保存版本</span>
-ideRef.current.markSaved(def);</pre>
+<span class="cmt">// 默认按 Conductor OSS 3.21：javascript / python / value-param，脚本 ES5.1</span>
+<span class="cmt">// 服务端设置了 CONDUCTOR_NASHORN_ES6_ENABLED=true 后：</span>
+setConductorTarget({ <span class="attr">scriptEcmaVersion</span>: <span class="kw">2015</span> });
+
+<span class="cmt">// 单独检查一段脚本</span>
+checkConductorScript(<span class="str">'$.amount &gt; 1000'</span>, <span class="str">'switch'</span>);</pre>
         </div>
         <div class="cm-card s5">
           <span class="cm-card__label">行为变化</span>
           <h3>升级前看一眼</h3>
           <ol class="changes">
-            <li><span><b>SWITCH 校验变严</b>：只写了 <span class="cm-code">caseValueParam</span> / <span class="cm-code">caseExpression</span> 的 SWITCH 由警告改为错误；AI 规范化会自动迁移。</span></li>
-            <li><span><b>新增必填</b>：EVENT 的 <span class="cm-code">sink</span>，KAFKA_PUBLISH 的 <span class="cm-code">topic</span> 与 <span class="cm-code">bootStrapServers</span>。</span></li>
-            <li><span><b>本地缓存清理</b>：升级后第一次加载会删除旧版本存下的剪贴板任务。</span></li>
-            <li><span><b>沙箱同步接口</b>：<span class="cm-code">executeLocalSandboxDryRun</span> 不再伪造脚本结果，建议改用 <span class="cm-code">executeLocalSandboxDryRunAsync</span>。</span></li>
-            <li><span><b>执行验证入口</b>：没传 <span class="cm-code">onTriggerExecution</span> 时不再显示「执行验证」。</span></li>
+            <li><span><b>校验变严</b>：TERMINATE 缺 <span class="cm-code">terminationStatus</span>、INLINE 缺 <span class="cm-code">evaluatorType</span> 由警告改为错误；<span class="cm-code">graaljs</span>、<span class="cm-code">items</span> 列表迭代、ES5.1 之外的脚本写法报错。</span></li>
+            <li><span><b>默认值</b>：新建 INLINE 用 <span class="cm-code">javascript</span>；<span class="cm-code">keepLastN</span> 写到 <span class="cm-code">inputParameters</span>。</span></li>
+            <li><span><b>新增依赖</b>：<span class="cm-code">acorn</span>（语法解析），库构建产物增加约 160 KB（未压缩）。</span></li>
+            <li><span><b>AI 工具</b>：<span class="cm-code">add_fork_branch</span> 需要带上新分支的第一个任务，自定义提示词时留意。</span></li>
+            <li><span><b>改动预览</b>：<span class="cm-code">DiffSummary</span> 新增 <span class="cm-code">changedProps</span>。</span></li>
           </ol>
         </div>
       </div>
@@ -456,8 +453,8 @@ ideRef.current.markSaved(def);</pre>
         <p>小步发版，每个小版本一个主题；每个扩展点同时提供契约文档与演示站的模拟实现。</p>
       </div>
       <div class="bento">
-        <div class="cm-card s4"><span class="ver">v1.4.0</span><h3>放心上线</h3><p>发布审核流、影子运行与一键回滚、AI 产出体检报告、默认可靠性模板。</p><span class="cm-cap">目标 2026-11-20 · 规划中</span></div>
-        <div class="cm-card s4"><span class="ver">v1.5.0</span><h3>持续好用</h3><p>Schema 助手、模板中心接入组织模板源、新手引导与「解释这个流程」。</p><span class="cm-cap">目标 2026-12-18 · 规划中</span></div>
+        <div class="cm-card s4"><span class="ver">v1.4.0</span><h3>AI 能力开放</h3><p>通过 MCP 在自己的 AI 工具里使用编排能力，按用户权限收窄，高风险操作有人确认。</p><span class="cm-cap">方案评审中，目标时间待定 · 规划中</span></div>
+        <div class="cm-card s4"><span class="ver">v1.5.0</span><h3>放心上线</h3><p>发布审核流、影子运行与一键回滚、AI 产出体检报告、默认可靠性模板。</p><span class="cm-cap">随 v1.4.0 顺延，目标时间待定 · 规划中</span></div>
         <div class="cm-card s4"><span class="ver">Labs</span><h3>前沿探索</h3><p>先做可验证的意图到流程、历史回放回归。</p><span class="cm-cap">与稳定线并行 · 不承诺版本</span></div>
       </div>
     </section>
@@ -465,15 +462,16 @@ ideRef.current.markSaved(def);</pre>
     <section class="cm-card is-key cta">
       <span class="cm-eyebrow">TRY IT</span>
       <h2>拖一拖，<span class="cm-grad">流程就跑起来</span></h2>
-      <p>首个流程，我们陪你跑通。在工作台里点「沙箱试运行」，看看哪一步真跑、哪一步模拟。</p>
+      <p>首个流程，我们陪你跑通。在工作台的 SWITCH 里写一段箭头函数，看看校验和沙箱试运行怎么提示。</p>
       <div class="row-center" style="gap: 12px; margin-top: 8px;">
         <a href="./app" class="cm-btn cm-btn--lg cm-btn--primary cm-btn--cta"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>进入工作台</a>
-        <a href="https://github.com/yiyisf/reactflow-ui/blob/master/docs/integration-guide.md" target="_blank" rel="noreferrer" class="cm-btn cm-btn--lg"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg>阅读宿主接入指南</a>
+        <a href="https://github.com/yiyisf/reactflow-ui/blob/master/INTEGRATION.md" target="_blank" rel="noreferrer" class="cm-btn cm-btn--lg"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg>阅读接入文档</a>
       </div>
     </section>
   </main>
 
   <footer class="footer">
+    <a href="./v1-3-2.html">v1.3.2 历史页</a>
     <a href="./v1-3.html">v1.3.0 历史页</a>
     <a href="./v1-2.html">v1.2.0 历史页</a>
     <a href="./v1-1.html">v1.1.0 历史页</a>

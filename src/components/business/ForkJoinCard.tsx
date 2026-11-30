@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { joinSummaryText, laneJoinStatus } from '../../stepmodel/joinStatus';
 import type { BusinessStep, ForkLane } from '../../stepmodel/types';
 import { ActionRegistry, defaultActionRegistry } from '../../actions/registry';
 import type { ActionDefinition } from '../../actions/types';
@@ -10,7 +11,7 @@ import { joinRefOf } from '../../stepmodel/pills';
 import { useBusinessEditor, type InsertPickerInfo } from './BusinessEditorContext';
 import { IconButton, RenameableTitle } from './StepCardParts';
 import { countNestedSteps } from './deleteMessage';
-import { Link, Plus, Waves, X, Zap } from 'lucide-react';
+import { Link, Plus, Waves, X, Zap, Unlink } from 'lucide-react';
 
 export interface ForkJoinCardProps {
   step: BusinessStep;
@@ -33,6 +34,8 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
   depth = 0,
 }) => {
   const lanes: ForkLane[] = step.forkLanes || [];
+  // B24：按原 JOIN 的 joinOn 判断每条泳道是否被等待，汇聚说明与画布的「不等待」虚线一致
+  const laneStatuses = laneJoinStatus(step, registry);
   const ctx = useBusinessEditor();
   const { confirm, confirmState, handleConfirm, handleCancel } = useConfirm();
   const confirmFn = ctx.confirm ?? confirm;
@@ -106,6 +109,7 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
 
   return (
     <div
+      data-step-ref={step.taskReferenceName}
       style={{
         borderRadius: 12,
         background: 'var(--bg-secondary)',
@@ -244,6 +248,19 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
                 >
                   {lane.steps.length} 步
                 </span>
+                {(laneStatuses[lIdx] === 'unwaited' || laneStatuses[lIdx] === 'partial') && (
+                  <span
+                    title={laneStatuses[lIdx] === 'partial' ? '汇聚节点只等到这条泳道中间的步骤，末尾部分可能在后续步骤开始后仍在运行' : '汇聚节点不等待这条泳道，它可能在后续步骤开始后仍在运行'}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 3,
+                      fontSize: 10, padding: '0 5px', borderRadius: 8,
+                      border: '1px dashed var(--cm-status-skipped)', color: 'var(--cm-status-skipped)',
+                    }}
+                  >
+                    <Unlink size={11} strokeWidth={1.75} aria-hidden="true" />
+                    {laneStatuses[lIdx] === 'partial' ? '部分等待' : '不等待'}
+                  </span>
+                )}
               </div>
 
               {!disabled && lanes.length > 1 && (
@@ -333,7 +350,7 @@ export const ForkJoinCard: React.FC<ForkJoinCardProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <span><Link size={14} strokeWidth={1.75} aria-hidden="true" /></span>
           <span>
-            <strong>汇聚同步点 (Join)</strong>：所有 {lanes.length} 条泳道执行完毕后再继续向下；后续步骤可通过「插入数据」引用汇聚结果或泳道内步骤的输出。
+            <strong>汇聚同步点 (Join)</strong>：{joinSummaryText(laneStatuses)}；后续步骤可通过「插入数据」引用汇聚结果或泳道内步骤的输出。
           </span>
         </div>
         <code

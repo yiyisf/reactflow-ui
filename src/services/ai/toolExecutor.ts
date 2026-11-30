@@ -25,6 +25,8 @@ import {
 import type { WorkflowDef, TaskDef } from '../../types/conductor';
 import type { WorkflowLibraryItem, WorkflowLevel } from '../../types/workflowLibrary';
 import type { ValidationResults } from '../../types/workflow';
+import { syncForkJoinOn } from '../../parser/conductorGenerator';
+import { redactForModel, restoreRedacted, unresolvedRedactionMessage } from './redact';
 
 // ─── Patch operation types ───────────────────────────────────────────────────
 
@@ -34,7 +36,8 @@ export type PatchOp =
     | { op: 'remove_task'; ref: string }
     | { op: 'update_props'; props: Partial<WorkflowDef> }
     | { op: 'add_switch_branch'; ref: string; caseName: string }
-    | { op: 'add_fork_branch'; ref: string };
+    /** 新分支必须带上第一个任务（A20：不再生成没有任务定义的 SIMPLE 占位） */
+    | { op: 'add_fork_branch'; ref: string; task?: TaskDef };
 
 /** Human-readable field-level changes for one modified task (M2.2: proposal preview card). */
 export interface TaskFieldChange {
@@ -47,6 +50,8 @@ export interface DiffSummary {
     modified: string[];
     removed: string[];
     propsChanged: boolean;
+    /** A21：改动了哪些流程级属性（`tasks` 以外的字段名，按字母序） */
+    changedProps?: string[];
     reordered?: boolean;
     /** Field-level change descriptions for each modified task, e.g. "超时: 5 分钟 → 10 分钟" */
     modifiedDetails?: TaskFieldChange[];
@@ -274,6 +279,12 @@ export function applyPatchWithReport(def: WorkflowDef, ops: PatchOp[]): PatchRep
                     miss(op, '缺少 task 定义');
                     break;
                 }
+                // A22：引用名重复时不生成方案，让模型换名重试
+                const existing = collectAllTasksInOrder(result.tasks ?? []).map(t => t.taskReferenceName);
+                if (task.taskReferenceName && existing.includes(task.taskReferenceName)) {
+                    miss(op, `引用名 ${task.taskReferenceName} 已被其他任务使用：换一个工作流内唯一的 taskReferenceName`);
+                    break;
+                }
                 if (op.parentRef) {
                     let found = false;
                     let supported = true;
@@ -379,6 +390,8 @@ export function applyPatchWithReport(def: WorkflowDef, ops: PatchOp[]): PatchRep
             case 'add_fork_branch': {
                 let found = false;
                 let supported = true;
+                const hasFirstTask = !!op.task && typeof op.task === 'object' && !!op.task.taskReferenceName;
+                const firstTaskDuplicate = hasFirstTask && collectAllTasksInOrder(result.tasks ?? []).some(t => t.taskReferenceName === op.task!.taskReferenceName);
                 result.tasks = transformTasksRecursively(
                     result.tasks,
                     t => t.taskReferenceName === op.ref,
@@ -388,14 +401,15 @@ export function applyPatchWithReport(def: WorkflowDef, ops: PatchOp[]): PatchRep
                             supported = false;
                             return t;
                         }
+                        if (!hasFirstTask || firstTaskDuplicate) return t;
                         const forkTasks = (t.forkTasks ?? []) as TaskDef[][];
-                        // Use branch count as suffix — deterministic, no timestamp collision
-                        const newBranchRef = `${op.ref}_branch_${forkTasks.length + 1}`;
-                        return { ...t, forkTasks: [...forkTasks, [{ name: newBranchRef, taskReferenceName: newBranchRef, type: 'SIMPLE' }]] };
+                        return { ...t, forkTasks: [...forkTasks, [op.task as TaskDef]] };
                     },
                 );
                 if (!found) miss(op, `找不到 FORK_JOIN 任务 ${op.ref}`);
                 else if (!supported) miss(op, `任务 ${op.ref} 不是 FORK_JOIN，不能添加并行分支`);
+                else if (!hasFirstTask) miss(op, '新分支需要带上第一个任务：在 task 里给出完整的 TaskDef（name、taskReferenceName、type）');
+                else if (firstTaskDuplicate) miss(op, `引用名 ${op.task!.taskReferenceName} 已被其他任务使用：换一个工作流内唯一的 taskReferenceName`);
                 break;
             }
 
@@ -403,6 +417,13 @@ export function applyPatchWithReport(def: WorkflowDef, ops: PatchOp[]): PatchRep
                 miss(op, '不支持的操作类型');
         }
     }
+
+    // A20：结构编辑后同步 JOIN 的 joinOn（与专业编辑器 / 业务模式同一规则）——
+    // 原来等待的分支末尾变了就跟随新的末尾，原来不等待的分支保持不等待。
+    // patch 结果与原定义共享未改动的任务对象，先深拷贝，避免改到调用方的定义。
+    const tasks = JSON.parse(JSON.stringify(result.tasks ?? [])) as TaskDef[];
+    syncForkJoinOn(tasks, def.tasks ?? []);
+    result = { ...result, tasks };
 
     return { workflow: result, unmatched };
 }
@@ -413,6 +434,23 @@ export function applyPatch(def: WorkflowDef, ops: PatchOp[]): WorkflowDef {
 }
 
 // ─── Diff computation ────────────────────────────────────────────────────────
+
+/**
+ * A21：比较 `tasks` 以外的全部流程级字段（timeoutPolicy、inputTemplate、inputSchema、variables、
+ * restartable、schemaVersion…），返回有变化的字段名。原来只比较 8 个字段，其余改动在预览里显示为「无实质性变更」。
+ */
+export function changedWorkflowProps(before: WorkflowDef, after: WorkflowDef): string[] {
+    const keys = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
+    keys.delete('tasks');
+    const out: string[] = [];
+    for (const k of keys) {
+        const b = (before as any)?.[k];
+        const a = (after as any)?.[k];
+        if (b === undefined && a === undefined) continue;
+        if (JSON.stringify(b) !== JSON.stringify(a)) out.push(k);
+    }
+    return out.sort();
+}
 
 /** Formats seconds as a friendly duration for change descriptions, e.g. 90 → "1 分 30 秒", 300 → "5 分钟". */
 function formatDuration(seconds: number | undefined): string {
@@ -521,15 +559,8 @@ export function computeDiff(before: WorkflowDef | null, after: WorkflowDef): Dif
         if (!afterMap.has(ref)) removed.push(ref);
     }
 
-    const propsChanged =
-        before.name !== after.name ||
-        before.description !== after.description ||
-        before.timeoutSeconds !== after.timeoutSeconds ||
-        before.version !== after.version ||
-        before.ownerEmail !== after.ownerEmail ||
-        before.failureWorkflow !== after.failureWorkflow ||
-        JSON.stringify(before.inputParameters) !== JSON.stringify(after.inputParameters) ||
-        JSON.stringify(before.outputParameters) !== JSON.stringify(after.outputParameters);
+    const changedProps = changedWorkflowProps(before, after);
+    const propsChanged = changedProps.length > 0;
 
     // Detect task reordering: compare the relative order of shared top-level tasks
     // (order inside branches is part of the parent's shallow view above).
@@ -543,7 +574,7 @@ export function computeDiff(before: WorkflowDef | null, after: WorkflowDef): Dif
         .map(t => t.taskReferenceName);
     const reordered = beforeOrder.join(',') !== afterOrder.join(',');
 
-    return { added, modified, removed, propsChanged, reordered, modifiedDetails };
+    return { added, modified, removed, propsChanged, ...(propsChanged ? { changedProps } : {}), reordered, modifiedDetails };
 }
 
 // ─── Library level compliance check ─────────────────────────────────────────
@@ -593,6 +624,38 @@ function checkLevelCompliance(proposed: WorkflowDef, library: WorkflowLibraryIte
 // ─── Main executor ───────────────────────────────────────────────────────────
 
 export function executeToolCall(
+    toolName: string,
+    args: Record<string, any>,
+    ctx: ToolExecutionContext,
+): ToolCallResult {
+    const result = executeToolCallInner(toolName, args, ctx);
+    return restoreRedactedInResult(result, ctx);
+}
+
+/**
+ * A24：模型看到的是打码后的定义，写回的方案 / 草稿里可能带着「已隐藏」占位。
+ * 按任务引用名与字段路径还原成画布上的原值，再按还原后的定义重算 diff；还原不了的位置记为方案的校验错误。
+ */
+function restoreRedactedInResult(result: ToolCallResult, ctx: ToolExecutionContext): ToolCallResult {
+    const original = ctx.workflowDef;
+    if (result.type === 'stage' && result.workingDraft) {
+        return { ...result, workingDraft: restoreRedacted(result.workingDraft, original).value };
+    }
+    if (result.type !== 'propose' || !result.proposed) return result;
+    const { value: proposed, unresolved } = restoreRedacted(result.proposed, original);
+    if (proposed === result.proposed && unresolved.length === 0) return result;
+    const next: ToolCallResult = { ...result, proposed, diff: computeDiff(original, proposed) };
+    if (unresolved.length > 0 && result.verification) {
+        next.verification = {
+            ...result.verification,
+            isValid: false,
+            errors: [...result.verification.errors, { type: 'GLOBAL', ref: '', message: unresolvedRedactionMessage(unresolved) }],
+        };
+    }
+    return next;
+}
+
+function executeToolCallInner(
     toolName: string,
     args: Record<string, any>,
     ctx: ToolExecutionContext,
@@ -764,7 +827,8 @@ export function executeToolCall(
             if (args.includeFull) {
                 return {
                     type: 'info',
-                    text: `工作流「${targetDef.name}」完整定义：\n\`\`\`json\n${JSON.stringify(targetDef, null, 2)}\n\`\`\``,
+                    // A24：发给模型前打码手写的凭据
+                    text: `工作流「${targetDef.name}」完整定义：\n\`\`\`json\n${JSON.stringify(redactForModel(targetDef), null, 2)}\n\`\`\``,
                 };
             }
             // Return per-task detail (inputParameters, timeoutSeconds, retryCount, etc.)
@@ -774,7 +838,7 @@ export function executeToolCall(
                 if (t.timeoutSeconds) detail.push(`超时: ${t.timeoutSeconds}s`);
                 if (t.retryCount !== undefined) detail.push(`重试: ${t.retryCount}`);
                 if (t.inputParameters && Object.keys(t.inputParameters).length > 0) {
-                    detail.push(`inputParameters: ${JSON.stringify(t.inputParameters)}`);
+                    detail.push(`inputParameters: ${JSON.stringify(redactForModel(t.inputParameters))}`);
                 }
                 if (t.type === 'HTTP' && t.httpRequest) {
                     detail.push(`HTTP: ${t.httpRequest.method} ${t.httpRequest.uri}`);
@@ -1032,17 +1096,13 @@ export function applyPartialProposal(
     // Merge workflow-level props if propsChanged is selected
     let merged: WorkflowDef = { ...currentDef, tasks: newTasks };
     if (selection.propsChanged && diff.propsChanged) {
-        const propKeys: Array<keyof WorkflowDef> = [
-            'name', 'description', 'timeoutSeconds', 'version',
-            'ownerEmail', 'failureWorkflow', 'inputParameters', 'outputParameters',
-        ];
-        const propChanges: Partial<WorkflowDef> = {};
-        for (const k of propKeys) {
-            if (JSON.stringify(proposedDef[k]) !== JSON.stringify(currentDef[k])) {
-                (propChanges as any)[k] = (proposedDef as any)[k];
-            }
+        // A21：与 computeDiff 用同一份字段列表；建议里删掉的字段在合并结果里也删掉
+        const propChanges: Record<string, unknown> = {};
+        for (const k of changedWorkflowProps(currentDef, proposedDef)) {
+            propChanges[k] = (proposedDef as any)[k];
         }
-        merged = { ...merged, ...propChanges };
+        merged = { ...merged, ...propChanges } as WorkflowDef;
+        for (const [k, v] of Object.entries(propChanges)) if (v === undefined) delete (merged as any)[k];
     }
 
     return merged;
@@ -1056,6 +1116,6 @@ export function describeDiff(diff: DiffSummary): string {
     if (diff.modified.length > 0) parts.push(`修改 ${diff.modified.length} 个任务（${diff.modified.join(', ')}）`);
     if (diff.removed.length > 0) parts.push(`删除 ${diff.removed.length} 个任务（${diff.removed.join(', ')}）`);
     if (diff.reordered) parts.push('调整了任务顺序');
-    if (diff.propsChanged) parts.push('修改了工作流属性');
+    if (diff.propsChanged) parts.push(diff.changedProps?.length ? `修改了工作流属性（${diff.changedProps.join('、')}）` : '修改了工作流属性');
     return parts.length > 0 ? parts.join('，') : '无实质性变更';
 }

@@ -4,6 +4,44 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 
 ---
 
+## [1.3.3] - 2026-11-30
+
+> 主题：批次 0 补审与 1.3.2 遗留问题，校验与默认值对齐 Conductor OSS v3.21.20。编号与验收见 `docs/v1.3.3-release-plan.md`。
+
+### Fixed · 批次 1（P1：会改错数据或泄露凭据）
+- **A20 AI 修改并行分支时同步 joinOn**：`patch_workflow` 在分支末尾加任务、删掉分支末尾任务、或新增分支后，JOIN 的 `joinOn` 按专业编辑器与业务模式的同一规则同步。原来等待的分支跟随新的末尾，原来不等待的分支仍然不等待。`add_fork_branch` 必须带上新分支的第一个任务（`task`），不再插入没有任务定义的 `SIMPLE` 占位。语义检查新增警告：JOIN 等待了某条分支里的任务，却没等它的末尾任务。
+- **A21 改动预览如实列出流程属性的变化**：`computeDiff` 比较 `tasks` 以外的全部流程级字段，新增 `changedProps`。AI 改了 `timeoutPolicy`、`inputTemplate`、`inputSchema`、`variables` 等属性时，预览卡片会写出改了哪些字段，不再显示「无实质性变更」。`applyPartialProposal` 使用同一份字段列表。
+- **E28 任务面板的 AI 填充建议只作用于生成它的任务**：切换任务时清空建议，并丢弃还没返回的结果。原来在任务 A 生成的建议可以应用到任务 B，把 B 的入参整体覆盖。
+- **R24 文本请求体里的凭据不再写进流程定义**：Postman 的 raw 请求体（表单格式、XML、不是合法 JSON 的文本）和 curl 的非表单文本请求体，按敏感字段名把 `"key": "value"`、`<key>value</key>`、`key=value` 的值替换为 `${workflow.input.xxx}` 占位。非表单文本一律提示导入后检查。新增共用函数 `maskTextBodySecrets`。
+
+### Fixed · 批次 2（校验与默认值对齐 Conductor OSS v3.21.20）
+- **目标引擎可配置**：新增 `src/utils/conductorTarget.ts`。校验器、沙箱、AI 规范化与提示词都按同一份目标引擎配置判断，默认 Conductor OSS 3.21：求值器只有 `javascript` / `python` / `value-param`，脚本按 ES5.1 执行。服务端开启 `CONDUCTOR_NASHORN_ES6_ENABLED` 后，宿主调用 `setConductorTarget({ scriptEcmaVersion: 2015 })` 即可，不用等 SDK 发版；Nashorn 不支持的 ES6 语法可以写进 `unsupportedScriptSyntax`。用法见 `INTEGRATION.md`「目标 Conductor 引擎」。
+- **E29 不再默认用 graaljs**：新建的 INLINE 默认为 `javascript`；面板的求值器选项按目标引擎列出，没填时显示「未设置」，当前值不在可选项中时显示「当前值，不可用」。INLINE / SWITCH 用了未注册的求值器时报错。AI 规范化把 `graaljs` 迁移为 `javascript`。沙箱遇到 `graaljs` 判为失败（原来当作 JS 跑通）；`python` 脚本标为未执行。
+- **E30 脚本按 ES5.1 检查**：新增 `checkConductorScript`（基于 `acorn`）。SWITCH 的 javascript 表达式、DECISION 的 `caseExpression`、INLINE、LAMBDA、`loopCondition` 里用了 `const` / `let`、箭头函数、模板字符串等写法时，校验器报错并给出行列位置；顶层 `return`、SWITCH / 循环条件里的 `${...}` 也单独说明怎么改。沙箱同样判为失败，不再用浏览器的现代 JS 跑通后显示成功。AI 提示词按目标引擎写明脚本版本。
+- **E31 TERMINATE**：缺少 `terminationStatus` 恢复为错误（1.3.2 的 E24 误降为警告，Conductor 会拒绝保存）；新增「终止任务不能设为可选」。
+- **E32 DO_WHILE**：`loopCondition` 必填（`items` 列表迭代是 Orkes 的功能，OSS 不支持），`loopOver` 不能为空。面板去掉「列表迭代」模式，旧定义里有 `items` 时提示并提供删除。`keepLastN` 改写到 `inputParameters.keepLastN`（Conductor 从这里读取），写在任务顶层时给警告。
+- **E33 FORK_JOIN_DYNAMIC**：按服务端规则要求 `dynamicForkTasksParam` + `dynamicForkTasksInputParamName`，或只用旧字段 `dynamicForkJoinTasksParam`，两种写法不能混用。只填 `forkTaskName` / `forkTaskWorkflow` 的简单模式，面板提示并提供「补上这两个参数」。
+- **E34 其他规则**：`schemaVersion` 只能是 2；INLINE 缺少 `evaluatorType` 由警告改为错误（沙箱也判失败）；DECISION 缺少 `caseValueParam` / `caseExpression`、FORK_JOIN 的 `forkTasks` 为空数组时报错；WAIT 的 `duration` / `until` 按 Conductor 支持的格式检查（`${...}` 跳过）。`ownerEmail` 不进校验结果：由治理服务在保存时补充，只在流程设置里提示。
+- 校验规则的 `custom` 检查可以直接返回错误文案（用于带行列位置的脚本错误）。
+
+### Fixed · 批次 3（界面与实际不符、体验问题）
+- **A22 重复引用名**：AI 用 `add_task` / `add_fork_branch` 加了与现有任务（含嵌套分支里的）同名的引用名时，作为未生效操作退回，让模型换名重试，不再生成方案。校验器遇到重复引用名时只报重复，不再附带由同名任务引起的「检测到环路」误报（Conductor 的任务是一棵树，同名任务就是重复引用名）。
+- **A23 拦截记录事后可查**：「已拒绝调用 …」等警告随助手消息保存，消息下方折叠显示「本轮有 N 条拦截记录」（警告色 + 图标 + 中文）。原来时间线只在生成过程中显示，本轮结束后就看不到了。
+- **A24 发给模型的上下文打码**：新增 `services/ai/redact.ts`。系统提示词里的画布 JSON、选中任务、待确认方案，`get_workflow_state`，以及任务面板的 AI 填充和参数提示，发给模型前都会把手写的凭据替换为「[已隐藏]」：判断依据是敏感字段名（与接口导入同一套规则）、`Bearer` / `Basic` 这类值，以及文本里的 `password=…`。`${...}` 引用不受影响。模型写回的方案、草稿和 AI 填充结果，会按任务引用名与字段路径还原成原值，再重算 diff；还原不了的位置记为方案的校验错误，提醒采纳后重新填写。
+- **B23 试跑结果过期**：业务模式试跑后再修改流程，卡片上的试跑徽标改为「试跑结果已过期」（灰色 + 图标 + 中文），工具栏提示重新试跑，不再显示旧的成功 / 失败。
+- **B24 并行组汇聚提示如实反映 joinOn**：JOIN 只等待部分泳道时，写出「等待 X / N 条泳道」，并点名不被完整等待的泳道；对应泳道标「不等待」或「部分等待」，与画布的虚线一致。新增 `stepmodel/joinStatus.ts`。
+
+### Fixed · 批次 4（质量与收尾）
+- **Q1 跨浏览器验证沙箱**：Playwright 新增 Firefox、WebKit 两个项目，运行脚本沙箱用例（正常求值；`import()` / `FontFace` / `fetch` 发不出请求；脚本不能篡改后续结果；死循环被终止；默认求值器端到端；宿主 CSP 不允许沙箱时如实报「未执行」），三个浏览器全部通过。截图基线仍只按 Chromium 维护。
+- **Q2 `@types/node`**：新增开发依赖 `@types/node@22`，类型检查不再排除 `transport.test.ts`。
+- **Q3 TS/TSX 纳入 lint**：新增开发依赖 `typescript-eslint`，ESLint 开始检查 TS/TSX（规则为警告级别）。`npm run lint` 设 `--max-warnings=764`，存量只能减少不能增加。顺带修掉无效的 eslint-disable 注释与 `prefer-const`。两处原生 `alert` 改为界面内提示：加载示例运行数据失败显示在执行状态栏，发布模板失败显示在提取面板里。
+- **D1 版本与文档**：版本 1.3.3；`ROADMAP.md`、`docs/roadmap.md` 补 1.3.3 条目，1.3.2 标为已发布；`docs/v1.3.2-release-plan.md` 的批次 0 指向本版。
+
+### Changed
+- 新增运行时依赖 `acorn`（ES5 / ES2015 语法解析），库构建产物增加约 160 KB（未压缩）。`package-lock.json` 同时清掉了 1.0.0 移除 mermaid 后残留的条目。
+
+---
+
 ## [1.3.2] - 2026-10-29
 
 > 主题：v1.4.0 之前的补丁版 —— 修数据丢失与越权（P0），让沙箱、校验器、业务模式往返与运行视图如实反映 Conductor 的行为，界面不再"说谎"。不改公开接口（只新增可选属性）。审计结果、编号与验收见 `docs/v1.3.2-release-plan.md`。

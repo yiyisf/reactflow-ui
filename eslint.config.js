@@ -4,8 +4,8 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
-// TS/TSX 检查需要 typescript-eslint（需 `npm i -D typescript-eslint` 并提交 package-lock.json）。
-// 未安装时自动跳过，不影响现有 CI；安装后即以"警告"级别启用，存量问题清理完再逐步改为 error。
+// TS/TSX 检查用 typescript-eslint（v1.3.3 起已安装）。规则以"警告"级别启用，存量问题清理完再逐步改为 error。
+// package.json 的 lint 脚本用 --max-warnings 设上限：只能减少不能增加。清掉一批存量后，把上限同步调低。
 let tsConfigs = []
 try {
   const { default: tseslint } = await import('typescript-eslint')
@@ -28,6 +28,8 @@ try {
       // 项目已有 ConfirmDialog / PromptDialog，避免原生阻塞式弹窗
       'no-alert': 'warn',
       '@typescript-eslint/no-explicit-any': 'warn',
+      // 以下划线开头的参数 / 变量表示有意不用（与 tsconfig 的 noUnusedParameters 约定一致）
+      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' }],
     },
   })
 } catch {

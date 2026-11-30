@@ -15,7 +15,8 @@ interface ValidationRule {
     value?: any;
     message: string;
     level?: 'error' | 'warning';
-    validate?: (value: any, target: any, context: ValidationContext) => boolean;
+    /** 返回 true 通过、false 不通过（用 message）；返回字符串表示不通过并使用该文案（如脚本语法错误的行列位置） */
+    validate?: (value: any, target: any, context: ValidationContext) => boolean | string;
 }
 
 /**
@@ -35,6 +36,7 @@ const executeRules = (target: any, rules: ValidationRule[], context: ValidationC
     rules.forEach(rule => {
         const value = getValue(target, rule.field);
         let isValid = true;
+        let message = rule.message;
 
         switch (rule.type) {
             case 'required':
@@ -61,7 +63,13 @@ const executeRules = (target: any, rules: ValidationRule[], context: ValidationC
                 break;
             case 'custom':
                 if (typeof rule.validate === 'function') {
-                    isValid = rule.validate(value, target, context);
+                    const r = rule.validate(value, target, context);
+                    if (typeof r === 'string') {
+                        isValid = false;
+                        message = r;
+                    } else {
+                        isValid = r;
+                    }
                 }
                 break;
             default:
@@ -69,7 +77,7 @@ const executeRules = (target: any, rules: ValidationRule[], context: ValidationC
         }
 
         if (!isValid) {
-            const errorObj: ValidationItem = { type: target.taskReferenceName ? 'TASK' : 'GLOBAL', ref, message: rule.message };
+            const errorObj: ValidationItem = { type: target.taskReferenceName ? 'TASK' : 'GLOBAL', ref, message };
             if (rule.level === 'warning') {
                 warnings.push(errorObj);
             } else {
@@ -186,8 +194,11 @@ export const validateWorkflow = (workflowDef: WorkflowDef | null): ValidationRes
     });
 
     // 3. 结构性校验 (环路检测)
-    const cycleErrors = detectCycles(workflowDef.tasks);
-    errors.push(...cycleErrors);
+    // A22：有重复引用名时依赖图按名字合并了不同任务，会算出不存在的「环路」；此时只报重复引用名
+    const hasDuplicateRefs = errors.some(e => e.message === '引用名在工作流中必须唯一');
+    if (!hasDuplicateRefs) {
+        errors.push(...detectCycles(workflowDef.tasks));
+    }
 
     // 4. Custom rules from rule engine (injected by integrators)
     if (ruleEngine.hasRules()) {

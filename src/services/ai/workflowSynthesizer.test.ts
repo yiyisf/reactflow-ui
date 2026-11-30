@@ -194,8 +194,8 @@ describe('E25: AI 规范化把 SWITCH 迁移到 evaluatorType + expression', () 
         const migrated = normalizeWorkflowDef(sw({ caseExpression: '$.tier > 3 ? "HIGH" : "LOW"' })).workflow.tasks[0] as any;
         expect(migrated).toMatchObject({ evaluatorType: 'javascript', expression: '$.tier > 3 ? "HIGH" : "LOW"' });
         expect(migrated.caseExpression).toBeUndefined();
-        const kept = normalizeWorkflowDef(sw({ evaluatorType: 'graaljs', expression: '"HIGH"' })).workflow.tasks[0] as any;
-        expect(kept).toMatchObject({ evaluatorType: 'graaljs', expression: '"HIGH"' });
+        const kept = normalizeWorkflowDef(sw({ evaluatorType: 'javascript', expression: '"HIGH"' })).workflow.tasks[0] as any;
+        expect(kept).toMatchObject({ evaluatorType: 'javascript', expression: '"HIGH"' });
     });
 
     it('[E25-05] DECISION 保持 caseValueParam', () => {
@@ -225,6 +225,7 @@ describe('E26: AI 规范化补齐 EVENT sink、迁移 INLINE 脚本字段', () =
             name: 'wf', version: 1,
             tasks: [{ name: 'i', taskReferenceName: 'i', type: 'INLINE', inputParameters: { evaluatorType: 'graaljs', scriptExpression: '1 + 1' } }],
         } as any).workflow.tasks[0] as any;
-        expect(t.inputParameters).toEqual({ evaluatorType: 'graaljs', expression: '1 + 1' });
+        // E29：同时把 OSS 3.21 没有注册的 graaljs 迁移为 javascript
+        expect(t.inputParameters).toEqual({ evaluatorType: 'javascript', expression: '1 + 1' });
     });
 });

@@ -26,6 +26,8 @@ export interface AiChatMessage {
     content: string;
     /** If this message triggered a proposal, link it here */
     proposalId?: string;
+    /** A23：本轮的拦截与警告记录（如「已拒绝调用 …」），本轮结束后仍可查看 */
+    notices?: string[];
     timestamp: number;
 }
 
@@ -199,6 +201,8 @@ interface AiActions {
     setConfig: (config: Partial<AiConfig>) => void;
     addMessage: (msg: Omit<AiChatMessage, 'id' | 'timestamp'>) => string;
     updateMessage: (id: string, content: string) => void;
+    /** A23：把本轮的警告记录追加到消息上（去重，断点续跑时累加） */
+    appendMessageNotices: (id: string, notices: string[]) => void;
     setStreaming: (isStreaming: boolean) => void;
     setStreamingText: (text: string) => void;
     appendStreamingText: (delta: string) => void;
@@ -311,6 +315,18 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
             updateMessage: (id, content) => set(s => ({
                 messages: s.messages.map(m => m.id === id ? { ...m, content } : m),
             })),
+
+            appendMessageNotices: (id, notices) => {
+                if (notices.length === 0) return;
+                set(s => ({
+                    messages: s.messages.map(m => {
+                        if (m.id !== id) return m;
+                        const merged = [...(m.notices ?? [])];
+                        for (const n of notices) if (!merged.includes(n)) merged.push(n);
+                        return { ...m, notices: merged };
+                    }),
+                }));
+            },
 
             setStreaming: (isStreaming) => set({ isStreaming }),
             setStreamingText: (text) => set({ streamingText: text }),

@@ -1,3 +1,4 @@
+import { restoreRedacted, unresolvedRedactionMessage } from '../services/ai/redact';
 import { memo, useState, useEffect, useMemo, useRef } from 'react';
 import useWorkflowStore from '../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -8,6 +9,7 @@ import { parseWorkflowInputParams } from '../types/conductor';
 import ParameterSuggester, { Suggestion } from './AICopilot/ParameterSuggester';
 import FullscreenEditor from './FullscreenEditor';
 import { getCompletionItems, getUpstreamAncestors } from '../services/wlsp/workflowLsp';
+import { getConductorTarget } from '../utils/conductorTarget';
 import DraftCodeField from './DraftCodeField';
 import {
     parseJsonDraft,
@@ -68,9 +70,6 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
     const [waitMode, setWaitMode] = useState<'duration' | 'until'>(() =>
         task?.type === 'WAIT' && task.inputParameters?.until ? 'until' : 'duration'
     );
-    const [doWhileMode, setDoWhileMode] = useState<'condition' | 'items'>(() =>
-        task?.type === 'DO_WHILE' && task.inputParameters?.items ? 'items' : 'condition'
-    );
     const [dynamicForkMode, setDynamicForkMode] = useState<'classic' | 'task' | 'workflow'>(() => detectDynamicForkMode(task));
 
     const [suggesterOpen, setSuggesterOpen] = useState(false);
@@ -101,7 +100,10 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
 
     // P4.1: AI 参数填充状态
     const [aiFillLoading, setAiFillLoading] = useState(false);
-    const [aiFillDiff, setAiFillDiff] = useState<{ generated: Record<string, any>; original: Record<string, any> } | null>(null);
+    // E28：建议绑定生成时的任务引用名，切换任务后不能应用到别的任务上
+    const [aiFillDiff, setAiFillDiff] = useState<{ ref: string; generated: Record<string, any>; original: Record<string, any> } | null>(null);
+    /** 每次发起 AI 填充递增；结果返回时编号已变（切换了任务或重新发起）就丢弃 */
+    const aiFillRequestRef = useRef(0);
     /** In-panel AI notice (replaces alert()): not configured / failed */
     const [aiNotice, setAiNotice] = useState<string | null>(null);
 
@@ -127,6 +129,8 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
 
         setAiNotice(null);
         setAiFillLoading(true);
+        const requestId = ++aiFillRequestRef.current;
+        const requestRef = effectiveTask.taskReferenceName;
         try {
             const { workflowDef } = useWorkflowStore.getState();
             const inputParamNames = parseWorkflowInputParams(workflowDef?.inputParameters, workflowDef).map(p => p.name);
@@ -145,14 +149,21 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
                 effectiveTask.inputParameters ?? {},
                 config
             );
+            if (requestId !== aiFillRequestRef.current) return;
+            // A24：发给模型的入参已打码，写回前把「已隐藏」占位还原成原值；还原不了的提示用户重新填写
+            const original = effectiveTask.inputParameters ?? {};
+            const restored = restoreRedacted(generated, original);
             setAiFillDiff({
-                generated,
-                original: effectiveTask.inputParameters ?? {},
+                ref: requestRef,
+                generated: restored.value,
+                original,
             });
+            if (restored.unresolved.length > 0) setAiNotice(unresolvedRedactionMessage(restored.unresolved));
         } catch (err: any) {
+            if (requestId !== aiFillRequestRef.current) return;
             setAiNotice(`AI 填充失败：${err?.message || 'AI 服务返回了无法识别的错误，请重试'}`);
         } finally {
-            setAiFillLoading(false);
+            if (requestId === aiFillRequestRef.current) setAiFillLoading(false);
         }
     };
 
@@ -205,16 +216,24 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
             if (task.type === 'WAIT') {
                 setWaitMode(task.inputParameters?.until ? 'until' : 'duration');
             }
-            // 同步 DO_WHILE 模式
-            if (task.type === 'DO_WHILE') {
-                setDoWhileMode(task.inputParameters?.items ? 'items' : 'condition');
-            }
             // 同步 FORK_JOIN_DYNAMIC 模式
             if (task.type === 'FORK_JOIN_DYNAMIC') {
                 setDynamicForkMode(detectDynamicForkMode(task));
             }
         }
     }, [task]);
+
+    // E28：切换到另一个任务时清空 AI 建议、作废还没返回的请求，并关掉参数提示浮层
+    const currentRef = task?.taskReferenceName ?? null;
+    const [aiStateRef, setAiStateRef] = useState<string | null>(currentRef);
+    if (currentRef !== aiStateRef) {
+        setAiStateRef(currentRef);
+        aiFillRequestRef.current++;
+        setAiFillDiff(null);
+        setAiFillLoading(false);
+        setAiNotice(null);
+        setSuggesterOpen(false);
+    }
 
     if (!task && !localTask) return null;
 
@@ -583,6 +602,9 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
             <label style={{ display: 'block', fontSize: '10px', color: secondaryTextColor, marginBottom: '4px' }}>{label}</label>
             <select value={value} onChange={(e) => onChange(e.target.value)} disabled={!isEditMode}
                 style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: `1px solid ${borderColor}`, background: inputBg, color: textColor, fontSize: '12px', outline: 'none', cursor: 'pointer' }}>
+                {/* 当前值为空或不在可选项中时如实显示，不让下拉框假装选中第一项 */}
+                {value === '' && <option value="" disabled>未设置</option>}
+                {value !== '' && !options.includes(value) && <option value={value} disabled>{value}（当前值，不可用）</option>}
                 {options.map(o => <option key={o} value={o}>{o}</option>)}
             </select>
         </div>
@@ -611,7 +633,11 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
 
     const httpRequest = displayTask.inputParameters?.http_request || displayTask.httpRequest || {};
     // E2：INLINE 的 evaluatorType 在 inputParameters，兼容旧版写在顶层
-    const inlineEvaluator: string = displayTask.inputParameters?.evaluatorType || (displayTask as any).evaluatorType || 'graaljs';
+    // E29：没填时显示「未设置」（Conductor 运行时会终止流程），不再默认显示 graaljs
+    const inlineEvaluator: string = displayTask.inputParameters?.evaluatorType || (displayTask as any).evaluatorType || '';
+    const target = getConductorTarget();
+    const inlineEvaluatorOptions = ['javascript', 'python', 'value-param'].filter(e => target.evaluators.includes(e));
+    const switchEvaluatorOptions = ['value-param', 'javascript', 'python'].filter(e => target.evaluators.includes(e));
     // E4：KAFKA_PUBLISH 字段在 inputParameters.kafka_request，兼容旧版直接放在 inputParameters
     const kafkaRequest: Record<string, any> = displayTask.inputParameters?.kafka_request || {};
     const kafkaField = (k: string) => kafkaRequest[k] ?? displayTask.inputParameters?.[k];
@@ -711,7 +737,7 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
                 {/* ── INLINE / LAMBDA ── */}
                 {(displayTask.type === 'INLINE' || displayTask.type === 'LAMBDA') && renderSpecialSection('内联脚本配置 (Inline)', ScrollText, 'var(--color-accent)', (
                     <>
-                        {displayTask.type === 'INLINE' && renderSelect('脚本引擎 (inputParameters.evaluatorType)', ['graaljs', 'javascript', 'value-param', 'python'],
+                        {displayTask.type === 'INLINE' && renderSelect('脚本引擎 (inputParameters.evaluatorType)', inlineEvaluatorOptions,
                             inlineEvaluator,
                             (v) => handleInputParamMigrating('evaluatorType', v)
                         )}
@@ -830,7 +856,7 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
                 {displayTask.type === 'SWITCH' && renderSpecialSection('条件分支配置', Scale, 'var(--color-accent)', (
                     <>
                         {renderSelect('评估模式 (evaluatorType)',
-                            ['value-param', 'javascript', 'graaljs'],
+                            switchEvaluatorOptions,
                             switchEvaluator,
                             (v) => handleChange('evaluatorType', v)
                         )}
@@ -867,28 +893,32 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
                 {/* ── DO_WHILE ── */}
                 {displayTask.type === 'DO_WHILE' && renderSpecialSection('循环逻辑配置', Repeat, 'var(--color-accent)', (
                     <>
-                        {renderModeSwitch([{ key: 'condition', label: '条件循环' }, { key: 'items', label: '列表迭代' }], doWhileMode, (v) => setDoWhileMode(v as any))}
-                        {doWhileMode === 'condition' ? (
-                            <>
-                                {renderCodeArea('LOOP CONDITION (JS) *', displayTask.loopCondition || '',
-                                    (v) => handleChange('loopCondition', v),
-                                    { rows: 4, language: 'javascript', style: { color: 'var(--color-accent)' } })}
-                                <div style={{ fontSize: '10px', color: secondaryTextColor, marginTop: '4px' }}>
-                                    条件为 true 时继续循环，false 时退出
+                        {renderCodeArea('LOOP CONDITION (JS) *', displayTask.loopCondition || '',
+                            (v) => handleChange('loopCondition', v),
+                            { rows: 4, language: 'javascript', style: { color: 'var(--color-accent)' } })}
+                        <div style={{ fontSize: '10px', color: secondaryTextColor, marginTop: '4px' }}>
+                            条件为 true 时继续循环，false 时退出
+                        </div>
+                        {/* E32：OSS 3.21 不支持 items 列表迭代（Orkes 功能），旧定义里有就如实提示并提供删除 */}
+                        {displayTask.inputParameters?.items !== undefined && (
+                            <div role="alert" style={{ marginTop: '10px', padding: '8px 10px', borderRadius: '6px', border: '1px solid color-mix(in srgb, var(--cm-status-failed) 40%, transparent)', background: 'color-mix(in srgb, var(--cm-status-failed) 8%, transparent)', fontSize: '11px', color: textColor }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600, color: 'var(--cm-status-failed)' }}>
+                                    <TriangleAlert size={14} strokeWidth={1.75} aria-hidden="true" />{target.label} 不支持 items 列表迭代
                                 </div>
-                            </>
-                        ) : (
-                            <>
-                                <label style={{ display: 'block', fontSize: '10px', color: secondaryTextColor, marginBottom: '4px' }}>ITEMS (列表表达式)</label>
-                                <input value={displayTask.inputParameters?.items || ''} onChange={(e) => handleInputParamChange('items', e.target.value)} disabled={!isEditMode}
-                                    placeholder="${workflow.input.myList}" style={{ width: '100%', padding: '8px', borderRadius: '6px', border: `1px solid ${borderColor}`, background: inputBg, color: textColor, fontSize: '12px', outline: 'none' }} />
-                                <div style={{ fontSize: '10px', color: secondaryTextColor, marginTop: '4px' }}>
-                                    引用一个数组，对每个元素执行一次循环体
+                                <div style={{ marginTop: '4px', color: secondaryTextColor }}>
+                                    当前 items：<code style={{ fontFamily: 'var(--cm-font-mono)' }}>{String(typeof displayTask.inputParameters.items === 'string' ? displayTask.inputParameters.items : JSON.stringify(displayTask.inputParameters.items))}</code>。服务端不会按它迭代，请用循环条件控制轮次。
                                 </div>
-                            </>
+                                {isEditMode && (
+                                    <button type="button" onClick={() => handleInputParamMigrating('items', undefined)}
+                                        style={{ marginTop: '6px', fontSize: '11px', background: 'none', border: `1px solid ${borderColor}`, borderRadius: '4px', padding: '2px 8px', color: textColor, cursor: 'pointer', fontFamily: 'inherit' }}>
+                                        删除 items
+                                    </button>
+                                )}
+                            </div>
                         )}
                         <div style={{ marginTop: '12px' }}>
-                            {renderSmallInput('KEEP LAST N 次迭代', (displayTask as any).keepLastN ?? '', (v) => handleChange('keepLastN', v ? parseInt(v) : undefined), 'number', '0 = 保留全部')}
+                            {/* E32：Conductor 从 inputParameters.keepLastN 读取（整数），旧版写在顶层的值迁移过去 */}
+                            {renderSmallInput('KEEP LAST N 次迭代 (inputParameters.keepLastN)', displayTask.inputParameters?.keepLastN ?? (displayTask as any).keepLastN ?? '', (v) => handleInputParamMigrating('keepLastN', v ? parseInt(v, 10) : undefined), 'number', '不填 = 保留全部')}
                         </div>
                     </>
                 ))}
@@ -929,6 +959,26 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
                                     所有分支执行相同子工作流，每个元素作为一个子工作流输入；以上字段写入 inputParameters
                                 </div>
                             </>
+                        )}
+                        {/* E33：简单模式运行时按 forkTaskName / forkTaskWorkflow 执行，但 OSS 3.21 保存时仍要求这两个字段 */}
+                        {dynamicForkMode !== 'classic' && !(displayTask.dynamicForkTasksParam && displayTask.dynamicForkTasksInputParamName) && !(displayTask as any).dynamicForkJoinTasksParam && (
+                            <div role="alert" style={{ marginTop: '10px', padding: '8px 10px', borderRadius: '6px', border: '1px solid color-mix(in srgb, var(--cm-status-failed) 40%, transparent)', background: 'color-mix(in srgb, var(--cm-status-failed) 8%, transparent)', fontSize: '11px', color: textColor }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600, color: 'var(--cm-status-failed)' }}>
+                                    <TriangleAlert size={14} strokeWidth={1.75} aria-hidden="true" />缺少 dynamicForkTasksParam / dynamicForkTasksInputParamName
+                                </div>
+                                <div style={{ marginTop: '4px', color: secondaryTextColor }}>
+                                    {target.label} 保存时要求这两个字段，否则拒绝保存；运行时仍按上面的配置执行，字段值不影响结果。
+                                </div>
+                                {isEditMode && (
+                                    <button type="button" onClick={() => applyPatch({
+                                        dynamicForkTasksParam: displayTask.dynamicForkTasksParam || 'dynamicTasks',
+                                        dynamicForkTasksInputParamName: displayTask.dynamicForkTasksInputParamName || 'dynamicTasksInput',
+                                    })}
+                                        style={{ marginTop: '6px', fontSize: '11px', background: 'none', border: `1px solid ${borderColor}`, borderRadius: '4px', padding: '2px 8px', color: textColor, cursor: 'pointer', fontFamily: 'inherit' }}>
+                                        补上这两个参数
+                                    </button>
+                                )}
+                            </div>
                         )}
                     </>
                 ))}
@@ -1089,14 +1139,17 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
                             </div>
                         )}
                         {/* AI 填充 Diff 预览 */}
-                        {aiFillDiff && (
+                        {aiFillDiff && aiFillDiff.ref === displayTask.taskReferenceName && (
                             <div style={{ marginBottom: '8px', borderRadius: '8px', border: '1px solid color-mix(in srgb, var(--cm-ai) 19%, transparent)', background: 'color-mix(in srgb, var(--cm-ai) 3%, transparent)', overflow: 'hidden' }}>
                                 <div style={{ padding: '8px 12px', background: 'color-mix(in srgb, var(--cm-ai) 9%, transparent)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                     <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--cm-ai)' }}><Sparkles size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />AI 建议的 inputParameters</span>
                                     <div style={{ display: 'flex', gap: '6px' }}>
                                         <button
                                             onClick={() => {
-                                                handleChange('inputParameters', aiFillDiff.generated);
+                                                // E28：只应用到生成建议时的那个任务
+                                                if (aiFillDiff.ref === displayTask.taskReferenceName) {
+                                                    handleChange('inputParameters', aiFillDiff.generated);
+                                                }
                                                 setAiFillDiff(null);
                                             }}
                                             style={{ fontSize: '11px', background: 'var(--cm-ai)', color: 'var(--cm-surface-0)', border: 'none', borderRadius: '4px', padding: '3px 10px', cursor: 'pointer', fontWeight: 600, fontFamily: 'inherit' }}>

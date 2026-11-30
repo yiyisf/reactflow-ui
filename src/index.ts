@@ -37,6 +37,18 @@ export { runJq, JqError } from './utils/sandbox/jq';
 export { createWorkerScriptEvaluator } from './utils/sandbox/scriptRunner';
 export type { ScriptEvaluator, ScriptResult, WorkerScriptEvaluator } from './utils/sandbox/scriptRunner';
 
+// ── v1.3.3: 目标 Conductor 引擎（求值器、脚本 ECMAScript 版本）──────────────
+export {
+    CONDUCTOR_OSS_3_21,
+    getConductorTarget,
+    setConductorTarget,
+    resetConductorTarget,
+    isEvaluatorSupported,
+} from './utils/conductorTarget';
+export type { ConductorTarget, ScriptEcmaVersion } from './utils/conductorTarget';
+export { checkConductorScript } from './utils/scriptSyntax';
+export type { ScriptKind, ScriptCheck } from './utils/scriptSyntax';
+
 // ── v1.1.0: Zero-Code Business Mode & Action Store ───────────────────────────
 export * from './actions/types';
 export { ActionRegistry, defaultActionRegistry } from './actions/registry';

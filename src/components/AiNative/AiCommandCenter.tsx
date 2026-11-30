@@ -22,6 +22,7 @@ import RecommendationCard from './RecommendationCard';
 import MermaidBlock from './MermaidBlock';
 import ProposalPreviewCard from './ProposalPreviewCard';
 import AgentTimeline from './AgentTimeline';
+import TurnNotices from './TurnNotices';
 import FailureSummaryCard from './FailureSummaryCard';
 import WorkflowRunCard from './WorkflowRunCard';
 import type { ExecutionActions } from '../../types/workflow';
@@ -659,6 +660,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                         : msg.content
                                     }
                                 </div>
+                                {msg.role === 'assistant' && <TurnNotices notices={msg.notices} />}
                                 {/* A2: Welcome chips / D3: Template gallery below welcome msg */}
                                 {msg.id === 'welcome' && (
                                     <>

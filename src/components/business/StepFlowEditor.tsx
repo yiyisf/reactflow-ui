@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { STALE_RUN_STATUS } from './runStatus';
 import type { WorkflowDef, WorkflowInstance } from '../../types/conductor';
 import type { ValidationResults } from '../../types/workflow';
 import type { BusinessWorkflowModel, BusinessStep } from '../../stepmodel/types';
@@ -40,7 +41,7 @@ import {
   StepCardHeader,
 } from './StepCardParts';
 import { confirmDeleteMessage } from './deleteMessage';
-import { Sparkles } from 'lucide-react';
+import { History as HistoryIcon, Sparkles } from 'lucide-react';
 
 export interface StepFlowEditorProps {
   workflowDef: WorkflowDef | null;
@@ -120,6 +121,8 @@ export const StepFlowEditor: React.FC<StepFlowEditorProps> = ({
   // Simulation & Story state
   const [isSimulating, setIsSimulating] = useState(false);
   const [simResults, setSimResults] = useState<Record<string, { status: string; output: any }> | null>(null);
+  /** B23：试跑时的定义快照；之后定义有变化，结果就过期了 */
+  const [simDefSnapshot, setSimDefSnapshot] = useState<string | null>(null);
   const [lastSimInstance, setLastSimInstance] = useState<WorkflowInstance | null>(workflowExecution || null);
   const [activeTab, setActiveTab] = useState<'steps' | 'story'>(workflowExecution ? 'story' : 'steps');
 
@@ -138,12 +141,18 @@ export const StepFlowEditor: React.FC<StepFlowEditorProps> = ({
     return mergeWorkflowValidation(map, validationResults ?? (workflowDef ? validateWorkflow(workflowDef) : null));
   }, [steps, registry, validationResults, workflowDef]);
 
+  const simStale = useMemo(
+    () => !!simResults && simDefSnapshot !== JSON.stringify(workflowDef ?? null),
+    [simResults, simDefSnapshot, workflowDef],
+  );
+
   const runStatus = useMemo(() => {
     if (!simResults) return undefined;
     const out: Record<string, string> = {};
-    for (const [ref, r] of Object.entries(simResults)) out[ref] = r.status;
+    // B23：过期后所有徽标显示「试跑结果已过期」，不再显示旧的成功 / 失败
+    for (const [ref, r] of Object.entries(simResults)) out[ref] = simStale ? STALE_RUN_STATUS : r.status;
     return out;
-  }, [simResults]);
+  }, [simResults, simStale]);
 
   // ── 撤销 / 重做 / 保存 ──
   const historyRef = useRef<{ past: WorkflowDef[]; future: WorkflowDef[] }>({ past: [], future: [] });
@@ -284,6 +293,7 @@ export const StepFlowEditor: React.FC<StepFlowEditorProps> = ({
       };
       collectMocks(steps);
 
+      const snapshot = JSON.stringify(workflowDef ?? null);
       const instance = await executeLocalSandboxDryRunAsync(workflowDef, { taskMocks });
       setLastSimInstance(instance);
       setActiveTab('story');
@@ -297,6 +307,7 @@ export const StepFlowEditor: React.FC<StepFlowEditorProps> = ({
       }
 
       setSimResults(results);
+      setSimDefSnapshot(snapshot);
       onSandboxRun?.(String(instance.status));
     } catch (err) {
       console.error('[StepFlowEditor] Dry run error:', err);
@@ -414,6 +425,12 @@ export const StepFlowEditor: React.FC<StepFlowEditorProps> = ({
         )}
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {simStale && (
+            <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--cm-status-skipped)' }}>
+              <HistoryIcon size={14} strokeWidth={1.75} aria-hidden="true" />
+              流程已修改，试跑结果已过期，请重新试跑
+            </span>
+          )}
           {simResults && (
             <button
               type="button"

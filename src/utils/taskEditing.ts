@@ -95,7 +95,8 @@ export function createDefaultTask(type: string, name: string, taskReferenceName:
         case 'INLINE':
             // Conductor InlineTask 从 inputParameters 读取 evaluatorType 与 expression
             task.inputParameters = {
-                evaluatorType: 'graaljs',
+                // E29：Conductor OSS 3.21 没有注册 graaljs，脚本用 javascript
+                evaluatorType: 'javascript',
                 expression: 'function execute(input) {\n  return { result: input };\n}\nexecute($.input);',
             };
             break;

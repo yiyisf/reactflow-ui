@@ -50,8 +50,9 @@ describe('validateWorkflow', () => {
         expect(result.warnings.some(w => w.message.includes('Method'))).toBe(true);
     });
 
-    it('detects an illegal cycle between tasks (excluding DO_WHILE)', () => {
-        // SWITCH branch that loops back to an earlier task creates a genuine cycle.
+    it('a task that "loops back" to an earlier ref is reported as a duplicate reference name, not a cycle (A22)', () => {
+        // Conductor 的定义是一棵任务树，不能跳回前面的任务；分支里写同名任务只会是重复引用名，
+        // 服务端报「taskReferenceName: start should be unique」。只报重复，不再附带误导性的「检测到环路」。
         const def: WorkflowDef = {
             name: 'wf', version: 1,
             tasks: [
@@ -59,8 +60,9 @@ describe('validateWorkflow', () => {
                 task('sw', { type: 'SWITCH', decisionCases: { back: [task('start')] } } as any),
             ],
         } as any;
-        const result = validateWorkflow(def);
-        expect(result.errors.some(e => e.message.toLowerCase().includes('环') || e.message.toLowerCase().includes('cycle'))).toBe(true);
+        const messages = validateWorkflow(def).errors.map(e => e.message);
+        expect(messages).toContain('引用名在工作流中必须唯一');
+        expect(messages.some(m => m.includes('环路'))).toBe(false);
     });
 });
 
@@ -118,12 +120,13 @@ describe('validateWorkflow · v1.3.1 结构规则（E21）', () => {
         expect(result.errors.some(e => e.ref === 'sw' && e.message.includes('evaluatorType'))).toBe(true);
     });
 
-    it('[E24-01] TERMINATE 没填 terminationStatus 只警告，填错才报错', () => {
+    it('[E31-01] TERMINATE 没填 terminationStatus 报错（Conductor OSS 3.21 拒绝保存，取代 E24 的警告），填错也报错', () => {
         const missing = validateWorkflow(wf([task('t', { type: 'TERMINATE', inputParameters: {} } as any)]));
-        expect(missing.errors).toEqual([]);
-        expect(missing.warnings.some(w => w.ref === 't' && w.message.includes('terminationStatus'))).toBe(true);
+        expect(missing.errors.some(e => e.ref === 't' && e.message.includes('terminationStatus'))).toBe(true);
         const wrong = validateWorkflow(wf([task('t', { type: 'TERMINATE', inputParameters: { terminationStatus: 'DONE' } } as any)]));
         expect(wrong.errors.some(e => e.ref === 't')).toBe(true);
+        const ok = validateWorkflow(wf([task('t', { type: 'TERMINATE', inputParameters: { terminationStatus: 'TERMINATED' } } as any)]));
+        expect(ok.errors).toEqual([]);
     });
 
     it('requires FORK_JOIN to be immediately followed by JOIN', () => {
@@ -179,8 +182,8 @@ describe('validateWorkflow · v1.3.2 E26 补齐的规则', () => {
     });
 
     it('[E26-04] INLINE 只认 expression，写在 scriptExpression 里会提示移过去', () => {
-        expect(errorsOf({ type: 'INLINE', inputParameters: { evaluatorType: 'graaljs', expression: '1' } })).toEqual([]);
-        const lambdaStyle = errorsOf({ type: 'INLINE', inputParameters: { evaluatorType: 'graaljs', scriptExpression: '1' } });
+        expect(errorsOf({ type: 'INLINE', inputParameters: { evaluatorType: 'javascript', expression: '1' } })).toEqual([]);
+        const lambdaStyle = errorsOf({ type: 'INLINE', inputParameters: { evaluatorType: 'javascript', scriptExpression: '1' } });
         expect(lambdaStyle.some(m => m.includes('scriptExpression') && m.includes('expression'))).toBe(true);
     });
 

@@ -3203,6 +3203,29 @@
     color: var(--text-muted);
 }
 
+.ai-proposal-props-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 8px;
+    border-left: 2px solid var(--cm-status-warning);
+    background: color-mix(in srgb, var(--cm-status-warning) 6%, transparent);
+    border-radius: var(--cm-radius-sm);
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.ai-proposal-props-label {
+    flex-shrink: 0;
+    font-weight: 600;
+}
+
+.ai-proposal-props-list {
+    font-family: var(--cm-font-mono);
+    color: var(--text-primary);
+    word-break: break-all;
+}
+
 .ai-proposal-summary-row {
     display: flex;
     align-items: center;
@@ -3487,4 +3510,39 @@
     color: var(--color-accent-text);
     border: 1px solid var(--color-accent);
     pointer-events: none;
+}
+
+/* A23：本轮拦截记录（助手消息下方，折叠） */
+.ai-turn-notices {
+    margin: 4px 0 8px;
+    padding: 6px 10px;
+    border-left: 2px solid var(--cm-status-warning);
+    background: color-mix(in srgb, var(--cm-status-warning) 6%, transparent);
+    border-radius: var(--cm-radius-sm);
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.ai-turn-notices summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    color: var(--cm-status-warning);
+    font-weight: 600;
+    list-style: none;
+}
+
+.ai-turn-notices summary::-webkit-details-marker {
+    display: none;
+}
+
+.ai-turn-notices ul {
+    margin: 6px 0 0;
+    padding-left: 20px;
+    color: var(--text-primary);
+}
+
+.ai-turn-notices li + li {
+    margin-top: 2px;
 }

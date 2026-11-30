@@ -53,7 +53,7 @@ describe('新建任务默认值 → 导出的 JSON 符合 Conductor 结构（E1�
         add('INLINE', 'inl');
         const t = exported().tasks.find(x => x.taskReferenceName === 'inl')! as any;
         expect(t.evaluatorType).toBeUndefined();
-        expect(t.inputParameters.evaluatorType).toBe('graaljs');
+        expect(t.inputParameters.evaluatorType).toBe('javascript');
         expect(typeof t.inputParameters.expression).toBe('string');
     });
 
@@ -91,11 +91,17 @@ describe('新建任务默认值 → 导出的 JSON 符合 Conductor 结构（E1�
 
     it.each([
         ['SIMPLE'], ['HTTP'], ['INLINE'], ['JSON_JQ_TRANSFORM'], ['SET_VARIABLE'], ['SUB_WORKFLOW'], ['EVENT'], ['WAIT'],
-        ['TERMINATE'], ['SWITCH'], ['DO_WHILE'], ['DYNAMIC'], ['HUMAN'], ['KAFKA_PUBLISH'], ['FORK_JOIN'], ['FORK_JOIN_DYNAMIC'],
+        ['TERMINATE'], ['SWITCH'], ['DYNAMIC'], ['HUMAN'], ['KAFKA_PUBLISH'], ['FORK_JOIN'], ['FORK_JOIN_DYNAMIC'],
     ])('%s 新建后没有结构性校验错误', (type: string) => {
         add(type, `t_${type.toLowerCase()}`);
         const errs = store().validationResults.errors.filter(e => e.ref.startsWith(`t_${type.toLowerCase()}`));
         expect(errs).toEqual([]);
+    });
+
+    it('DO_WHILE 新建后只提示循环体为空（E32：Conductor 拒绝保存空循环，SDK 不替用户编造子任务）', () => {
+        add('DO_WHILE', 't_do_while');
+        const errs = store().validationResults.errors.filter(e => e.ref === 't_do_while').map(e => e.message);
+        expect(errs).toEqual(['循环体是空的：Conductor 要求 loopOver 里至少有一个任务']);
     });
 });
 
@@ -353,7 +359,7 @@ describe('导入 → 导出逐字段一致（真实 Conductor 样例）', () => 
                 name: 'route', taskReferenceName: 'route', type: 'SWITCH', evaluatorType: 'javascript',
                 expression: '$.amount > 100 ? "big" : "small"', inputParameters: { amount: '${workflow.input.amount}' },
                 decisionCases: {
-                    big: [{ name: 'calc', taskReferenceName: 'calc', type: 'INLINE', inputParameters: { evaluatorType: 'graaljs', expression: '(function(){ return 1; })()' } }],
+                    big: [{ name: 'calc', taskReferenceName: 'calc', type: 'INLINE', inputParameters: { evaluatorType: 'javascript', expression: '(function(){ return 1; })()' } }],
                     small: [],
                 },
                 defaultCase: [],

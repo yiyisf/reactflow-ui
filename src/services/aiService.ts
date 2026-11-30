@@ -6,6 +6,7 @@
  * 传输层反转）。两套实现将在后续版本收敛为一套，详见 `docs/design/` 下的架构规划。
  */
 
+import { redactForModel, REDACTED } from './ai/redact';
 import type { AiConfig, Message } from './ai/protocolAdapter';
 import { streamChat } from './ai/protocolAdapter';
 import { humanizeAiError } from './ai/errorMessages';
@@ -106,7 +107,7 @@ You are a Netflix Conductor expert. Generate a complete "inputParameters" JSON o
 
 Task Type: ${taskType}
 Task Reference Name: ${taskRef}
-Current inputParameters (may be incomplete): ${JSON.stringify(currentParams, null, 2)}
+Current inputParameters (may be incomplete; values shown as "${REDACTED}" are hidden secrets, keep them unchanged): ${JSON.stringify(redactForModel(currentParams), null, 2)}
 
 Available workflow input parameters (accessible via \${workflow.input.XXX}):
 ${workflowInputParams.length > 0 ? workflowInputParams.map(p => `  - ${p}`).join('\n') : '  (none defined)'}

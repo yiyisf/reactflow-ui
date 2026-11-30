@@ -9,6 +9,7 @@
  */
 
 import { validateWorkflow } from '../../utils/validator';
+import { getConductorTarget, isEvaluatorSupported } from '../../utils/conductorTarget';
 import type { WorkflowDef, TaskDef } from '../../types/conductor';
 import type { ValidationItem } from '../../types/workflow';
 
@@ -228,6 +229,17 @@ export function normalizeTaskDef(task: TaskDef, autoFixed: string[] = [], option
             delete t.inputParameters.sink;
         }
         autoFixed.push(`为事件任务「${t.taskReferenceName}」设置 sink：${t.sink}`);
+    }
+
+    // E29：目标引擎没有注册 graaljs（OSS 3.21）时迁移为 javascript（两者都按 JS 执行脚本）
+    const migrateGraal = (where: string) => autoFixed.push(`把「${t.taskReferenceName}」的${where}从 graaljs 改为 javascript（${getConductorTarget().label} 没有注册 graaljs）`);
+    if (t.type === 'INLINE' && t.inputParameters?.evaluatorType === 'graaljs' && !isEvaluatorSupported('graaljs') && isEvaluatorSupported('javascript')) {
+        t.inputParameters = { ...t.inputParameters, evaluatorType: 'javascript' };
+        migrateGraal('脚本引擎');
+    }
+    if (t.type === 'SWITCH' && t.evaluatorType === 'graaljs' && !isEvaluatorSupported('graaljs') && isEvaluatorSupported('javascript')) {
+        t.evaluatorType = 'javascript';
+        migrateGraal('评估模式');
     }
 
     // E26：INLINE 只读 inputParameters.expression；scriptExpression 是 LAMBDA 的字段
@@ -707,6 +719,35 @@ export function verifyWorkflowSemantics(
 
         seenUpstreamRefs.add(ref);
     }
+
+    // A20：JOIN 等待了某条分支里的任务、却没等这条分支的末尾任务时，JOIN 会在分支跑完之前继续
+    const checkForkJoinTails = (tasks: TaskDef[] | undefined) => {
+        const list = tasks ?? [];
+        list.forEach((t, i) => {
+            if (!t) return;
+            const next = list[i + 1];
+            if (t.type === 'FORK_JOIN' && next && next.type === 'JOIN' && Array.isArray(next.joinOn)) {
+                const waited = new Set(next.joinOn);
+                (t.forkTasks ?? []).forEach((branch, idx) => {
+                    if (!Array.isArray(branch) || branch.length === 0) return;
+                    const last = branch[branch.length - 1]?.taskReferenceName;
+                    const waitsOnBranch = branch.some(b => waited.has(b?.taskReferenceName));
+                    if (waitsOnBranch && last && !waited.has(last)) {
+                        warnings.push({
+                            type: 'TASK',
+                            ref: next.taskReferenceName,
+                            message: `汇合节点「${next.taskReferenceName}」等待了第 ${idx + 1} 条分支里的任务，但没有等待它的末尾任务「${last}」：JOIN 会在这条分支跑完之前继续。要等整条分支，把 joinOn 里该分支的项改成「${last}」`,
+                        });
+                    }
+                });
+            }
+            if (t.decisionCases) Object.values(t.decisionCases).forEach(b => checkForkJoinTails(b));
+            if (t.defaultCase) checkForkJoinTails(t.defaultCase);
+            if (t.forkTasks) t.forkTasks.forEach(b => checkForkJoinTails(b));
+            if (t.loopOver) checkForkJoinTails(t.loopOver);
+        });
+    };
+    checkForkJoinTails(def.tasks);
 
     // Check workflow-level outputParameters references
     if (def.outputParameters) {

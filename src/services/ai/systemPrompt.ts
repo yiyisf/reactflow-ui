@@ -9,6 +9,8 @@
  * BASE_SYSTEM_PROMPT 和 buildSystemPrompt 均已导出，集成方可按需复用。
  */
 
+import { getConductorTarget, type ConductorTarget } from '../../utils/conductorTarget';
+import { redactForModel, REDACTED } from './redact';
 import { formatContextForPrompt, buildContext } from './contextEngine';
 import type { WorkflowSnapshot } from './contextEngine';
 import { classifyIntent, getContextOptions } from './intentClassifier';
@@ -43,7 +45,7 @@ export const BASE_SYSTEM_PROMPT = `你是 Netflix Conductor 工作流建模专�
   - \`{ op: 'remove_task', ref: string }\` — 删除任务
   - \`{ op: 'update_props', props: Partial<WorkflowDef> }\` — 修改工作流属性
   - \`{ op: 'add_switch_branch', ref: string, caseName: string }\` — 添加 SWITCH 分支
-  - \`{ op: 'add_fork_branch', ref: string }\` — 添加 FORK_JOIN 并行分支
+  - \`{ op: 'add_fork_branch', ref: string, task: TaskDef }\` — 添加 FORK_JOIN 并行分支，task 是新分支的第一个任务（必填）；JOIN 的 joinOn 会自动同步
 - **replace_workflow** — 仅用于 1-2 个节点的极简流程快速替换。
 
 ### 辅助与交互工具
@@ -92,6 +94,23 @@ export const BASE_SYSTEM_PROMPT = `你是 Netflix Conductor 工作流建模专�
  *                           用户可以继续描述修改意见——注入此上下文后 AI 会把新消息理解为
  *                           "基于这份提案继续调整"，而非从当前画布另起炉灶。
  */
+/** 目标 Conductor 引擎的约束（v1.3.3 · E29 / E30），随 setConductorTarget 变化 */
+export function buildConductorTargetHint(target: ConductorTarget = getConductorTarget()): string {
+    const es = target.scriptEcmaVersion === 5 ? 'ES5.1' : 'ES2015';
+    const banned = target.scriptEcmaVersion === 5
+        ? '不能用 const / let、箭头函数、模板字符串、解构、class，只用 var 与 function'
+        : (target.unsupportedScriptSyntax.length ? `不能用这些语法：${target.unsupportedScriptSyntax.join('、')}` : '可以使用 ES2015 语法');
+    return [
+        `## 目标引擎：${target.label}`,
+        `- 求值器只能用 ${target.evaluators.map(e => `\`${e}\``).join('、')}（INLINE 写在 \`inputParameters.evaluatorType\`，SWITCH 写在 \`evaluatorType\`）；脚本一律用 \`javascript\`，不要用 graaljs`,
+        `- 脚本（INLINE 的 expression、SWITCH 的 javascript expression、DO_WHILE 的 loopCondition）按 ${es} 执行：${banned}`,
+        '- 脚本直接执行、不包函数：顶层不能写 return，最后一个表达式的值就是结果；需要多行逻辑时写成 (function () { ...; return x; })()',
+        '- SWITCH / DECISION 的表达式和 loopCondition 里不能写 ${...}，用 $.xxx 读取输入；只有 INLINE 的 expression 会先替换 ${...}',
+        '- TERMINATE 必须写 inputParameters.terminationStatus（COMPLETED / FAILED / TERMINATED），且不能设为 optional',
+        '- DO_WHILE 必须有 loopCondition 且 loopOver 不能为空；不要用 inputParameters.items 列表迭代（不支持）；keepLastN 写在 inputParameters 里',
+    ].join('\n');
+}
+
 export function buildSystemPrompt(
     userInput: string,
     workflowSnapshot: WorkflowSnapshot,
@@ -116,6 +135,10 @@ export function buildSystemPrompt(
 
     // Base layer: use custom or built-in
     const parts = [systemPrompt ?? BASE_SYSTEM_PROMPT];
+    // E29 / E30：目标引擎的求值器与脚本版本（服务端事实，自定义 systemPrompt 时同样注入）
+    parts.push(buildConductorTargetHint());
+    // A24：画布上下文里的凭据已打码，告诉模型如何对待占位
+    parts.push(`## 已隐藏的敏感值\n上下文里值为「${REDACTED}」的字段是凭据等敏感信息，已对你隐藏。修改任务时原样保留这个占位（系统会还原成真实值），不要编造、改写或删除它；需要用户提供新值时直接说明。`);
 
     // Pending proposal awaiting user confirmation (M2.2: proposal no longer blocks chat input)
     if (pendingProposalDef) {
@@ -126,7 +149,7 @@ export function buildSystemPrompt(
             `新方案的差异仍相对画布计算，因此方案里已有的改动会保留。` +
             `如果用户是在此方案基础上继续调整，用 patch_workflow 只提交新增的修改即可；` +
             `只有用户提出全新需求时才用 replace_workflow 重新生成完整方案。\n\n` +
-            `\`\`\`json\n${JSON.stringify(pendingProposalDef, null, 2)}\n\`\`\``
+            `\`\`\`json\n${JSON.stringify(redactForModel(pendingProposalDef), null, 2)}\n\`\`\``
         );
     }
 

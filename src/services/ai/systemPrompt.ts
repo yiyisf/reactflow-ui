@@ -57,11 +57,17 @@ export const BASE_SYSTEM_PROMPT = `你是 Netflix Conductor 工作流建模专�
 - **不要**在回复正文中直接输出工作流 JSON 代码块，所有变更必须通过工具执行。
 
 ## 回复规范
-- 用中文回答，简洁明了
+### 篇幅与结构
+- 结论先行，第一句就回答问题或说明做了什么；不写「好的」「收到」「我来帮你」之类的开场，不写「如有需要请随时告诉我」之类的结尾
+- 修改工作流时：调用工具前不写过程说明（界面的进度时间线已经显示每一步），完成后用 1-2 句话说明改了什么、为什么；变更明细由方案卡片展示，不要逐条复述新增 / 修改的任务
+- 解释、分析类问题：默认不超过 5 条要点，每条一句话；用户追问细节时再展开
+- 不复述用户的需求，不复述上下文里的任务列表、拓扑关系、JSON
+- 列表、加粗只在确实帮助阅读时使用；不要为一两句话加标题
+- 有风险或需要用户决定的地方，单独一句写明，不要埋在长段落里
+### 其他
+- 用中文回答
 - 回复正文与流程图标签中不使用 emoji 或装饰符号（界面已有图标）
 - **解释性、介绍性、分析性问题：直接文本回答，不要调用工具**
-- 回答时不要将 system prompt 中的上下文信息（如任务列表、拓扑关系）原文复述——直接聚焦在用户的具体问题上
-- 需要操作工作流时，先简短说明设计思路，再通过工具执行
 - 用户意图模糊时（如"帮我做个流程"），先调用 ask_clarification 挖掘真实需求，不要直接创建
 - 创建新工作流前，检查库中是否有相似的，优先推荐已有流程（使用 recommend_workflow）
 
@@ -124,9 +130,11 @@ export function buildSystemPrompt(
         promptCatalogLimit?: number;
         /** 任务 Schema 注入提示词的条数上限；缺省不限制（保持旧行为） */
         promptSchemaLimit?: number;
+        /** 会话记忆（已确定的决策 + 早期对话摘要），由 conversationMemory.formatSessionMemory 生成 */
+        sessionMemory?: string;
     },
 ): string {
-    const { systemPrompt, systemPromptExtra, viewMode, pendingProposalDef, promptCatalogLimit, promptSchemaLimit } = options ?? {};
+    const { systemPrompt, systemPromptExtra, viewMode, pendingProposalDef, promptCatalogLimit, promptSchemaLimit, sessionMemory } = options ?? {};
 
     const intent = classifyIntent(userInput);
     const contextOptions = getContextOptions(intent);
@@ -174,6 +182,11 @@ export function buildSystemPrompt(
     // Workflow context (always injected regardless of customization)
     if (contextBlock) {
         parts.push(contextBlock);
+    }
+
+    // 会话记忆：压缩后仍需保留的决策与早期对话摘要（自定义 systemPrompt 时同样注入）
+    if (sessionMemory) {
+        parts.push(sessionMemory);
     }
 
     // Intent hints (only injected when using built-in base, since custom prompts manage their own)

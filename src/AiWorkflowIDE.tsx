@@ -40,7 +40,7 @@ import type { TaskSchema } from './services/ai/schemaRegistry';
 import { schemaRegistry } from './services/ai/schemaRegistry';
 import { DEFAULT_PROMPT_CATALOG_LIMIT } from './services/ai/systemPrompt';
 import type { PartialAcceptSelection } from './services/ai/toolExecutor';
-import { applyPartialProposal } from './services/ai/toolExecutor';
+import { applyPartialProposal, describeDiff } from './services/ai/toolExecutor';
 import type { AiEvent } from './types/aiEvents';
 import type { IdeDraft } from './services/ai/draftPersistence';
 import { isMeaningfulDraft, loadDraft, saveDraft, clearDraft } from './services/ai/draftPersistence';
@@ -541,6 +541,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
             draft.messages ?? [],
             draft.pendingProposal ?? null,
             draft.durableCheckpoint ?? null,
+            draft.sessionNotes ?? null,
         );
         setRestoredDraft({ savedAt: draft.savedAt });
         // Intentionally mount-only: whether to restore is decided once from the
@@ -565,13 +566,14 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
                 messages: msgs,
                 pendingProposal: proposal,
                 durableCheckpoint: checkpoint,
+                sessionNotes: stores.aiStore.getState().sessionNotes,
                 savedAt: Date.now(),
             };
             if (draftKey) saveDraft(draftKey, draft);
             onDraftChange?.(draft);
         }, 500);
         return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
-    }, [workflowStore.workflowDef, aiStore.messages, aiStore.pendingProposal, aiStore.durableCheckpoint, draftKey, onDraftChange]);
+    }, [workflowStore.workflowDef, aiStore.messages, aiStore.pendingProposal, aiStore.durableCheckpoint, aiStore.sessionNotes, draftKey, onDraftChange]);
 
     const handleDiscardRestore = useCallback(() => {
         if (draftKey) clearDraft(draftKey);
@@ -718,6 +720,12 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
                 inferredLevel: proposal.inferredLevel });
         }
 
+        // 会话记忆：应用了哪些改动（历史压缩后模型仍然知道画布是怎么变成现在这样的）
+        const appliedDiff = selection
+            ? { ...diff, added: [...selection.added], modified: [...selection.modified], removed: [...selection.removed] }
+            : diff;
+        aiStore.addSessionNote(`${selection ? '部分应用' : '应用'}了变更方案：${describeDiff(appliedDiff)}`);
+
         // Clear proposal BEFORE setWorkflow so nodes render without diff badges in the new state.
         aiStore.recordAccept();
         workflowStore.setWorkflow(targetDef);
@@ -736,11 +744,11 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         // assistant messages, which break Anthropic API role-alternation requirements.
         const def = targetDef;
         const tasks = def.tasks ?? [];
-        const confirmationLine = `\n\n工作流「${def.name}」已应用（${tasks.length} 个步骤）。`;
+        const confirmationLine = `\n\n已应用到画布（${tasks.length} 个步骤）。`;
         let mermaidSection = '';
         try {
             const mermaidCode = workflowToMermaid(def);
-            mermaidSection = `\n\n以下是业务流程图：\n\n\`\`\`mermaid\n${mermaidCode}\n\`\`\``;
+            mermaidSection = `\n\n\`\`\`mermaid\n${mermaidCode}\n\`\`\``;
         } catch (err) {
             console.error('[workflowToMermaid]', err);
         }
@@ -778,6 +786,8 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     }, [aiStore.pendingProposal, onAiMetrics, onAiEvent]);
 
     const handleReject = useCallback(() => {
+        const rejected = stores.aiStore.getState().pendingProposal;
+        if (rejected) aiStore.addSessionNote(`用户拒绝了变更方案（${describeDiff(rejected.diff)}），不要原样再提`);
         aiStore.recordReject();
         onAiEvent?.({ type: 'proposal:rejected', timestamp: Date.now() });
         if (onAiMetrics) onAiMetrics(aiStore.getMetrics());

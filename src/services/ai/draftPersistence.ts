@@ -10,12 +10,15 @@
 
 import type { WorkflowDef } from '../../types/conductor';
 import type { AiChatMessage, ProposedChange, DurableSessionCheckpoint } from '../../store/aiStore';
+import type { SessionNote } from './conversationMemory';
 
 export interface IdeDraft {
     workflowDef: WorkflowDef | null;
     messages: AiChatMessage[];
     pendingProposal: ProposedChange | null;
     durableCheckpoint?: DurableSessionCheckpoint | null;
+    /** 会话记忆（旧版本草稿没有这个字段） */
+    sessionNotes?: SessionNote[];
     savedAt: number;
 }
 

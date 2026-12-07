@@ -29,6 +29,7 @@ import { buildSystemPrompt } from './systemPrompt';
 import type { WorkflowSnapshot } from './contextEngine';
 import { verifyWorkflowSemantics, type SynthesisPhase, type VerificationSummary } from './workflowSynthesizer';
 import { humanizeAiError, type AiTransportMode } from './errorMessages';
+import { buildModelHistory, compactToolResults, formatSessionMemory, DEFAULT_HISTORY_TOKEN_BUDGET } from './conversationMemory';
 import type { WorkflowDef } from '../../types/conductor';
 import type { WorkflowLevel, WorkflowLibraryItem } from '../../types/workflowLibrary';
 import type { AiEvent } from '../../types/aiEvents';
@@ -79,6 +80,8 @@ export interface AgentRunnerOptions {
     promptCatalogLimit?: number;
     /** 任务 Schema 注入系统提示词的条数上限（缺省不限制） */
     promptSchemaLimit?: number;
+    /** 发给模型的对话历史预算（估算 token，缺省 12000）；超出部分折叠成摘要 */
+    historyTokenBudget?: number;
 }
 
 export interface AgentRunnerStores {
@@ -190,23 +193,24 @@ export class AgentRunner {
     }
 
     private buildHistory(userInput: string, priorMessages: AiStore['messages']): Message[] {
-        const { systemPrompt, systemPromptExtra, promptCatalogLimit, promptSchemaLimit } = this.getOptions();
+        const { systemPrompt, systemPromptExtra, promptCatalogLimit, promptSchemaLimit, historyTokenBudget } = this.getOptions();
         const viewMode = useWorkflowStore.getState().viewMode;
-        const pendingProposalDef = this.stores.aiStore.getState().pendingProposal?.proposedDef;
+        const aiState = this.stores.aiStore.getState();
+        const pendingProposalDef = aiState.pendingProposal?.proposedDef;
+        // 按 token 预算组装历史：装不下的早期对话折叠成摘要，已确定的决策作为会话记忆每轮注入
+        const prior = buildModelHistory(priorMessages, historyTokenBudget ?? DEFAULT_HISTORY_TOKEN_BUDGET);
+        const sessionMemory = formatSessionMemory(aiState.sessionNotes, prior.earlierDigest) ?? undefined;
         const systemContent = buildSystemPrompt(
             userInput,
             snapshotWorkflow(),
             this.stores.libraryStore.getState().items,
-            { systemPrompt, systemPromptExtra, viewMode, pendingProposalDef, promptCatalogLimit, promptSchemaLimit },
+            { systemPrompt, systemPromptExtra, viewMode, pendingProposalDef, promptCatalogLimit, promptSchemaLimit, sessionMemory },
         );
-        const history: Message[] = [{ role: 'system', content: systemContent }];
-        const recent = priorMessages.slice(-20);
-        for (const msg of recent) {
-            if (msg.id === 'welcome') continue;
-            history.push({ role: msg.role === 'assistant' ? 'assistant' : 'user', content: msg.content });
-        }
-        history.push({ role: 'user', content: userInput });
-        return history;
+        return [
+            { role: 'system', content: systemContent },
+            ...prior.messages,
+            { role: 'user', content: userInput },
+        ];
     }
 
     /** 服务端检索：Provider 没有 search、或检索失败时返回 undefined（调用方退回本地匹配） */
@@ -295,7 +299,8 @@ export class AgentRunner {
             const intro = mode === 'open'
                 ? `已打开流程库中的「${name}」作为变更方案：${describeDiff(result.diff)}。`
                 : `流程库只提供了「${name}」的摘要，已在流程末尾以子流程步骤引用它：${describeDiff(result.diff)}。`;
-            const messageId = ai.getState().addMessage({ role: 'assistant', content: `${intro}\n请在下方应用或拒绝此变更。` });
+            const messageId = ai.getState().addMessage({ role: 'assistant', content: `${intro}\n请在下方应用或拒绝。` });
+            ai.getState().addSessionNote(`用户选择直接使用流程库中的「${name}」`);
             this.publishProposal({ proposed: result.proposed, diff: result.diff, inferredLevel: result.inferredLevel, verification: result.verification }, messageId);
             return true;
         }
@@ -390,7 +395,7 @@ export class AgentRunner {
         // Snapshot messages BEFORE adding the new user turn — buildHistory appends
         // userInput itself, so using the pre-add list avoids double-counting it.
         const priorMessages = store.messages;
-        store.addMessage({ role: 'user', content: text });
+        store.addMessage({ role: 'user', content: text, ...(modelText !== text ? { modelContent: modelText } : {}) });
         store.setRetryInput(null);
         store.clearFollowUpChips();
         store.setStreaming(true);
@@ -468,7 +473,16 @@ export class AgentRunner {
         let proposalCreated = false;
         let hitStepLimit = false;
         let liveStepText = '';
-        let fullAssistantText = '';
+        /** 续跑时这条助手消息已有的内容 */
+        let prefix = '';
+        /**
+         * 只保留最后一个有文字的步骤：多步工具调用之间的过程说明由时间线展示，
+         * 全部拼进最终回复会让消息又长又重复。
+         */
+        let narration = '';
+        /** 系统追加的结果说明（方案已生成、已暂停等） */
+        const trailers: string[] = [];
+        const composed = () => [prefix, narration, ...trailers].filter(t => t && t.trim()).join('\n\n').trim();
 
         // 画布上原有的校验错误：自愈只针对本次方案新引入的错误
         const canvasDef = useWorkflowStore.getState().workflowDef;
@@ -505,9 +519,6 @@ export class AgentRunner {
             });
         };
         const hasProgress = () => draftTouched || currentStep > params.startStep || params.startStep > 0;
-        const appendText = (text: string) => {
-            fullAssistantText += (fullAssistantText ? '\n\n' : '') + text;
-        };
 
         try {
             const customDefs = toolRegistry.getDefinitions();
@@ -528,7 +539,7 @@ export class AgentRunner {
             const proposalsAllowed = () => useWorkflowStore.getState().mode !== 'run' && editAllowed;
 
             const existingMsg = ai.getState().messages.find(m => m.id === assistantMsgId);
-            fullAssistantText = existingMsg?.content ?? '';
+            prefix = existingMsg?.content ?? '';
 
             // ─── Durable Agentic Loop ───────────────────────────────────────
             for (let step = params.startStep; ; step++) {
@@ -551,6 +562,8 @@ export class AgentRunner {
                 const stepToolCalls: Array<{ id: string; name: string; args: Record<string, any> }> = [];
                 liveStepText = '';
                 const offered = resolveToolAccess();
+                // 单轮多步：较早步骤的长工具结果压缩成摘要，避免一轮内上下文不断膨胀
+                compactToolResults(agentHistory);
 
                 for await (const event of streamChat(agentHistory, offered.activeDefs, config, signal)) {
                     if (signal.aborted) break;
@@ -575,7 +588,7 @@ export class AgentRunner {
 
                 const stepText = liveStepText;
                 liveStepText = '';
-                if (stepText) appendText(stepText);
+                if (stepText.trim()) narration = stepText.trim();
 
                 if (!stepToolCalls.length || signal.aborted) break;
 
@@ -617,6 +630,7 @@ export class AgentRunner {
                             actions: tc.args.actions ?? [],
                             messageId: assistantMsgId,
                         });
+                        ai.getState().setMessageMemo(assistantMsgId, `故障诊断：${tc.args.diagnosis ?? '未提供'}；修复选项：${(tc.args.actions ?? []).map((a: { label?: string }) => a?.label).filter(Boolean).join(' / ') || '无'}`);
                         ai.getState().addTimelineEntry('已生成修复方案');
                         onAiEvent?.({ type: 'repair:proposed', timestamp: Date.now() });
                         break;
@@ -630,6 +644,7 @@ export class AgentRunner {
                             options: tc.args.options ?? [],
                             messageId: assistantMsgId,
                         });
+                        ai.getState().setMessageMemo(assistantMsgId, `向用户提问「${tc.args.question ?? ''}」，选项：${(tc.args.options ?? []).map((o: { label?: string }) => o?.label).filter(Boolean).join(' / ') || '无'}`);
                         ai.getState().addTimelineEntry('准备澄清问题');
                         break;
                     }
@@ -641,6 +656,7 @@ export class AgentRunner {
                             recommendations: tc.args.recommendations ?? [],
                             messageId: assistantMsgId,
                         });
+                        ai.getState().setMessageMemo(assistantMsgId, `推荐流程库工作流：${(tc.args.recommendations ?? []).map((r: { workflowName?: string }) => r?.workflowName).filter(Boolean).join('、') || '无'}`);
                         ai.getState().addTimelineEntry('已匹配推荐工作流');
                         break;
                     }
@@ -763,7 +779,7 @@ export class AgentRunner {
                 persistCheckpoint('running');
 
                 if (ai.getState().pendingRepair?.messageId === assistantMsgId) {
-                    appendText('我已诊断出故障原因并准备了修复方案，请查看下方修复卡片。');
+                    trailers.push('修复方案见下方卡片。');
                     break;
                 }
                 if (ai.getState().pendingClarification?.messageId === assistantMsgId) break;
@@ -776,8 +792,9 @@ export class AgentRunner {
                         summary: pendingPlanResult.summary,
                         messageId: assistantMsgId,
                     });
+                    ai.getState().setMessageMemo(assistantMsgId, `提出执行计划「${pendingPlanResult.title}」：${pendingPlanResult.steps.map((st: { step?: number; action?: string }, i: number) => `${st?.step ?? i + 1}. ${st?.action ?? ''}`).join('；')}`);
                     onAiEvent?.({ type: 'plan:created', timestamp: Date.now() });
-                    appendText('我已为你准备了一个执行计划，请查看下方方案并决定是否执行。');
+                    trailers.push('执行计划见下方，确认后开始执行。');
                     break;
                 }
 
@@ -786,7 +803,7 @@ export class AgentRunner {
                     proposalCreated = true;
                     const desc = describeDiff(pendingProposalResult.diff);
                     const levelNote = pendingProposalResult.inferredLevel ? ` · ${pendingProposalResult.inferredLevel}` : '';
-                    fullAssistantText += `\n\n---\n**已生成变更方案${levelNote}**：${desc}\n请在下方应用或拒绝此变更。`;
+                    trailers.push(`**已生成变更方案${levelNote}**：${desc}。请在下方应用或拒绝。`);
                     break;
                 }
 
@@ -835,7 +852,7 @@ export class AgentRunner {
                     proposalCreated = true;
                     const desc = describeDiff(autoCommit.diff);
                     const levelNote = autoCommit.inferredLevel ? ` · ${autoCommit.inferredLevel}` : '';
-                    fullAssistantText += `\n\n---\n**已生成变更方案${levelNote}**：${desc}\n请在下方应用或拒绝此变更。`;
+                    trailers.push(`**已生成变更方案${levelNote}**：${desc}。请在下方应用或拒绝。`);
                 }
             }
 
@@ -845,22 +862,22 @@ export class AgentRunner {
                 if (hasProgress()) {
                     persistCheckpoint('paused');
                 }
-                ai.getState().updateMessage(assistantMsgId, this.abortedText(fullAssistantText, liveStepText));
+                ai.getState().updateMessage(assistantMsgId, this.abortedText(composed(), liveStepText));
             } else if (hitStepLimit && !proposalCreated) {
                 const maxSteps = (draftTouched || currentPhase !== 'idle') ? MAX_SYNTHESIS_STEPS : MAX_AGENT_STEPS;
                 persistCheckpoint('paused', `已达到单轮 ${maxSteps} 步上限`);
                 ai.getState().setToolStatus('');
-                appendText(
-                    `**已暂停**：本轮已用完 ${maxSteps} 步的上限，AI 停在这里，还没有生成变更方案。` +
-                    '点击下方"从断点继续生成"让 AI 接着完成；或把需求拆成更小的步骤重新发送。',
+                trailers.push(
+                    `**已暂停**：本轮已用完 ${maxSteps} 步上限，还没有生成变更方案。` +
+                    '点击"从断点继续生成"接着完成，或把需求拆小后重新发送。',
                 );
-                ai.getState().updateMessage(assistantMsgId, fullAssistantText.trim());
+                ai.getState().updateMessage(assistantMsgId, composed());
             } else {
                 persistCheckpoint('completed');
                 ai.getState().setToolStatus('');
                 ai.getState().updateMessage(
                     assistantMsgId,
-                    fullAssistantText.trim() || (pausedForUser || proposalCreated
+                    composed() || (pausedForUser || proposalCreated
                         ? '请查看下方卡片。'
                         : 'AI 没有返回任何内容。请换个说法重新发送；如持续出现，请在 AI 设置中检查模型配置。'),
                 );
@@ -870,7 +887,7 @@ export class AgentRunner {
             ai.getState().setToolStatus('');
             if (err?.name !== 'AbortError') {
                 const humanized = humanizeAiError(err?.message, { mode: transportMode });
-                const partial = [fullAssistantText, liveStepText].filter(t => t && t.trim()).join('\n\n').trim();
+                const partial = [composed(), liveStepText].filter(t => t && t.trim()).join('\n\n').trim();
                 ai.getState().updateMessage(
                     assistantMsgId,
                     `${partial ? `${partial}\n\n` : ''}**出错了**：${humanized.display}`,
@@ -887,7 +904,7 @@ export class AgentRunner {
                 if (hasProgress()) {
                     persistCheckpoint('paused');
                 }
-                ai.getState().updateMessage(assistantMsgId, this.abortedText(fullAssistantText, liveStepText));
+                ai.getState().updateMessage(assistantMsgId, this.abortedText(composed(), liveStepText));
             }
         } finally {
             if (isCurrent()) {

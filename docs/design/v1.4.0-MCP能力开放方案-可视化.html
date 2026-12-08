@@ -394,7 +394,7 @@
         </tbody>
       </table></div>
       <div class="cm-callout cm-callout--tip"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-check"/></svg><div><b>为什么个人的 MCP 访问要单独认证</b>智能体不是浏览器，拿不到页面会话；把会话交给智能体等于交出完整的登录身份。AK/SK 代表系统，不代表个人。MCP 规范要求绑定受众的 OAuth 令牌。</div></div>
-      <div class="card"><h4><svg class="ic ic-ai" aria-hidden="true"><use href="#i-bot"/></svg>团队数字人：多人共用，拿不到真实用户</h4><ul><li>按数字人账号处理：登记负责人与所属团队，流程里 <span class="cm-code">caller.type</span> 为 <span class="cm-code">agent_account</span></li><li>单独授权，按团队共同职责配置，不是团队成员权限的并集</li><li>默认不开放，开放清单逐项加入；变更必须经过流程前置审批，由真实的人批</li><li>平台自报的终端用户只进审计，不参与判断；额度比个人更严；负责人离职即停用</li></ul></div>
+      <div class="card"><h4><svg class="ic ic-ai" aria-hidden="true"><use href="#i-bot"/></svg>团队数字人：多人共用，拿不到真实用户</h4><ul><li>数字人不是认证服务的账号，现有权限体系不能给它授权；只在 MCP 服务（预注册客户端）与治理服务（负责人、团队、范围）登记</li><li><b>数字人只能发起，真人负责</b>：可操作范围取所属团队负责的应用，写入 <span class="cm-code">caller.scope</span>；只读按范围限定</li><li>变更类按<b>审批人</b>的权限检查：审批人对目标应用有权，且目标在范围内，才执行</li><li>审批以真人名义进行；平台自报的群内请求人只进审计与审批单，不参与判断</li></ul></div>
       <div class="tw"><table class="t">
         <thead><tr><th>网关路由</th><th>网关认证</th><th>配置要求</th></tr></thead>
         <tbody>
@@ -518,7 +518,7 @@
           <tr><td>网关路由配置</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 随 M1 在 TEST 配好</td><td>网关负责人</td></tr>
           <tr><td>PG schema 划分与容量</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> </td><td>DBA</td></tr>
           <tr><td>其他：审计保留期、链头外送、现有服务整改立项</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 见设计文档第 15 节</td><td>各方</td></tr>
-          <tr><td>团队数字人的接入细节</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 平台能否用 client_credentials；流程权限来源能否给非真人账号授权；审批有无按发起人豁免</td><td>平台、安全、数字人平台</td></tr>
+          <tr><td>团队数字人的接入细节</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 资源归属能否按团队查出负责的应用；流程审批人是否按目标应用的权限确定</td><td>平台、安全</td></tr>
         </tbody>
       </table></div>
     </div>

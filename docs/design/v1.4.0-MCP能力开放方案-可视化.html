@@ -183,7 +183,7 @@
     <a href="#flows">两条关键链路</a>
     <span class="cm-docs__group">局部设计</span>
     <a href="#auth">自建授权</a>
-    <a href="#identity">三类身份与网关</a>
+    <a href="#identity">身份与网关</a>
     <a href="#risk">权限与风险分级</a>
     <a href="#steps">业务权限与调用人</a>
     <a href="#svc">服务间安全</a>
@@ -372,7 +372,7 @@
       <p class="prose">MCP 服务内置一个标准的 OAuth 2.1 授权服务器（<span class="cm-code">oidc-provider</span>）。登录复用现有认证服务，授权在这里新做。</p>
       <div class="grid g2">
         <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-key-round"/></svg>令牌</h4><ul><li>授权码 + PKCE（S256），令牌绑定 MCP 端点（RFC 8707），授权响应带 <span class="cm-code">iss</span>（RFC 9207）</li><li>访问令牌 JWT，5 分钟；刷新令牌轮换，绝对 30 天、7 天未用即失效</li><li>与 OpenAPI 认证完全隔离：独立签发方、密钥、受众、scope</li></ul></div>
-        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>客户端注册</h4><ul><li>服务端智能体平台（TS SDK 1.32.2、Python SDK 1.26.0）：管理员预注册，<span class="cm-code">client_secret_basic</span>；CMASTER 提供 TS 与 Python 参考客户端</li><li>本地工具 opencode、pi、DSH、mcporter：CIMD 优先；可配置 <span class="cm-code">client_id</span> 的用预注册公共客户端；只支持 DCR 的受限开启（只允许本机回调，开放清单可按能力排除）</li><li>协议：首批调用方都是 2025-11-25，首期 <span class="cm-code">/mcp</span> 按 2025-11-25 提供</li><li>无人值守：client_credentials，只读</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>客户端注册</h4><ul><li>服务端智能体平台（TS SDK 1.32.2、Python SDK 1.26.0）：管理员预注册，<span class="cm-code">client_secret_basic</span>；CMASTER 提供 TS 与 Python 参考客户端</li><li>本地工具 opencode、pi、DSH、mcporter：CIMD 优先；可配置 <span class="cm-code">client_id</span> 的用预注册公共客户端；只支持 DCR 的受限开启（只允许本机回调，开放清单可按能力排除）</li><li>协议：首批调用方都是 2025-11-25，首期 <span class="cm-code">/mcp</span> 按 2025-11-25 提供</li><li>团队数字人与定时任务：数字人账号（client_credentials），见「四类身份」</li></ul></div>
       </div>
       <div class="tw"><table class="t">
         <thead><tr><th>scope</th><th>能做什么</th><th>默认</th></tr></thead>
@@ -383,16 +383,18 @@
         </tbody>
       </table></div>
 
-      <h2 id="identity">三类身份与现有网关</h2>
+      <h2 id="identity">四类身份与现有网关</h2>
       <div class="tw"><table class="t">
         <thead><tr><th>身份</th><th>代表谁</th><th>凭证</th><th>在哪里认证</th><th>用途</th></tr></thead>
         <tbody>
           <tr><td>页面用户</td><td>一个人，用浏览器</td><td>登录会话</td><td>认证服务</td><td>使用 CMASTER 页面；MCP 授权时确认是谁</td></tr>
           <tr><td>系统 API 账号</td><td>一个系统</td><td>AK / SK</td><td>现有网关</td><td>系统集成调用 OpenAPI</td></tr>
           <tr><td>MCP 用户委托（新增）</td><td>某人授权的某个智能体</td><td>MCP 访问令牌 + 刷新令牌</td><td>CMASTER MCP 服务</td><td>智能体调用 MCP</td></tr>
+          <tr><td>数字人账号（新增）</td><td>多人共用的团队数字人、定时任务；有负责人与团队</td><td>Client Credentials 访问令牌</td><td>CMASTER MCP 服务</td><td>拿不到真实用户的平台</td></tr>
         </tbody>
       </table></div>
       <div class="cm-callout cm-callout--tip"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-check"/></svg><div><b>为什么个人的 MCP 访问要单独认证</b>智能体不是浏览器，拿不到页面会话；把会话交给智能体等于交出完整的登录身份。AK/SK 代表系统，不代表个人。MCP 规范要求绑定受众的 OAuth 令牌。</div></div>
+      <div class="card"><h4><svg class="ic ic-ai" aria-hidden="true"><use href="#i-bot"/></svg>团队数字人：多人共用，拿不到真实用户</h4><ul><li>按数字人账号处理：登记负责人与所属团队，流程里 <span class="cm-code">caller.type</span> 为 <span class="cm-code">agent_account</span></li><li>单独授权，按团队共同职责配置，不是团队成员权限的并集</li><li>默认不开放，开放清单逐项加入；变更必须经过流程前置审批，由真实的人批</li><li>平台自报的终端用户只进审计，不参与判断；额度比个人更严；负责人离职即停用</li></ul></div>
       <div class="tw"><table class="t">
         <thead><tr><th>网关路由</th><th>网关认证</th><th>配置要求</th></tr></thead>
         <tbody>
@@ -516,6 +518,7 @@
           <tr><td>网关路由配置</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 随 M1 在 TEST 配好</td><td>网关负责人</td></tr>
           <tr><td>PG schema 划分与容量</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> </td><td>DBA</td></tr>
           <tr><td>其他：审计保留期、链头外送、现有服务整改立项</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 见设计文档第 15 节</td><td>各方</td></tr>
+          <tr><td>团队数字人的接入细节</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 平台能否用 client_credentials；流程权限来源能否给非真人账号授权；审批有无按发起人豁免</td><td>平台、安全、数字人平台</td></tr>
         </tbody>
       </table></div>
     </div>

@@ -362,11 +362,11 @@
       </div>
 
       <h3>链路二：智能体运行一个能力</h3>
-      <p class="prose">所有运行都走「计划 → 执行」两步；只读与测试环境自动通过，生产变更要人确认。流程运行时，每一步调用领域产品都要再判断一次。</p>
+      <p class="prose">所有运行都走「计划 → 执行」两步；首批变更流程自带前置审批，审批与环境开关都由流程执行。流程运行时，每一步调用领域产品都要再判断一次。</p>
       <div class="flow">
         <div class="card step"><span class="step-n">01 · MCP 服务</span><h4><svg class="ic ic-ai" aria-hidden="true"><use href="#i-bot"/></svg>智能体请求计划</h4><p><span class="cm-code">plan_capability_run</span>：校验令牌、scope 与入参 Schema</p></div>
         <div class="card step"><span class="step-n">02 · 治理服务</span><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-shield-check"/></svg>生成计划</h4><p>解析资源、计算风险级别、按用户当前权限判断</p></div>
-        <div class="card step"><span class="step-n">03 · 确认</span><div class="branch"><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>L0 / L1 自动通过</span><span class="cm-badge cm-badge--warning"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-clock"/></svg>L2 待审批</span></div><p>L2 由有权限的人在 CMASTER 里确认，不在对话里批</p></div>
+        <div class="card step"><span class="step-n">03 · 确认</span><div class="branch"><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>计划通过</span><span class="cm-badge cm-badge--warning"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-clock"/></svg>流程内审批</span></div><p>首批变更流程自带前置审批，运行停在审批步骤；智能体不能审批</p></div>
         <div class="card step"><span class="step-n">04 · 治理服务</span><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-workflow"/></svg>执行计划</h4><p><span class="cm-code">apply_plan</span>：建运行上下文，启动 Conductor 运行</p></div>
         <div class="card step"><span class="step-n">05 · 领域调用代理</span><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-lock"/></svg>每一步都判断</h4><p>7 步检查通过后才用系统账号调用领域产品；<span class="cm-code">get_run</span> 返回结果</p></div>
       </div>
@@ -378,15 +378,14 @@
       <p class="prose">MCP 服务内置一个标准的 OAuth 2.1 授权服务器（<span class="cm-code">oidc-provider</span>）。登录复用现有认证服务，授权在这里新做。</p>
       <div class="grid g2">
         <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-key-round"/></svg>令牌</h4><ul><li>授权码 + PKCE（S256），令牌绑定 MCP 端点（RFC 8707），授权响应带 <span class="cm-code">iss</span>（RFC 9207）</li><li>访问令牌 JWT，5 分钟；刷新令牌轮换，绝对 30 天、7 天未用即失效</li><li>与 OpenAPI 认证完全隔离：独立签发方、密钥、受众、scope</li></ul></div>
-        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>客户端注册</h4><ul><li>服务端智能体平台：管理员预注册，<span class="cm-code">private_key_jwt</span>；平台基于 MCP 依赖包自行实现客户端，CMASTER 提供接入包与参考客户端</li><li>本地 agent 工具：CIMD 优先；可配置 <span class="cm-code">client_id</span> 的用预注册公共客户端；只支持 DCR 的受限开启（只允许本机回调，默认到 L1）</li><li>协议：<span class="cm-code">/mcp</span>（2026-07-28），M1 起并行 <span class="cm-code">/mcp/legacy</span>（2025-11-25）供本地工具</li><li>无人值守：client_credentials，只读</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>客户端注册</h4><ul><li>服务端智能体平台（TS SDK 1.32.2、Python SDK 1.26.0）：管理员预注册，<span class="cm-code">client_secret_basic</span>；CMASTER 提供 TS 与 Python 参考客户端</li><li>本地工具 opencode、pi、DSH、mcporter：CIMD 优先；可配置 <span class="cm-code">client_id</span> 的用预注册公共客户端；只支持 DCR 的受限开启（只允许本机回调，默认到 L1）</li><li>协议：首批调用方都是 2025-11-25，首期 <span class="cm-code">/mcp</span> 按 2025-11-25 提供</li><li>无人值守：client_credentials，只读</li></ul></div>
       </div>
       <div class="tw"><table class="t">
         <thead><tr><th>scope</th><th>能做什么</th><th>默认</th></tr></thead>
         <tbody>
           <tr><td><span class="cm-code">cmaster.capability.read</span></td><td>查能力目录、能力说明、我的流程、运行状态与结果</td><td>授权页默认勾选</td></tr>
-          <tr><td><span class="cm-code">cmaster.run.test</span></td><td>在 TEST 环境运行能力（L1）</td><td>需用户勾选</td></tr>
-          <tr><td><span class="cm-code">cmaster.run.prod</span></td><td>在 PROD 生成计划，审批后执行（L2）</td><td>需用户勾选；按需升级授权</td></tr>
-          <tr><td><span class="cm-code">cmaster.draft.write</span></td><td>起草流程并保存为草稿（不能经 MCP 试运行）</td><td>需用户勾选</td></tr>
+          <tr><td><span class="cm-code">cmaster.run</span></td><td>运行开放清单里的能力；环境由流程配置决定</td><td>需用户勾选</td></tr>
+                    <tr><td><span class="cm-code">cmaster.draft.write</span></td><td>起草流程并保存为草稿（不能经 MCP 试运行）</td><td>需用户勾选</td></tr>
         </tbody>
       </table></div>
 
@@ -412,8 +411,8 @@
 
       <h2 id="risk">权限与风险分级</h2>
       <p class="prose">有效权限是几层的交集，任何一层不允许就拒绝；风险级别是能力的属性，不由调用方声明，按参数只升不降。</p>
-      <div class="card"><p class="cm-mono" style="font-size: 13px; line-height: 24px; color: var(--cm-text-primary);">有效权限 = 用户在 CMASTER 的权限 ∩ 用户对这个客户端的授权 ∩ 客户端的登记上限 ∩ 能力自身策略（含流程的环境开关）∩ 开放清单 ∩ 环境策略 ∩ 实时约束（配额、预算、熔断、急停）</p></div>
-      <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>开放清单（治理服务可配置）</h4><ul><li>按能力配置：是否开放、开放的环境（只能是流程环境开关的子集）、允许的客户端、风险级别（只能调高）、配额与影响上限</li><li>CMASTER 管理员修改，每次修改写审计；下一次调用即生效，已在运行的用急停停止</li><li>首批：通用运维基础变更类流程（应用运维领域），TEST 先开，PROD 经计划与审批</li></ul></div>
+      <div class="card"><p class="cm-mono" style="font-size: 13px; line-height: 24px; color: var(--cm-text-primary);">有效权限 = 用户在 CMASTER 的权限 ∩ 用户对这个客户端的授权 ∩ 客户端的登记上限 ∩ 能力自身策略 ∩ 开放清单 ∩ 流程自身的控制（环境开关、变更前置审批）∩ 实时约束（配额、预算、熔断、急停）</p></div>
+      <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>开放清单（治理服务可配置）</h4><ul><li>按能力配置：是否开放、允许的客户端、风险级别（只能调高）、配额与影响上限；环境不在这里管，由流程配置决定</li><li>CMASTER 管理员修改，每次修改写审计；下一次调用即生效，已在运行的用急停停止</li><li>首批：通用运维基础变更类流程（应用运维领域），流程内已有变更前置审批</li></ul></div>
       <div class="grid g4">
         <div class="card"><h4>L0 · 只读</h4><p>查流程、看结果、解释流程</p><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>自动放行</span></div>
         <div class="card"><h4>L1 · 测试环境写入</h4><p>在 TEST 运行能力；配额与预算</p><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>自动放行</span></div>
@@ -471,7 +470,7 @@
 
       <h2 id="teams">各方改造</h2>
       <div class="grid g2">
-        <div class="card card--new"><h4><svg class="ic ic-ai" aria-hidden="true"><use href="#i-server"/></svg>CMASTER MCP 服务（新增）</h4><ul><li>MCP 端点 <span class="cm-code">/mcp</span> 与 <span class="cm-code">/mcp/legacy</span>（官方 TS SDK v2 + Express）</li><li>本地工具兼容性矩阵、服务端平台接入包与参考客户端</li><li>授权服务器（<span class="cm-code">oidc-provider</span>）与授权确认页</li><li>授权数据与审计写入 PG</li><li>按用户吊销授权的接口（供清理机制调用）</li></ul></div>
+        <div class="card card--new"><h4><svg class="ic ic-ai" aria-hidden="true"><use href="#i-server"/></svg>CMASTER MCP 服务（新增）</h4><ul><li>MCP 端点 <span class="cm-code">/mcp</span>（首期 2025-11-25，Express）</li><li>本地工具兼容性矩阵、服务端平台接入包与参考客户端</li><li>授权服务器（<span class="cm-code">oidc-provider</span>）与授权确认页</li><li>授权数据与审计写入 PG</li><li>按用户吊销授权的接口（供清理机制调用）</li></ul></div>
         <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-workflow"/></svg>治理服务</h4><ul><li>内部接口 <span class="cm-code">/internal/mcp/*</span> 与管理员角色查询</li><li>策略模块、能力目录、开放清单配置、计划与审批、运行上下文</li><li>领域调用代理（只认 Conductor 参数、按任务执行一次）</li><li>审计写入</li></ul></div>
         <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-user"/></svg>认证服务 · 与服务端 M1 同期完成</h4><ul><li>交接入口、一次性交接码签发与兑换接口、回调白名单：6–9 人天</li><li>清理机制登记 MCP 服务为清理对象：0.5 人天</li><li>可选：强制重新登录、登录页提示、日志关联：3–5 人天</li></ul></div>
         <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-network"/></svg>网关 · 只改配置</h4><ul><li>MCP 路由放行 AK/SK，透传 <span class="cm-code">Authorization</span></li><li>原样返回 <span class="cm-code">WWW-Authenticate</span>，支持流式与长超时</li><li><span class="cm-code">/internal/*</span> 不对外</li></ul></div>
@@ -495,18 +494,14 @@
         <thead><tr><th>事项</th><th>状态</th><th>谁定</th></tr></thead>
         <tbody>
           <tr><td>首批开放的能力</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 平台提供的通用运维基础变更类流程；开放清单在治理服务可配置</td><td>—</td></tr>
-          <tr><td>开放的环境怎么控制</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 流程配置里的环境开关；开放清单只能收窄</td><td>—</td></tr>
-          <tr><td>首批调用方</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 本地通用 agent 工具 + 服务端智能体平台（平台自行实现客户端）</td><td>—</td></tr>
+          <tr><td>环境与审批</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 都由流程控制：环境开关不允许即拒绝，流程内有变更前置审批</td><td>—</td></tr>
+          <tr><td>首批调用方</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> opencode、pi、DSH、mcporter 0.7.3；服务端平台 TS SDK 1.32.2 / Python SDK 1.26.0，首期按 2025-11-25</td><td>—</td></tr>
           <tr><td>MCP 服务开发与运维</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> CMASTER 团队，熟悉 TS 服务端</td><td>—</td></tr>
           <tr><td>认证服务接入方式与排期</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 交接码方式，与 M1 同期</td><td>—</td></tr>
           <tr><td>服务间身份的阶段</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 初版内网互信，签名第二阶段</td><td>—</td></tr>
           <tr><td>角色与组织信息来源</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 组织用已有接口，角色在 CMASTER</td><td>—</td></tr>
-          <tr><td>应用运维各系统的授权成熟度</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 有按用户查询权限的接口为 B，没有为 C（生产变更只能逐次审批）</td><td>应用运维领域负责人</td></tr>
-          <tr><td>首批生产基础变更是否允许预授权</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 建议首期全部逐次审批，有数据后再评估</td><td>安全、应用运维</td></tr>
-          <tr><td>首批支持的本地 agent 工具清单</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 3–5 种，做兼容性矩阵</td><td>平台</td></tr>
-          <tr><td>服务端平台的语言、依赖包版本、是否支持 private_key_jwt</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 决定参考客户端语言与过渡认证方式</td><td>各智能体平台</td></tr>
-          <tr><td>流程环境开关的位置</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 建议放在流程定义里、随发布版本固定</td><td>平台</td></tr>
-          <tr><td>DCR 是否受限开启</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 建议受限开启：只允许本机回调、默认到 L1</td><td>安全</td></tr>
+          <tr><td>「谁能动哪个应用」由谁判断</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 防止用户借智能体改别人的应用；首期沿用页面运行时的判断来源</td><td>应用运维领域负责人</td></tr>
+          <tr><td>DCR 是否受限开启</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> mcporter 等预计只能用 DCR；建议受限开启，以实测为准</td><td>安全</td></tr>
           <tr><td>网关路由配置</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 随 M1 在 TEST 配好</td><td>网关负责人</td></tr>
           <tr><td>PG schema 划分与容量</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> </td><td>DBA</td></tr>
           <tr><td>其他：审批同步工单、代理容量、凭据迁移、动作目录维护、审计保留期、链头外送、现有服务整改立项</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 见设计文档第 15 节</td><td>各方</td></tr>

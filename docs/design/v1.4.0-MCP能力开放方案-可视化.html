@@ -372,7 +372,7 @@
       <p class="prose">MCP 服务内置一个标准的 OAuth 2.1 授权服务器（<span class="cm-code">oidc-provider</span>）。登录复用现有认证服务，授权在这里新做。</p>
       <div class="grid g2">
         <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-key-round"/></svg>令牌</h4><ul><li>授权码 + PKCE（S256），令牌绑定 MCP 端点（RFC 8707），授权响应带 <span class="cm-code">iss</span>（RFC 9207）</li><li>访问令牌 JWT，5 分钟；刷新令牌轮换，绝对 30 天、7 天未用即失效</li><li>与 OpenAPI 认证完全隔离：独立签发方、密钥、受众、scope</li></ul></div>
-        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>客户端注册</h4><ul><li>服务端智能体平台（TS SDK 1.32.2、Python SDK 1.26.0）：管理员预注册，<span class="cm-code">client_secret_basic</span>；CMASTER 提供 TS 与 Python 参考客户端</li><li>本地工具 opencode、pi、DSH、mcporter：CIMD 优先；可配置 <span class="cm-code">client_id</span> 的用预注册公共客户端；只支持 DCR 的受限开启（只允许本机回调，默认到 L1）</li><li>协议：首批调用方都是 2025-11-25，首期 <span class="cm-code">/mcp</span> 按 2025-11-25 提供</li><li>无人值守：client_credentials，只读</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>客户端注册</h4><ul><li>服务端智能体平台（TS SDK 1.32.2、Python SDK 1.26.0）：管理员预注册，<span class="cm-code">client_secret_basic</span>；CMASTER 提供 TS 与 Python 参考客户端</li><li>本地工具 opencode、pi、DSH、mcporter：CIMD 优先；可配置 <span class="cm-code">client_id</span> 的用预注册公共客户端；只支持 DCR 的受限开启（只允许本机回调，开放清单可按能力排除）</li><li>协议：首批调用方都是 2025-11-25，首期 <span class="cm-code">/mcp</span> 按 2025-11-25 提供</li><li>无人值守：client_credentials，只读</li></ul></div>
       </div>
       <div class="tw"><table class="t">
         <thead><tr><th>scope</th><th>能做什么</th><th>默认</th></tr></thead>

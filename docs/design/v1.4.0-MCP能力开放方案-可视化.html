@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CMASTER v1.4.0「AI 能力开放」方案 · 可视化版</title>
+<!--
+  CMASTER 文档正文页（design/guidelines/docs-site.md，design/examples/docs-page.html）。
+  内容来源：docs/design/v1.4.0-MCP能力开放与权限管控设计.md（与之同步维护）。
+  颜色只取 --cm-* tokens；图示为手绘 SVG，颜色由 CSS 类引用 tokens；图标为 Lucide（stroke 1.75）。
+-->
+<link rel="stylesheet" href="../../src/styles/cmaster-tokens.css">
+<link rel="stylesheet" href="../../design/reference/components.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Sans+SC:wght@400;500;600;700;800&amp;display=swap">
+<style>
+  html, body { margin: 0; background: var(--cm-canvas); color: var(--cm-text-primary); font-family: var(--cm-font-sans); }
+  html { scroll-behavior: smooth; }
+  a { text-decoration: none; }
+  a:not(.cm-btn) { color: var(--cm-brand-text); }
+  a:not(.cm-btn):hover { color: var(--cm-brand-400); }
+  .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .ic-sm { width: 14px; height: 14px; }
+  .ic-lg { width: 18px; height: 18px; }
+
+  .layout { display: flex; max-width: 1480px; margin: 0 auto; }
+  .side { position: sticky; top: 64px; align-self: flex-start; width: 248px; flex: none; max-height: calc(100vh - 64px); overflow-y: auto; padding: 20px 16px; box-sizing: border-box; }
+  .main { flex: 1 1 auto; min-width: 0; padding: 40px 48px 80px; box-sizing: border-box; }
+  .toc { position: sticky; top: 64px; align-self: flex-start; width: 240px; flex: none; padding: 40px 20px; box-sizing: border-box; }
+  .content { max-width: 1000px; display: flex; flex-direction: column; gap: 18px; }
+  .prose { max-width: 760px; }
+  h1 { margin: 0; font-size: 36px; line-height: 44px; font-weight: 700; letter-spacing: -0.01em; }
+  h2 { margin: 48px 0 0; font: var(--cm-type-title-lg); scroll-margin-top: 80px; }
+  h3 { margin: 16px 0 0; font: var(--cm-type-title-md); scroll-margin-top: 80px; }
+  p, li { font-size: 15px; line-height: 26px; color: var(--cm-text-secondary); }
+  p { margin: 0; }
+  .lead { font-size: 17px; line-height: 30px; }
+  .part { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--cm-border-subtle); display: flex; flex-direction: column; gap: 6px; }
+  .part .cm-eyebrow { color: var(--cm-text-muted); }
+  .part b { font: var(--cm-type-display); font-size: 28px; line-height: 36px; }
+
+  .grid { display: grid; gap: 16px; }
+  .g2 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .g3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .g4 { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+  .card { background: var(--cm-surface-1); border: 1px solid var(--cm-border-default); border-radius: var(--cm-radius-lg); padding: 18px 20px; display: flex; flex-direction: column; gap: 8px; }
+  .card h4 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 15px; line-height: 22px; }
+  .card p, .card li { font-size: 13px; line-height: 22px; }
+  .card ul { margin: 0; padding-left: 18px; }
+  .card--new { border-style: dashed; border-color: var(--cm-border-strong); }
+  .ic-data { color: var(--cm-data); }
+  .ic-ai { color: var(--cm-ai); }
+  .ic-muted { color: var(--cm-text-muted); }
+
+  .stat-n { font: 700 26px/32px var(--cm-font-sans); color: var(--cm-text-primary); font-variant-numeric: tabular-nums; }
+  .stat-n small { font-size: 13px; font-weight: 600; margin-left: 4px; color: var(--cm-text-secondary); }
+
+  .figure { border: 1px solid var(--cm-border-default); border-radius: var(--cm-radius-xl); background: var(--cm-surface-1); overflow-x: auto; }
+  .figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+  .figcap { font-size: 13px; line-height: 22px; color: var(--cm-text-muted); }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 12px 16px; border-top: 1px solid var(--cm-border-subtle); font-size: 12px; color: var(--cm-text-secondary); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { display: inline-block; width: 22px; height: 0; border-top: 2px solid var(--cm-text-muted); }
+  .legend i.ai { border-color: var(--cm-ai); }
+  .legend i.data { border-color: var(--cm-data); }
+  .legend i.deny { border-color: var(--cm-status-failed); border-top-style: dashed; }
+  .legend i.box { width: 16px; height: 10px; border: 1.5px dashed var(--cm-border-strong); border-radius: 3px; }
+
+  /* SVG diagram styles: tokens only */
+  .d-group { fill: none; stroke: var(--cm-border-default); stroke-width: 1; }
+  .d-group--new { stroke: var(--cm-border-strong); stroke-dasharray: 6 4; }
+  .d-glabel { fill: var(--cm-text-muted); font: 600 11px var(--cm-font-mono); letter-spacing: .04em; }
+  .d-box { fill: var(--cm-surface-2); stroke: var(--cm-border-default); }
+  .d-box--ai { stroke: var(--cm-ai); }
+  .d-box--key { stroke: var(--cm-data); }
+  .d-t { fill: var(--cm-text-primary); font: 600 13px var(--cm-font-sans); }
+  .d-s { fill: var(--cm-text-secondary); font: 400 11px var(--cm-font-sans); }
+  .d-m { fill: var(--cm-text-secondary); font: 500 11px var(--cm-font-mono); }
+  .d-e { fill: none; stroke: var(--cm-text-muted); stroke-width: 1.5; }
+  .d-e--ai { stroke: var(--cm-ai); }
+  .d-e--data { stroke: var(--cm-data); }
+  .d-e--deny { stroke: var(--cm-status-failed); stroke-dasharray: 5 4; }
+  .d-l { fill: var(--cm-text-secondary); font: 500 11px var(--cm-font-sans); paint-order: stroke; stroke: var(--cm-surface-1); stroke-width: 4px; stroke-linejoin: round; }
+  .d-l--deny { fill: var(--cm-status-failed); }
+  .d-ah { fill: var(--cm-text-muted); }
+  .d-ah--ai { fill: var(--cm-ai); }
+  .d-ah--data { fill: var(--cm-data); }
+  .d-x { stroke: var(--cm-status-failed); stroke-width: 2; }
+  .d-lane { stroke: var(--cm-border-default); stroke-dasharray: 3 4; }
+  .d-num { fill: var(--cm-surface-3); }
+  .d-numt { fill: var(--cm-text-secondary); font: 600 10px var(--cm-font-mono); }
+  .d-tag { fill: var(--cm-surface-3); }
+  .d-tagt { fill: var(--cm-text-secondary); font: 600 10px var(--cm-font-sans); }
+
+  /* flow (HTML) */
+  .flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; align-items: stretch; }
+  .flow .step { position: relative; margin-right: 22px; }
+  .flow .step:last-child { margin-right: 0; }
+  .flow .step::after { content: ""; position: absolute; right: -18px; top: 50%; width: 14px; height: 2px; background: var(--cm-data); }
+  .flow .step:last-child::after { display: none; }
+  .step-n { font: 600 11px var(--cm-font-mono); color: var(--cm-text-muted); }
+  .branch { display: flex; flex-direction: column; gap: 6px; }
+
+  table.t { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; min-width: 560px; }
+  .tw { border: 1px solid var(--cm-border-default); border-radius: var(--cm-radius-lg); overflow-x: auto; background: var(--cm-surface-2); }
+  .t th { background: var(--cm-surface-3); text-align: left; padding: 10px 14px; font-weight: 600; }
+  .t td { padding: 10px 14px; border-top: 1px solid var(--cm-border-subtle); color: var(--cm-text-secondary); vertical-align: top; }
+  .t td:first-child { color: var(--cm-text-primary); }
+
+  .checks { display: flex; flex-direction: column; gap: 10px; }
+  .check { display: grid; grid-template-columns: 28px 1fr auto; gap: 12px; align-items: start; padding: 12px 14px; border: 1px solid var(--cm-border-default); border-radius: var(--cm-radius-md); background: var(--cm-surface-1); }
+  .check .n { width: 24px; height: 24px; border-radius: var(--cm-radius-pill); display: grid; place-items: center; background: var(--cm-surface-3); font: 600 11px var(--cm-font-mono); color: var(--cm-text-secondary); }
+  .check b { display: block; font-size: 14px; line-height: 22px; }
+  .check span.d { font-size: 13px; line-height: 20px; color: var(--cm-text-secondary); }
+
+  .phase { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .phase .card.is-now { border-color: color-mix(in srgb, var(--cm-data) 60%, transparent); }
+
+  .ms { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; position: relative; }
+  .ms::before { content: ""; position: absolute; left: 12px; right: 12px; top: 11px; height: 2px; background: var(--cm-border-default); }
+  .ms .m { position: relative; display: flex; flex-direction: column; gap: 6px; }
+  .ms .dot { width: 24px; height: 24px; border-radius: var(--cm-radius-pill); background: var(--cm-surface-3); border: 2px solid var(--cm-border-strong); box-sizing: border-box; }
+  .ms .m.is-next .dot { background: var(--cm-data-tint); border-color: var(--cm-data); }
+  .ms .date { font: 600 12px var(--cm-font-mono); color: var(--cm-text-primary); }
+  .ms .what { font-size: 13px; line-height: 20px; color: var(--cm-text-secondary); }
+
+  .theme-btn { display: inline-flex; align-items: center; gap: 6px; }
+
+  @media (max-width: 1280px) { .toc { display: none; } }
+  @media (max-width: 960px) {
+    .side { display: none; }
+    .main { padding: 28px 18px 64px; }
+    .flow { grid-template-columns: 1fr; }
+    .flow .step { margin-right: 0; margin-bottom: 18px; }
+    .flow .step::after { right: auto; left: 50%; top: auto; bottom: -14px; width: 2px; height: 12px; }
+    .ms { grid-template-columns: 1fr 1fr; }
+    .ms::before { display: none; }
+  }
+  @media (max-width: 640px) {
+    h1 { font-size: 28px; line-height: 36px; }
+    .cm-nav .hide-sm { display: none; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+<symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<symbol id="i-octagon-alert" viewBox="0 0 24 24"><path d="M12 16h.01"/><path d="M12 8v4"/><path d="M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586l-4.688-4.688A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2z"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></symbol>
+<symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
+<symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-key-round" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
+<symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
+<symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></symbol>
+<symbol id="i-workflow" viewBox="0 0 24 24"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+<symbol id="i-ban" viewBox="0 0 24 24"><path d="M4.929 4.929 19.07 19.071"/><circle cx="12" cy="12" r="10"/></symbol>
+<symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+<symbol id="i-git-pull-request" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/></symbol>
+<symbol id="i-network" viewBox="0 0 24 24"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+</svg>
+
+<nav class="cm-nav" style="position: sticky; top: 0; z-index: 10; height: 64px; padding: 0 24px;">
+  <a href="#top" class="cm-nav__brand" style="color: var(--cm-text-primary);"><svg width="24" height="24" viewBox="0 0 100 100" aria-hidden="true"><path d="M75.46 24.54A36 36 0 1 0 75.46 75.46" fill="none" stroke="#ff6a13" stroke-width="10" stroke-linecap="round"></path><g stroke="#ff6a13" stroke-width="4" opacity=".7"><line x1="50" y1="50" x2="75.5" y2="24.5"></line><line x1="50" y1="50" x2="14" y2="50"></line><line x1="50" y1="50" x2="75.5" y2="75.5"></line></g><g fill="var(--cm-surface-0)" stroke="#ff6a13" stroke-width="6"><circle cx="75.46" cy="24.54" r="7"></circle><circle cx="14" cy="50" r="7"></circle><circle cx="75.46" cy="75.46" r="7"></circle></g><circle cx="50" cy="50" r="11" fill="#ff6a13"></circle></svg><span><em>C</em>MASTER <span style="font-weight: 500; color: var(--cm-text-muted);">设计方案</span></span></a>
+  <span class="cm-version hide-sm"><b>v1.4.0</b>已通过评审</span>
+  <span style="flex-grow: 1;"></span>
+  <a class="hide-sm" href="https://github.com/yiyisf/reactflow-ui/pull/87" target="_blank" rel="noreferrer">查看 PR #87</a>
+  <button type="button" class="cm-btn cm-btn--sm theme-btn" id="theme-btn"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-sun"/></svg><span>切换浅色</span></button>
+</nav>
+
+<div class="layout" id="top">
+  <aside class="cm-docs__side side">
+    <span class="cm-docs__group">整体</span>
+    <a href="#overview">一页看懂</a>
+    <a href="#arch">总体架构</a>
+    <a href="#flows">两条关键链路</a>
+    <span class="cm-docs__group">局部设计</span>
+    <a href="#auth">自建授权</a>
+    <a href="#identity">身份与网关</a>
+    <a href="#risk">权限与风险分级</a>
+    <a href="#steps">业务权限与调用人</a>
+    <a href="#svc">服务间安全</a>
+    <a href="#audit">审计</a>
+    <a href="#tools">MCP 工具</a>
+    <span class="cm-docs__group">落地</span>
+    <a href="#teams">各方改造</a>
+    <a href="#milestones">里程碑</a>
+    <a href="#decisions">决策记录</a>
+  </aside>
+
+  <main class="main">
+    <div class="content">
+      <span class="cm-docs__crumb">设计方案 / v1.4.0 AI 能力开放</span>
+      <span class="cm-eyebrow">MCP · 自建授权 · 调用人可信传递</span>
+      <h1>让智能体按用户的权限，使用 CMASTER 编排能力</h1>
+      <p class="lead prose">读完这一页，你能说清楚：新增了什么服务、各服务之间怎么调用，智能体的每一次调用如何被授权、被约束、被审计，以及每个团队要做哪些改造。先看整体，再看局部。</p>
+
+      <div class="cm-callout cm-callout--note"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-info"/></svg><div><b>状态</b>已通过 2026-12-09 方案评审（M0）。以 <a href="./v1.4.0-MCP能力开放与权限管控设计.md">Markdown 设计文档</a>为准，本页是它的可视化版本；M0 之后的日期为建议值。</div></div>
+
+      <!-- ================= PART 1 ================= -->
+      <div class="part"><span class="cm-eyebrow">第一部分</span><b>整体</b></div>
+
+      <h2 id="overview">一页看懂</h2>
+      <div class="grid g4">
+        <div class="card"><span class="stat-n">1<small>个新服务</small></span><p>CMASTER MCP 服务（TypeScript），只负责协议与授权，不保存业务数据</p></div>
+        <div class="card"><span class="stat-n">1<small>个开放判断</small></span><p>MCP 侧只判断「这个流程是否开放给当前用户」，不做业务权限控制</p></div>
+        <div class="card"><span class="stat-n">1<small>个保留入参</small></span><p>调用人写进流程的 <span class="cm-code">_cmaster</span>，只由治理服务写入；流程按场景检查权限</p></div>
+        <div class="card"><span class="stat-n">5<small>分钟</small></span><p>访问令牌有效期；账号离职或调岗后，最迟 5 分钟失去访问能力</p></div>
+      </div>
+      <div class="grid g3">
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-network"/></svg>协议选 MCP</h4><p>「connector」是各家 AI 客户端对远程 MCP 服务端的叫法，底层是同一个协议。实现标准的远程 MCP 服务端，内网智能体平台与 agent 工具都能直接接入。</p></div>
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-key-round"/></svg>授权自建</h4><p>登录复用现有认证服务；授权（同意、令牌、范围、吊销）在 MCP 服务新做，与现有页面登录、AK/SK、OpenAPI 认证互不共用。</p></div>
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-shield-check"/></svg>只开放登记过的能力</h4><p>开放哪些能力由治理服务的开放清单配置，不需要发版；首批是平台提供的通用运维基础变更类流程。生产变更先出计划，由有权限的人在 CMASTER 里确认。</p></div>
+      </div>
+
+      <h2 id="arch">总体架构</h2>
+      <p class="prose">请求从左往右走：智能体与用户浏览器经现有网关进入新增的 MCP 服务；MCP 服务只做协议与授权；治理服务判断流程是否开放给当前用户，启动运行时把调用人写入流程；业务权限由流程按场景检查。</p>
+      <div class="figure">
+        <svg viewBox="0 0 1060 660" role="img" aria-label="总体架构图">
+          <defs>
+            <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker>
+            <marker id="ah-ai" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah d-ah--ai" d="M0,0 L10,5 L0,10 z"/></marker>
+            <marker id="ah-data" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah d-ah--data" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+
+          <!-- callers -->
+          <rect class="d-group" x="16" y="30" width="190" height="270" rx="12"/>
+          <text class="d-glabel" x="30" y="50">调用方 · 内网</text>
+          <rect class="d-box d-box--ai" x="32" y="70" width="158" height="70" rx="8"/>
+          <text class="d-t" x="46" y="98">智能体平台</text><text class="d-t" x="46" y="116">agent 工具</text><text class="d-s" x="46" y="132">MCP 客户端</text>
+          <rect class="d-box" x="32" y="200" width="158" height="70" rx="8"/>
+          <text class="d-t" x="46" y="228">用户浏览器</text><text class="d-s" x="46" y="246">授权时登录、确认</text>
+
+          <!-- gateway -->
+          <rect class="d-box" x="246" y="70" width="128" height="200" rx="8"/>
+          <text class="d-t" x="260" y="98">现有网关</text>
+          <text class="d-s" x="260" y="120">HTTPS</text>
+          <text class="d-s" x="260" y="138">MCP 路由不做</text>
+          <text class="d-s" x="260" y="154">AK/SK 认证</text>
+          <text class="d-s" x="260" y="176">覆盖身份请求头</text>
+
+          <!-- MCP service (new) -->
+          <rect class="d-group d-group--new" x="414" y="30" width="230" height="270" rx="12"/>
+          <text class="d-glabel" x="428" y="50">CMASTER MCP 服务</text>
+          <rect class="d-tag" x="568" y="38" width="62" height="18" rx="9"/><text class="d-tagt" x="577" y="51">新增 · TS</text>
+          <rect class="d-box" x="430" y="70" width="198" height="56" rx="8"/><text class="d-t" x="444" y="94">MCP 端点</text><text class="d-m" x="444" y="113">/mcp</text>
+          <rect class="d-box" x="430" y="140" width="198" height="56" rx="8"/><text class="d-t" x="444" y="164">授权服务器</text><text class="d-m" x="444" y="183">/oauth/*</text>
+          <rect class="d-box" x="430" y="210" width="198" height="56" rx="8"/><text class="d-t" x="444" y="234">授权确认页</text><text class="d-m" x="444" y="253">/consent/*</text>
+
+          <!-- auth service -->
+          <rect class="d-group" x="414" y="360" width="230" height="120" rx="12"/>
+          <text class="d-glabel" x="428" y="380">认证服务 · 现有</text>
+          <rect class="d-box" x="430" y="396" width="100" height="64" rx="8"/><text class="d-t" x="442" y="422">登录页面</text><text class="d-s" x="442" y="440">交接入口</text>
+          <rect class="d-box" x="540" y="396" width="90" height="64" rx="8"/><text class="d-t" x="552" y="422">认证后端</text><text class="d-s" x="552" y="440">兑换交接码</text>
+
+          <!-- governance -->
+          <rect class="d-group" x="684" y="30" width="360" height="300" rx="12"/>
+          <text class="d-glabel" x="698" y="50">CMASTER 治理服务 · 现有 · 核心业务</text>
+          <rect class="d-box" x="700" y="66" width="328" height="50" rx="8"/><text class="d-t" x="714" y="88">内部接口</text><text class="d-m" x="714" y="106">/internal/mcp/*</text>
+          <rect class="d-box" x="700" y="130" width="158" height="50" rx="8"/><text class="d-t" x="714" y="152">开放清单</text><text class="d-s" x="714" y="170">流程是否开放给当前用户</text>
+          <rect class="d-box" x="870" y="130" width="158" height="50" rx="8"/><text class="d-t" x="884" y="152">能力目录</text><text class="d-s" x="884" y="170">计划</text>
+          <rect class="d-box" x="700" y="194" width="158" height="50" rx="8"/><text class="d-t" x="714" y="216">运行上下文</text><text class="d-s" x="714" y="234">写入调用人 _cmaster</text>
+          <rect class="d-box" x="870" y="194" width="158" height="50" rx="8"/><text class="d-t" x="884" y="216">急停与配额</text><text class="d-s" x="884" y="234">客户端 / 用户 / 能力</text>
+          <text class="d-s" x="700" y="276">不做业务权限判断；</text><text class="d-s" x="700" y="292">业务权限由流程按场景检查（见局部设计）</text>
+
+          <!-- run -->
+          <rect class="d-group" x="684" y="380" width="200" height="150" rx="12"/>
+          <text class="d-glabel" x="698" y="400">编排执行 · 现有</text>
+          <rect class="d-box" x="700" y="412" width="168" height="44" rx="8"/><text class="d-t" x="714" y="439">Conductor</text>
+          <rect class="d-box" x="700" y="468" width="168" height="44" rx="8"/><text class="d-t" x="714" y="489">执行器 · 流程检查权限</text>
+
+          <!-- products -->
+          <rect class="d-box" x="914" y="580" width="130" height="56" rx="8"/><text class="d-t" x="928" y="604">领域产品接口</text><text class="d-s" x="928" y="622">云资源、CMDB …</text>
+
+          <!-- PG -->
+          <rect class="d-group" x="16" y="380" width="358" height="150" rx="12"/>
+          <text class="d-glabel" x="30" y="400">PostgreSQL · 现有实例</text>
+          <rect class="d-box" x="32" y="420" width="158" height="64" rx="8"/><text class="d-t" x="46" y="446">cmaster_mcp</text><text class="d-s" x="46" y="464">授权数据</text>
+          <rect class="d-box" x="200" y="420" width="158" height="64" rx="8"/><text class="d-t" x="214" y="446">cmaster_audit</text><text class="d-s" x="214" y="464">审计（两个服务都写）</text>
+
+          <!-- edges -->
+          <path class="d-e d-e--ai" d="M190 105 H244" marker-end="url(#ah-ai)"/>
+          <path class="d-e" d="M190 235 H244" marker-end="url(#ah)"/>
+          <path class="d-e d-e--ai" d="M374 98 H428" marker-end="url(#ah-ai)"/>
+          <path class="d-e" d="M374 168 H428" marker-end="url(#ah)"/>
+          <path class="d-e" d="M374 238 H428" marker-end="url(#ah)"/>
+          <path class="d-e" d="M310 270 V428 H428" marker-end="url(#ah)"/>
+          <text class="d-l" x="318" y="348">未登录时</text>
+          <path class="d-e" d="M628 168 H660 V428 H632" marker-end="url(#ah)"/>
+          <text class="d-l" x="666" y="350">兑换交接码</text>
+          <path class="d-e d-e--ai" d="M628 92 H698" marker-end="url(#ah-ai)"/>
+          <text class="d-l" x="634" y="84">内部 HTTP</text>
+          <path class="d-e d-e--data" d="M780 330 V410" marker-end="url(#ah-data)"/>
+          <text class="d-l" x="788" y="368">启动运行（带调用人）</text>
+          <path class="d-e d-e--data" d="M868 490 H979 V576" marker-end="url(#ah-data)"/>
+          <text class="d-l" x="886" y="530">现有方式</text><text class="d-l" x="886" y="546">系统账号</text>
+          <path class="d-e" d="M440 266 V340 H280 V418" marker-end="url(#ah)"/>
+          <text class="d-l" x="296" y="334">授权数据 · 审计</text>
+        </svg>
+        <div class="legend">
+          <span><i class="ai"></i>智能体发起的请求</span>
+          <span><i class="data"></i>运行</span>
+          <span><i></i>普通调用</span>
+          <span><i class="box"></i>新增</span>
+        </div>
+      </div>
+      <p class="figcap">治理服务、MCP 服务都把审计写入同一个 PG 审计 schema（图中只画了 MCP 服务一条）。离职 / 调岗时，现有清理机制通过接口通知 MCP 服务吊销授权（见「各方改造」）。</p>
+
+      <div class="grid g3">
+        <div class="card card--new"><h4><svg class="ic ic-ai" aria-hidden="true"><use href="#i-server"/></svg>CMASTER MCP 服务（新增）</h4><ul><li>MCP 端点、授权服务器、授权确认页</li><li>TypeScript · Node.js LTS，官方一级 SDK</li><li>只存授权数据；无状态，可多实例</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-workflow"/></svg>治理服务（现有）</h4><ul><li>开放清单、能力目录、计划</li><li>运行上下文，启动时写入调用人</li><li>不做业务权限判断</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-user"/></svg>认证服务 · 网关（现有）</h4><ul><li>认证服务：登录，签发与兑换交接码</li><li>网关：HTTPS，MCP 路由放行给 MCP 服务认证</li></ul></div>
+      </div>
+
+      <h2 id="flows">两条关键链路</h2>
+      <h3>链路一：用户第一次授权一个智能体</h3>
+      <p class="prose">登录只在授权时发生一次；之后智能体每次调用都用 MCP 令牌，不再碰页面会话。</p>
+      <div class="figure">
+        <svg viewBox="0 0 1000 560" role="img" aria-label="登录与授权时序图">
+          <defs>
+            <marker id="sq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah" d="M0,0 L10,5 L0,10 z"/></marker>
+            <marker id="sq-ai" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-ah d-ah--ai" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+          <rect class="d-box d-box--ai" x="30" y="16" width="140" height="40" rx="8"/><text class="d-t" x="56" y="41">MCP 客户端</text>
+          <rect class="d-box" x="230" y="16" width="140" height="40" rx="8"/><text class="d-t" x="262" y="41">用户浏览器</text>
+          <rect class="d-box" x="430" y="16" width="140" height="40" rx="8"/><text class="d-t" x="448" y="41">MCP 授权服务器</text>
+          <rect class="d-box" x="630" y="16" width="140" height="40" rx="8"/><text class="d-t" x="666" y="41">登录页面</text>
+          <rect class="d-box" x="830" y="16" width="140" height="40" rx="8"/><text class="d-t" x="866" y="41">认证后端</text>
+          <line class="d-lane" x1="100" y1="56" x2="100" y2="545"/><line class="d-lane" x1="300" y1="56" x2="300" y2="545"/><line class="d-lane" x1="500" y1="56" x2="500" y2="545"/><line class="d-lane" x1="700" y1="56" x2="700" y2="545"/><line class="d-lane" x1="900" y1="56" x2="900" y2="545"/>
+
+          <g>
+            <path class="d-e d-e--ai" d="M100 84 H296" marker-end="url(#sq-ai)"/><circle class="d-num" cx="116" cy="74" r="9"/><text class="d-numt" x="112" y="78">1</text><text class="d-l" x="132" y="78">打开授权地址（PKCE、resource）</text>
+            <path class="d-e" d="M300 114 H496" marker-end="url(#sq)"/><circle class="d-num" cx="316" cy="104" r="9"/><text class="d-numt" x="312" y="108">2</text><text class="d-l" x="332" y="108">经网关访问 /oauth/auth</text>
+            <path class="d-e" d="M500 144 H304" marker-end="url(#sq)"/><circle class="d-num" cx="484" cy="134" r="9"/><text class="d-numt" x="480" y="138">3</text><text class="d-l" x="322" y="138">没有交互会话，跳转登录</text>
+            <path class="d-e" d="M300 174 H696" marker-end="url(#sq)"/><circle class="d-num" cx="316" cy="164" r="9"/><text class="d-numt" x="312" y="168">4</text><text class="d-l" x="332" y="168">打开交接入口（已登录则跳过登录）</text>
+            <path class="d-e" d="M700 204 H896" marker-end="url(#sq)"/><circle class="d-num" cx="716" cy="194" r="9"/><text class="d-numt" x="712" y="198">5</text><text class="d-l" x="732" y="198">按现有方式认证</text>
+            <path class="d-e" d="M900 234 H304" marker-end="url(#sq)"/><circle class="d-num" cx="884" cy="224" r="9"/><text class="d-numt" x="880" y="228">6</text><text class="d-l" x="520" y="228">签发一次性交接码（60 秒），表单 POST 回 MCP 服务</text>
+            <path class="d-e" d="M300 264 H496" marker-end="url(#sq)"/><circle class="d-num" cx="316" cy="254" r="9"/><text class="d-numt" x="312" y="258">7</text><text class="d-l" x="332" y="258">POST 交接码</text>
+            <path class="d-e" d="M500 294 H896" marker-end="url(#sq)"/><circle class="d-num" cx="516" cy="284" r="9"/><text class="d-numt" x="512" y="288">8</text><text class="d-l" x="532" y="288">内部调用：兑换并作废交接码</text>
+            <path class="d-e" d="M900 324 H504" marker-end="url(#sq)"/><circle class="d-num" cx="884" cy="314" r="9"/><text class="d-numt" x="880" y="318">9</text><text class="d-l" x="620" y="318">返回用户 ID、登录方式</text>
+            <path class="d-e" d="M500 354 H304" marker-end="url(#sq)"/><circle class="d-num" cx="484" cy="344" r="9"/><text class="d-numt" x="477" y="348">10</text><text class="d-l" x="322" y="348">授权确认页</text>
+            <path class="d-e" d="M300 384 H496" marker-end="url(#sq)"/><circle class="d-num" cx="316" cy="374" r="9"/><text class="d-numt" x="309" y="378">11</text><text class="d-l" x="332" y="378">同意（可以收窄范围）</text>
+            <path class="d-e" d="M500 414 H304" marker-end="url(#sq)"/><circle class="d-num" cx="484" cy="404" r="9"/><text class="d-numt" x="477" y="408">12</text><text class="d-l" x="322" y="408">跳回客户端（code + iss）</text>
+            <path class="d-e d-e--ai" d="M300 444 H104" marker-end="url(#sq-ai)"/><circle class="d-num" cx="284" cy="434" r="9"/><text class="d-numt" x="277" y="438">13</text><text class="d-l" x="122" y="438">授权码</text>
+            <path class="d-e d-e--ai" d="M100 474 H496" marker-end="url(#sq-ai)"/><circle class="d-num" cx="116" cy="464" r="9"/><text class="d-numt" x="109" y="468">14</text><text class="d-l" x="132" y="468">code + code_verifier + resource</text>
+            <path class="d-e d-e--ai" d="M500 504 H104" marker-end="url(#sq-ai)"/><circle class="d-num" cx="484" cy="494" r="9"/><text class="d-numt" x="477" y="498">15</text><text class="d-l" x="190" y="498">访问令牌（5 分钟）+ 刷新令牌</text>
+          </g>
+        </svg>
+      </div>
+
+      <h3>链路二：智能体运行一个能力</h3>
+      <p class="prose">所有运行都走「计划 → 执行」两步；首批变更流程自带前置审批，审批、环境开关与业务权限检查都由流程执行。</p>
+      <div class="flow">
+        <div class="card step"><span class="step-n">01 · MCP 服务</span><h4><svg class="ic ic-ai" aria-hidden="true"><use href="#i-bot"/></svg>智能体请求计划</h4><p><span class="cm-code">plan_capability_run</span>：校验令牌、scope 与入参 Schema</p></div>
+        <div class="card step"><span class="step-n">02 · 治理服务</span><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-shield-check"/></svg>生成计划</h4><p>校验入参，判断流程是否开放给当前用户（开放清单）</p></div>
+        <div class="card step"><span class="step-n">03 · 确认</span><div class="branch"><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>计划通过</span><span class="cm-badge cm-badge--warning"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-clock"/></svg>流程内审批</span></div><p>首批变更流程自带前置审批，运行停在审批步骤；智能体不能审批</p></div>
+        <div class="card step"><span class="step-n">04 · 治理服务</span><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-workflow"/></svg>执行计划</h4><p><span class="cm-code">apply_plan</span>：建运行上下文，写入调用人，启动 Conductor 运行</p></div>
+        <div class="card step"><span class="step-n">05 · 流程</span><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-lock"/></svg>按场景检查权限</h4><p>读 <span class="cm-code">_cmaster.caller</span> 判断调用人能否做这次操作；<span class="cm-code">get_run</span> 返回结果或拒绝原因</p></div>
+      </div>
+
+      <!-- ================= PART 2 ================= -->
+      <div class="part"><span class="cm-eyebrow">第二部分</span><b>局部设计</b></div>
+
+      <h2 id="auth">自建授权</h2>
+      <p class="prose">MCP 服务内置一个标准的 OAuth 2.1 授权服务器（<span class="cm-code">oidc-provider</span>）。登录复用现有认证服务，授权在这里新做。</p>
+      <div class="grid g2">
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-key-round"/></svg>令牌</h4><ul><li>授权码 + PKCE（S256），令牌绑定 MCP 端点（RFC 8707），授权响应带 <span class="cm-code">iss</span>（RFC 9207）</li><li>访问令牌 JWT，5 分钟；刷新令牌轮换，绝对 30 天、7 天未用即失效</li><li>与 OpenAPI 认证完全隔离：独立签发方、密钥、受众、scope</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>客户端注册</h4><ul><li>服务端智能体平台（TS SDK 1.32.2、Python SDK 1.26.0）：管理员预注册，<span class="cm-code">client_secret_basic</span>；CMASTER 提供 TS 与 Python 参考客户端</li><li>本地工具 opencode、pi、DSH、mcporter：CIMD 优先；可配置 <span class="cm-code">client_id</span> 的用预注册公共客户端；只支持 DCR 的受限开启（只允许本机回调，开放清单可按能力排除）</li><li>协议：首批调用方都是 2025-11-25，首期 <span class="cm-code">/mcp</span> 按 2025-11-25 提供</li><li>团队数字人与定时任务：以负责人名义一次性授权（共享客户端）</li></ul></div>
+      </div>
+      <div class="tw"><table class="t">
+        <thead><tr><th>scope</th><th>能做什么</th><th>默认</th></tr></thead>
+        <tbody>
+          <tr><td><span class="cm-code">cmaster.capability.read</span></td><td>查能力目录、能力说明、我的流程、运行状态与结果</td><td>授权页默认勾选</td></tr>
+          <tr><td><span class="cm-code">cmaster.run</span></td><td>运行开放清单里的能力；环境由流程配置决定</td><td>需用户勾选</td></tr>
+                    <tr><td><span class="cm-code">cmaster.draft.write</span></td><td>起草流程并保存为草稿（不能经 MCP 试运行）</td><td>需用户勾选</td></tr>
+        </tbody>
+      </table></div>
+
+      <h2 id="identity">身份类型与现有网关</h2>
+      <div class="tw"><table class="t">
+        <thead><tr><th>身份</th><th>代表谁</th><th>凭证</th><th>在哪里认证</th><th>用途</th></tr></thead>
+        <tbody>
+          <tr><td>页面用户</td><td>一个人，用浏览器</td><td>登录会话</td><td>认证服务</td><td>使用 CMASTER 页面；MCP 授权时确认是谁</td></tr>
+          <tr><td>系统 API 账号</td><td>一个系统</td><td>AK / SK</td><td>现有网关</td><td>系统集成调用 OpenAPI</td></tr>
+          <tr><td>MCP 用户委托（新增）</td><td>某人授权的某个智能体</td><td>MCP 访问令牌 + 刷新令牌</td><td>CMASTER MCP 服务</td><td>智能体调用 MCP</td></tr>
+          <tr><td>团队数字人（负责人委托）</td><td>多人共用的数字人、定时任务，以负责人的名义</td><td>负责人一次性授权后的 MCP 令牌</td><td>CMASTER MCP 服务</td><td>拿不到真实用户的平台</td></tr>
+        </tbody>
+      </table></div>
+      <div class="cm-callout cm-callout--tip"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-check"/></svg><div><b>为什么个人的 MCP 访问要单独认证</b>智能体不是浏览器，拿不到页面会话；把会话交给智能体等于交出完整的登录身份。AK/SK 代表系统，不代表个人。MCP 规范要求绑定受众的 OAuth 令牌。</div></div>
+      <div class="card"><h4><svg class="ic ic-ai" aria-hidden="true"><use href="#i-bot"/></svg>团队数字人：以负责人名义授权</h4><ul><li>数字人不能在现有权限体系授权，所以由一个真人负责人一次性授权（共享客户端），确认页提示「所有能用这个数字人的人都将以你的权限运行」</li><li>发起人就是负责人：流程按负责人判断数据权限，专用审批系统里的发起人也是负责人，流程与审批系统都不用改</li><li>可用流程沿用按组织开放的权限；开放清单逐项允许共享客户端，默认不允许</li><li>群内请求人只进审计与审批单（注明平台自报），不参与判断；负责人撤销或离职即停用</li></ul></div>
+      <div class="tw"><table class="t">
+        <thead><tr><th>网关路由</th><th>网关认证</th><th>配置要求</th></tr></thead>
+        <tbody>
+          <tr><td><span class="cm-code">/mcp</span></td><td>放行，不做 AK/SK</td><td>透传 <span class="cm-code">Authorization</span> 与 <span class="cm-code">Mcp-*</span> 请求头；原样返回 <span class="cm-code">WWW-Authenticate</span>；不缓冲流式响应；超时不短于 120 秒</td></tr>
+          <tr><td><span class="cm-code">/oauth/*</span>、<span class="cm-code">/.well-known/oauth-*</span></td><td>放行</td><td>透传表单请求体，不改写跳转地址</td></tr>
+          <tr><td><span class="cm-code">/consent/*</span>、<span class="cm-code">/mcp-handoff</span></td><td>按现有页面路由</td><td>与现有登录页一致</td></tr>
+          <tr><td>各服务 <span class="cm-code">/internal/*</span></td><td>不对外</td><td>—</td></tr>
+        </tbody>
+      </table></div>
+
+      <h2 id="risk">权限与风险分级</h2>
+      <p class="prose">有效权限是几层的交集，任何一层不允许就拒绝；风险级别是能力的属性，不由调用方声明，按参数只升不降。</p>
+      <div class="card"><p class="cm-mono" style="font-size: 13px; line-height: 24px; color: var(--cm-text-primary);">能否调用 = 开放清单（流程是否开放给当前用户、当前客户端）∩ 用户对客户端的授权 ∩ 客户端的登记上限 ∩ 实时约束（配额、预算、熔断、急停）<br>调用之后 = 流程自身的控制（按场景的权限检查、环境开关、变更前置审批）</p></div>
+      <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>开放清单（治理服务可配置）</h4><ul><li>按能力配置：是否经 MCP 开放、是否允许共享客户端（团队数字人）、允许的客户端、风险级别（只能调高）、配额与影响上限；环境不在这里管，由流程配置决定</li><li>CMASTER 管理员修改，每次修改写审计；下一次调用即生效，已在运行的用急停停止</li><li>首批：通用运维基础变更类流程（应用运维领域），流程内已有变更前置审批</li></ul></div>
+      <div class="grid g4">
+        <div class="card"><h4>L0 · 只读</h4><p>查流程、看结果、解释流程</p><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>自动放行</span></div>
+        <div class="card"><h4>L1 · 测试环境写入</h4><p>在 TEST 运行能力；配额与预算</p><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>自动放行</span></div>
+        <div class="card"><h4>L2 · 生产可逆变更</h4><p>流程内变更前置审批；环境与变更窗口由流程控制</p><span class="cm-badge cm-badge--warning"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-clock"/></svg>流程内审批</span></div>
+        <div class="card"><h4>L3 · 不可逆</h4><p>v1.5.0 起双人审批；在此之前不经 MCP 开放</p><span class="cm-badge cm-badge--skipped"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-ban"/></svg>暂不开放</span></div>
+      </div>
+
+      <h2 id="steps">业务权限：由流程负责，CMASTER 保证调用人可信</h2>
+      <p class="prose">MCP 识别调用的用户，判断这个流程是否开放给他；流程运行时由流程按具体场景检查权限。MCP 侧不做业务权限控制，只负责让流程拿到的「调用人」真实、不能被冒充。</p>
+      <div class="tw"><table class="t">
+        <thead><tr><th>谁</th><th>负责</th><th>不负责</th></tr></thead>
+        <tbody>
+          <tr><td>MCP 服务</td><td>认证（访问令牌）、授权范围、客户端管理</td><td>任何业务判断</td></tr>
+          <tr><td>治理服务</td><td>开放清单（流程是否开放给当前用户与客户端）、配额与急停、把调用人写入流程、审计</td><td>资源归属、用户能否操作某个应用</td></tr>
+          <tr><td>流程</td><td>按场景检查调用人能否做这次操作；环境开关；变更前置审批</td><td>—</td></tr>
+        </tbody>
+      </table></div>
+      <h3>调用人怎么传进流程：新增标准字段 <span class="cm-code">_cmaster</span></h3>
+      <p class="prose">现有流程没有专门获取操作用户的字段，<span class="cm-code">_cmaster</span> 作为唯一标准来源。流程用 <span class="cm-code">${workflow.input._cmaster.caller.userId}</span> 读取，子流程要显式传下去；缺失时拒绝。治理服务启动运行时写入保留入参 <span class="cm-code">_cmaster</span>。调用人只来自访问令牌；智能体入参里带 <span class="cm-code">_cmaster</span> 一律丢弃。IDE 与 OpenAPI 入口按同样格式写入，流程只读这一个来源。</p>
+      <div class="cm-codeblock"><div class="cm-codeblock__bar">流程输入 · 由治理服务写入</div><pre>{
+  <span class="attr">"_cmaster"</span>: {
+    <span class="attr">"v"</span>: 1,
+    <span class="attr">"caller"</span>: { <span class="attr">"userId"</span>: <span class="str">"u123"</span>, <span class="attr">"userName"</span>: <span class="str">"张三"</span>, <span class="attr">"orgId"</span>: <span class="str">"o45"</span> },
+    <span class="attr">"via"</span>: { <span class="attr">"channel"</span>: <span class="str">"mcp"</span>, <span class="attr">"clientName"</span>: <span class="str">"opencode"</span>, <span class="attr">"grantId"</span>: <span class="str">"…"</span> },
+    <span class="attr">"requestId"</span>: <span class="str">"…"</span>
+  }
+}</pre></div>
+      <h3>开放给 MCP 的流程要满足的条件</h3>
+      <div class="checks">
+        <div class="check"><span class="n">1</span><div><b>按场景检查权限，只读调用人</b><span class="d">权限检查只读 <span class="cm-code">_cmaster.caller</span>；不读普通入参里的「操作人」，也不允许入参覆盖调用人</span></div><span class="cm-badge cm-badge--failed"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg>冒充无效</span></div>
+        <div class="check"><span class="n">2</span><div><b>拒绝时说清原因</b><span class="d">如「张三 没有 订单系统 的重启权限」；<span class="cm-code">get_run</span> 原样返回给智能体</span></div><span class="cm-badge cm-badge--failed"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg>以原因失败</span></div>
+        <div class="check"><span class="n">3</span><div><b>环境开关与前置审批</b><span class="d">不允许的环境直接拒绝；变更类有前置审批（流程内的专用审批系统，与 MCP 无关）</span></div><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>流程内控制</span></div>
+        <div class="check"><span class="n">4</span><div><b>子流程拿到同一调用人</b><span class="d">父流程把 <span class="cm-code">_cmaster</span> 原样传给子流程</span></div><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>平台约定</span></div>
+      </div>
+      <div class="cm-callout cm-callout--warn"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div><b>残留风险</b>权限检查是否正确取决于每个流程，漏了检查的流程可以被借来越权。缓解：只开放评审过的流程（开放清单），审计记录每次调用的调用人与结果。需要更强保证时，可以启用设计文档附录 B 的领域调用代理，在 v1.5.0 评估。</div></div>
+
+      <h2 id="svc">服务间安全（分阶段）</h2>
+      <p class="prose">CMASTER 对外是 HTTPS，内部服务之间是 HTTP、默认内网互信。初版按此现状实现，签名后续补充。</p>
+      <div class="phase">
+        <div class="card is-now"><span class="cm-eyebrow" style="color: var(--cm-data);">初版 · v1.4.0</span><h4>沿用内网互信</h4><ul><li>客户端到 MCP 服务走 HTTPS</li><li>内部 HTTP，用户上下文放在请求头，只来自校验过的令牌</li><li>内部接口不对外；网关覆盖身份头</li><li>调用人只由治理服务写入；一次性交接码</li></ul></div>
+        <div class="card"><span class="cm-eyebrow">第二阶段 · v1.5.0 前</span><h4>服务请求签名</h4><ul><li>每个服务一对密钥，短期 JWT 绑定方法、路径、请求体</li><li>取代请求头里的明文身份</li><li>与现有服务间调用的整改一起推进</li></ul></div>
+        <div class="card"><span class="cm-eyebrow">第三阶段 · 视基础设施</span><h4>内部 HTTPS / mTLS</h4><ul><li>有内部 CA 或服务网格后启用</li><li>作为签名之外的第二道防线</li><li>接口与签名格式不变</li></ul></div>
+      </div>
+      <div class="cm-callout cm-callout--warn"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div><b>初版接受的风险</b>内网里能访问治理服务内部接口的人，或被攻破的内部服务，可以伪造用户请求头冒充他人。这与现有服务间调用的风险相同；能做网段限制时，只允许 MCP 服务访问 <span class="cm-code">/internal/mcp/*</span>。</div></div>
+
+      <h2 id="audit">审计</h2>
+      <p class="prose">MCP 协议本身不提供审计（协议里的 Logging 是给客户端看的调试消息，2026-07-28 版已弃用）。审计由两个服务写入现有 PG 实例的 <span class="cm-code">cmaster_audit</span>。</p>
+      <div class="grid g3">
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-database"/></svg>写什么</h4><ul><li>授权：签发、刷新、吊销、注册</li><li>每次 MCP 工具调用</li><li>开放清单判断、计划</li><li>启动的运行：调用人、流程、结束原因</li><li>急停与管理操作</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-lock"/></svg>防篡改</h4><ul><li>写入账号只有 INSERT，触发器拒绝改删</li><li>按月分区</li><li>每个写入方一条 SHA-256 哈希链</li><li>链头每小时外送 SIEM，每天比对</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-history"/></svg>写入方式</h4><ul><li>会产生影响的操作同步写，失败即拒绝</li><li>只读操作批量异步写</li><li>不写令牌、授权码、密码与敏感参数明文</li><li>至少保留 180 天</li></ul></div>
+      </div>
+
+      <h2 id="tools">MCP 工具</h2>
+      <p class="prose">少量通用工具加能力 ID，避免每个能力一个工具导致列表过长。</p>
+      <div class="tw"><table class="t">
+        <thead><tr><th>工具</th><th>级别</th><th>做什么</th></tr></thead>
+        <tbody>
+          <tr><td><span class="cm-code">search_capabilities</span></td><td>L0</td><td>检索当前用户可用的能力</td></tr>
+          <tr><td><span class="cm-code">describe_capability</span></td><td>L0</td><td>能力说明、入参出参、风险级别</td></tr>
+          <tr><td><span class="cm-code">plan_capability_run</span></td><td>按能力</td><td>校验入参与开放清单，返回可执行或拒绝；审批在流程内</td></tr>
+          <tr><td><span class="cm-code">apply_plan</span></td><td>按能力</td><td>执行计划，必须带幂等键</td></tr>
+          <tr><td><span class="cm-code">get_run</span>、<span class="cm-code">cancel_run</span></td><td>L0 / 同能力</td><td>查看运行状态与结果、取消运行</td></tr>
+          <tr><td><span class="cm-code">explain_workflow</span></td><td>L0</td><td>打码后的流程解释</td></tr>
+          <tr><td><span class="cm-code">draft_workflow</span></td><td>草稿空间</td><td>起草并保存草稿；不提供试运行（M2 之后）</td></tr>
+        </tbody>
+      </table></div>
+
+      <!-- ================= PART 3 ================= -->
+      <div class="part"><span class="cm-eyebrow">第三部分</span><b>落地</b></div>
+
+      <h2 id="teams">各方改造</h2>
+      <div class="grid g2">
+        <div class="card card--new"><h4><svg class="ic ic-ai" aria-hidden="true"><use href="#i-server"/></svg>CMASTER MCP 服务（新增）</h4><ul><li>MCP 端点 <span class="cm-code">/mcp</span>（首期 2025-11-25，Express）</li><li>本地工具兼容性矩阵、服务端平台接入包与参考客户端</li><li>授权服务器（<span class="cm-code">oidc-provider</span>）与授权确认页</li><li>授权数据与审计写入 PG</li><li>按用户吊销授权的接口（供清理机制调用）</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-workflow"/></svg>治理服务</h4><ul><li>内部接口 <span class="cm-code">/internal/mcp/*</span> 与管理员角色查询</li><li>开放清单配置与判断、能力目录、计划、运行上下文</li><li>启动运行时写入调用人 <span class="cm-code">_cmaster</span>（IDE、OpenAPI 同样写入）</li><li>审计写入</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-user"/></svg>认证服务 · 与服务端 M1 同期完成</h4><ul><li>交接入口、一次性交接码签发与兑换接口、回调白名单：6–9 人天</li><li>清理机制登记 MCP 服务为清理对象：0.5 人天</li><li>可选：强制重新登录、登录页提示、日志关联：3–5 人天</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-workflow"/></svg>首批流程（平台提供）</h4><ul><li>权限检查只读 <span class="cm-code">_cmaster.caller</span>，并传给子流程</li><li>环境开关与变更前置审批</li><li>核实现有流程读取操作人的字段名</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-network"/></svg>网关 · 只改配置</h4><ul><li>MCP 路由放行 AK/SK，透传 <span class="cm-code">Authorization</span></li><li>原样返回 <span class="cm-code">WWW-Authenticate</span>，支持流式与长超时</li><li><span class="cm-code">/internal/*</span> 不对外</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-database"/></svg>DBA · 现有 PG 实例</h4><ul><li>新建 <span class="cm-code">cmaster_mcp</span>、<span class="cm-code">cmaster_audit</span> 两个 schema 与独立账号</li><li>评估审计写入量对现有实例的影响</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-git-pull-request"/></svg>SDK（本仓库）</h4><ul><li>能力登记、开放清单管理页、授权管理</li><li>运行视图显示调用链与流程权限检查的失败原因</li><li>契约与演示站模拟实现；可以独立发版</li></ul></div>
+      </div>
+      <p class="figcap">MCP 服务、治理服务与 SDK 的工作量由各团队在开工时评估，本页不写未经评估的数字。</p>
+
+      <h2 id="milestones">里程碑（M0 已通过，其余为建议日期）</h2>
+      <div class="ms">
+        <div class="m"><span class="dot"></span><span class="date">2026-12-09</span><span class="what">M0 方案评审 · 已通过</span></div>
+        <div class="m is-next"><span class="dot"></span><span class="date">2027-01-08</span><span class="what">SDK 1.4.0-beta</span></div>
+        <div class="m"><span class="dot"></span><span class="date">2027-02-05</span><span class="what">服务端联调（TEST）· 认证服务同期</span></div>
+        <div class="m"><span class="dot"></span><span class="date">2027-03-11</span><span class="what">v1.4.0 正式</span></div>
+        <div class="m"><span class="dot"></span><span class="date">2027-04-22</span><span class="what">v1.5.0 放心上线 · 签名第二阶段</span></div>
+        <div class="m"><span class="dot"></span><span class="date">2027-06-03</span><span class="what">v1.6.0 持续好用</span></div>
+      </div>
+
+      <h2 id="decisions">决策记录</h2>
+      <div class="tw"><table class="t">
+        <thead><tr><th>事项</th><th>状态</th><th>结论</th></tr></thead>
+        <tbody>
+          <tr><td>首批能力与开放清单</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>通用运维基础变更类流程；开放清单在治理服务可配置</td></tr>
+          <tr><td>业务权限与操作用户字段</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>流程按场景检查；新增标准字段 <span class="cm-code">_cmaster</span>，三个入口统一写入</td></tr>
+          <tr><td>环境与审批</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>都在流程内；审批是业务场景内的专用审批系统，MCP 不涉及</td></tr>
+          <tr><td>首批调用方与协议</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>opencode、pi、DSH、mcporter；TS / Python SDK；首期 2025-11-25</td></tr>
+          <tr><td>客户端注册</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>服务端平台预注册；本地工具 CIMD 优先，DCR 开启（受限）</td></tr>
+          <tr><td>团队数字人</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>以负责人名义授权；首批试用负责人已有人选</td></tr>
+          <tr><td>认证服务、网关覆盖身份头、PG 实例、角色与组织</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>见设计文档第 15.1 节</td></tr>
+          <tr><td>网关路由、PG schema、CIMD 域名、技术验证、首批流程改造</td><td><span class="cm-badge cm-badge--running"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-clock"/></svg>M1 前就绪</span></td><td>见设计文档第 15.2 节</td></tr>
+          <tr><td>审计保留期、链头外送、服务签名、mTLS、领域调用代理、审批收件箱、新协议端点、关闭 DCR、企业托管授权</td><td><span class="cm-badge cm-badge--skipped"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-history"/></svg>后续改进</span></td><td>记录，不影响开工（第 15.3 节）</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </main>
+
+  <aside class="cm-docs__toc toc">
+    <b>文档信息</b>
+    <span>状态：已通过 M0 评审（2026-12-09）</span>
+    <span>依据：MCP 规范 2026-07-28；Conductor OSS v3.21.20</span>
+    <span>更新：2026-12-09</span>
+    <span style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--cm-border-subtle);"><a href="./v1.4.0-MCP能力开放与权限管控设计.md">阅读完整设计文档</a></span>
+    <span><a href="https://github.com/yiyisf/reactflow-ui/pull/87" target="_blank" rel="noreferrer">在 PR #87 里评论</a></span>
+  </aside>
+</div>
+
+<script>
+  // 深浅主题切换：data-mode 放在 <html> 上，tokens 与 components.css 都随之切换
+  (function () {
+    var btn = document.getElementById('theme-btn');
+    var label = btn.querySelector('span');
+    var icon = btn.querySelector('use');
+    function apply(mode) {
+      document.documentElement.setAttribute('data-mode', mode);
+      label.textContent = mode === 'dark' ? '切换浅色' : '切换深色';
+      icon.setAttribute('href', mode === 'dark' ? '#i-sun' : '#i-moon');
+    }
+    var fromUrl = new URLSearchParams(location.search).get('mode');
+    apply(fromUrl === 'light' ? 'light' : 'dark');
+    btn.addEventListener('click', function () {
+      apply(document.documentElement.getAttribute('data-mode') === 'dark' ? 'light' : 'dark');
+    });
+  })();
+</script>
+</body>
+</html>

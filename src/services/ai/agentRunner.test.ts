@@ -973,3 +973,73 @@ describe('A19: 失败重试分开保存展示文本与模型文本', () => {
         expect(useAiStore.getState().retryModelText).toBeNull();
     });
 });
+
+describe('会话记忆与回复篇幅', () => {
+    beforeEach(() => {
+        resetStores();
+    });
+
+    it('最终回复只保留最后一个有文字的步骤，工具调用前的过程说明不再拼进消息', async () => {
+        const { transport } = scriptedTransport([
+            [{ type: 'text', content: '我先读取一下当前工作流的状态。' }, { type: 'tool_call', id: 't1', name: 'get_workflow_state', args: {} }, { type: 'done' }],
+            [{ type: 'text', content: '流程有 0 个任务，可以直接开始搭建。' }, { type: 'done' }],
+        ]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+        await new AgentRunner(() => ({}), testStores).send('看看现在的流程');
+
+        const content = fromEnd(useAiStore.getState().messages)?.content ?? '';
+        expect(content).toBe('流程有 0 个任务，可以直接开始搭建。');
+    });
+
+    it('发给模型的扩展文本保存在消息上，之后每轮的历史都用它', async () => {
+        const { transport, seenRequests } = scriptedTransport([[{ type: 'text', content: 'ok' }, { type: 'done' }]]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+        const runner = new AgentRunner(() => ({}), testStores);
+        const modelText = formatPlanForModel({ title: '串行改并行', steps: [{ step: 1, action: '把 a 和 b 放进 FORK_JOIN' }] });
+        await runner.send('执行方案：串行改并行', { modelText });
+        await runner.send('再加一个通知');
+
+        const history = seenRequests[1].messages.filter(m => m.role !== 'system');
+        expect(history[0].content).toContain('把 a 和 b 放进 FORK_JOIN');
+    });
+
+    it('澄清卡片的问题随助手消息保存，用户直接打字回答时模型仍知道问过什么', async () => {
+        const { transport, seenRequests } = scriptedTransport([
+            [{ type: 'tool_call', id: 't1', name: 'ask_clarification', args: { question: '审批几级？', options: [{ id: '1', label: '一级' }, { id: '2', label: '两级' }] } }, { type: 'done' }],
+            [{ type: 'text', content: 'ok' }, { type: 'done' }],
+        ]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+        const runner = new AgentRunner(() => ({}), testStores);
+        await runner.send('帮我做个审批流程');
+        useAiStore.getState().clearClarification();
+        await runner.send('三级');
+
+        const assistantTurn = seenRequests[1].messages.find(m => m.role === 'assistant');
+        expect(assistantTurn?.content).toContain('审批几级？');
+        expect(assistantTurn?.content).toContain('一级 / 两级');
+    });
+
+    it('会话记忆注入系统提示词；对话超出预算时早期请求折叠成摘要而不是直接丢弃', async () => {
+        const { transport, seenRequests } = scriptedTransport([[{ type: 'text', content: 'ok' }, { type: 'done' }]]);
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+        const runner = new AgentRunner(() => ({ historyTokenBudget: 300 }), testStores);
+        await runner.send(`最初需求：创建订单审批流程${'，细节'.repeat(30)}`);
+        for (let i = 0; i < 12; i++) await runner.send(`第 ${i} 次调整${'，说明'.repeat(20)}`);
+        useAiStore.getState().addSessionNote('用户拒绝了变更方案（删除 1 个任务（notify）），不要原样再提');
+        await runner.send('继续');
+
+        const system = fromEnd(seenRequests)!.messages[0].content;
+        expect(system).toContain('## 会话记忆');
+        expect(system).toContain('用户拒绝了变更方案');
+        expect(system).toContain('最初需求：最初需求：创建订单审批流程');
+        const history = fromEnd(seenRequests)!.messages.filter(m => m.role !== 'system');
+        expect(history.some(m => m.content.includes('创建订单审批流程'))).toBe(false);
+        expect(history[0].role).toBe('user');
+    });
+
+    it('清空对话时会话记忆一并清空', () => {
+        useAiStore.getState().addSessionNote('某个决策');
+        useAiStore.getState().clearMessages();
+        expect(useAiStore.getState().sessionNotes).toEqual([]);
+    });
+});

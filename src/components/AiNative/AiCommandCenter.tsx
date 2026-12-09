@@ -379,15 +379,18 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
         const plan = aiStore.getState().pendingPlan;
         if (!plan) return;
         clearPlan();
+        aiStore.getState().addSessionNote(`用户确认执行计划「${plan.title}」`);
         onAiEvent?.({ type: 'plan:executed', timestamp: Date.now() });
         // The plan's steps live only in the PlanCard, not in the chat history — send them along.
         runner.send(`执行方案：${plan.title}`, { modelText: formatPlanForModel(plan) });
     }, [clearPlan, runner, onAiEvent]);
 
     const handleCancelPlan = useCallback(() => {
+        const plan = aiStore.getState().pendingPlan;
+        if (plan) aiStore.getState().addSessionNote(`用户取消了计划「${plan.title}」，不要原样再提`);
         clearPlan();
         onAiEvent?.({ type: 'plan:cancelled', timestamp: Date.now() });
-    }, [clearPlan, onAiEvent]);
+    }, [clearPlan, onAiEvent, aiStore]);
 
     // M4.1: close the loop on a dispatched repair action — poll the (already-provided)
     // onPollExecution until a terminal status is reached and report the outcome back
@@ -467,6 +470,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                 break;
             }
         }
+        aiStore.getState().addSessionNote(`用户执行了修复操作：${action.label}`);
         onAiEvent?.({ type: 'repair:executed', timestamp: Date.now(), repairActionType: action.type });
         clearRepair();
     }, [executionActions, clearRepair, onAiEvent, pollRepairOutcome, canEditForRepair, aiStore, runner]);
@@ -496,6 +500,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
     const handleClarificationSelect = useCallback((option: ClarificationOption) => {
         const clarification = aiStore.getState().pendingClarification;
         clearClarification();
+        if (clarification) aiStore.getState().addSessionNote(`关于「${clarification.question}」，用户选择了「${option.label}」`);
         // Send the question along with the answer — the label alone means nothing to the model.
         runner.send(option.label, clarification ? { modelText: formatClarificationAnswer(clarification, option) } : {});
     }, [clearClarification, runner, aiStore]);
@@ -513,13 +518,15 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
 
     const handleModifyWorkflow = useCallback((workflowName: string) => {
         clearRecommendation();
+        aiStore.getState().addSessionNote(`用户选择以流程库中的「${workflowName}」为基础修改`);
         runner.send(`以「${workflowName}」为基础，按照我的需求修改`);
-    }, [clearRecommendation, runner]);
+    }, [clearRecommendation, runner, aiStore]);
 
     const handleCreateNew = useCallback(() => {
         clearRecommendation();
+        aiStore.getState().addSessionNote('用户不使用流程库中的推荐，要求从头创建');
         runner.send('不使用现有工作流，从头创建新工作流');
-    }, [clearRecommendation, runner]);
+    }, [clearRecommendation, runner, aiStore]);
 
     // Error-node chips: when selected task has validation errors, surface fix chip
     const selectedTaskErrors = selectedTask

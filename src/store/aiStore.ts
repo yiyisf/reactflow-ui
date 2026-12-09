@@ -16,6 +16,7 @@ import type { WorkflowDef } from '../types/conductor';
 import type { DiffSummary } from '../services/ai/toolExecutor';
 import type { SynthesisPhase, VerificationSummary } from '../services/ai/workflowSynthesizer';
 import type { WorkflowLevel } from '../types/workflowLibrary';
+import { appendSessionNote, type SessionNote } from '../services/ai/conversationMemory';
 import useWorkflowStore from './workflowStore';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -28,6 +29,10 @@ export interface AiChatMessage {
     proposalId?: string;
     /** A23：本轮的拦截与警告记录（如「已拒绝调用 …」），本轮结束后仍可查看 */
     notices?: string[];
+    /** 发给模型的文本（与展示文本不同时才有值）：之后每轮的历史都用它，计划步骤、澄清原问题不会丢 */
+    modelContent?: string;
+    /** 只给模型看的补充：本轮展示给用户的卡片内容（澄清问题、计划、推荐、修复诊断） */
+    memo?: string;
     timestamp: number;
 }
 
@@ -189,6 +194,8 @@ interface AiState {
      * 避免可续跑的断点被静默丢弃。
      */
     pendingSend: { text: string; modelText?: string } | null;
+    /** 会话记忆：已确定的决策（应用 / 拒绝方案、澄清答复等），历史压缩时不丢，每轮注入系统提示词 */
+    sessionNotes: SessionNote[];
 }
 
 export interface TimelineEntry {
@@ -203,6 +210,10 @@ interface AiActions {
     updateMessage: (id: string, content: string) => void;
     /** A23：把本轮的警告记录追加到消息上（去重，断点续跑时累加） */
     appendMessageNotices: (id: string, notices: string[]) => void;
+    /** 设置只给模型看的卡片摘要 */
+    setMessageMemo: (id: string, memo: string) => void;
+    /** 追加一条会话记忆（去重，最多保留 MAX_SESSION_NOTES 条） */
+    addSessionNote: (text: string) => void;
     setStreaming: (isStreaming: boolean) => void;
     setStreamingText: (text: string) => void;
     appendStreamingText: (delta: string) => void;
@@ -239,6 +250,7 @@ interface AiActions {
         messages: AiChatMessage[],
         pendingProposal: ProposedChange | null,
         durableCheckpoint?: DurableSessionCheckpoint | null,
+        sessionNotes?: SessionNote[] | null,
     ) => void;
     setToolStatus: (status: string) => void;
     /** 设置重试内容；modelText 是发给模型的文本（与展示文本不同时传） */
@@ -293,6 +305,7 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
             workingDraft: null,
             durableCheckpoint: null,
             pendingSend: null,
+            sessionNotes: [],
             metrics: {
                 totalProposals: 0,
                 acceptedProposals: 0,
@@ -328,6 +341,12 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
                 }));
             },
 
+            setMessageMemo: (id, memo) => set(s => ({
+                messages: s.messages.map(m => m.id === id ? { ...m, memo } : m),
+            })),
+
+            addSessionNote: (text) => set(s => ({ sessionNotes: appendSessionNote(s.sessionNotes, text) })),
+
             setStreaming: (isStreaming) => set({ isStreaming }),
             setStreamingText: (text) => set({ streamingText: text }),
             appendStreamingText: (delta) => set(s => ({ streamingText: s.streamingText + delta })),
@@ -351,6 +370,7 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
                 workingDraft: null,
                 durableCheckpoint: null,
                 pendingSend: null,
+                sessionNotes: [],
             }),
 
             setChatPanelOpen: (open) => set({ chatPanelOpen: open }),
@@ -458,7 +478,8 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
             clearCheckpoint: () => set({ durableCheckpoint: null, synthesisPhase: 'idle', workingDraft: null, pendingSend: null }),
             setPendingSend: (pending) => set({ pendingSend: pending }),
 
-            hydrateFromDraft: (messages, pendingProposal, durableCheckpoint) => set({
+            hydrateFromDraft: (messages, pendingProposal, durableCheckpoint, sessionNotes) => set({
+                sessionNotes: Array.isArray(sessionNotes) ? sessionNotes : [],
                 messages: messages.length > 0 ? messages : [WELCOME_MESSAGE],
                 pendingProposal,
                 // A checkpoint saved mid-run ("running") was interrupted by the reload — nothing is

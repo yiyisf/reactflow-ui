@@ -16,7 +16,7 @@ import { DecisionBranchCard } from './DecisionBranchCard';
 import { ForkJoinCard } from './ForkJoinCard';
 import { LoopDoWhileCard } from './LoopDoWhileCard';
 import { RunStoryTimeline } from './RunStoryTimeline';
-import { executeLocalSandboxDryRunAsync } from '../../utils/localSandboxEngine';
+import { executeLocalSandboxDryRunAsync, type SandboxCmasterOptions } from '../../utils/localSandboxEngine';
 import { validateWorkflow } from '../../utils/validator';
 import type { LibraryCatalog } from '../../library/catalog';
 import { applyUpgradeToValues, collectReferencedOutputKeys } from '../../library/diff';
@@ -69,6 +69,8 @@ export interface StepFlowEditorProps {
   onRedo?: () => void;
   /** 工作流校验结果（按任务引用名显示在卡片上）；不传时按当前定义自动计算 */
   validationResults?: ValidationResults;
+  /** 试跑时模拟的操作用户（v1.4.0 `_cmaster`）；不传时用「沙箱模拟用户」 */
+  sandboxCaller?: SandboxCmasterOptions | null;
 }
 
 /** 内置撤销历史的最大条数 */
@@ -95,6 +97,7 @@ const CONTROL_LABEL: Record<string, { text: string; color: string }> = {
 export const StepFlowEditor: React.FC<StepFlowEditorProps> = ({
   workflowDef,
   onChange,
+  sandboxCaller,
   registry = defaultActionRegistry,
   readOnly = false,
   workflowExecution,
@@ -294,7 +297,10 @@ export const StepFlowEditor: React.FC<StepFlowEditorProps> = ({
       collectMocks(steps);
 
       const snapshot = JSON.stringify(workflowDef ?? null);
-      const instance = await executeLocalSandboxDryRunAsync(workflowDef, { taskMocks });
+      const instance = await executeLocalSandboxDryRunAsync(workflowDef, {
+        taskMocks,
+        cmaster: sandboxCaller ?? undefined,
+      });
       setLastSimInstance(instance);
       setActiveTab('story');
 

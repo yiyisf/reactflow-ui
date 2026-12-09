@@ -80,6 +80,13 @@ export const BASE_SYSTEM_PROMPT = `你是 Netflix Conductor 工作流建模专�
 - DO_WHILE 需要 \`loopCondition\` 和 \`loopOver\` 数组
 - HTTP 任务必须配置 \`inputParameters.http_request\`（含 \`uri\` 和 \`method\`），建议设置 \`timeoutSeconds\` 和 \`retryCount\`
 
+## 操作用户（\`_cmaster\`）
+- 流程启动时，CMASTER 治理服务会把操作用户写入保留字段 \`_cmaster\`。需要按操作用户检查权限、记录操作人时，读取 \`\${workflow.input._cmaster.caller.userId}\`（还有 \`userName\`、\`orgId\`、\`orgName\`，发起入口 \`\${workflow.input._cmaster.via.channel}\`）
+- 不要把 \`_cmaster\` 写进工作流 \`inputParameters\`、\`inputTemplate\` 或 \`inputSchema\`：它是保留字段，声明了会被判为错误
+- SUB_WORKFLOW 任务要把操作用户传下去：在它的 \`inputParameters\` 里加 \`"_cmaster": "\${workflow.input._cmaster}"\`
+- \`_cmaster.untrusted\` 是平台自报、未经核实的信息，只能展示或记录，不能用于权限或分支判断
+- 权限检查放在流程开头，不通过时用 \`TERMINATE\`（\`terminationStatus: "FAILED"\`）以写明原因的方式结束，例如「张三 没有 订单系统 的重启权限」
+
 ## 业务流程图（Mermaid）
 当用户要求展示流程图、可视化或 Mermaid 图时：
 - 必须基于 system prompt 注入的"画布工作流完整 JSON"，不凭记忆生成

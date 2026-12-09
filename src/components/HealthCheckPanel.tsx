@@ -1,7 +1,9 @@
 import useWorkflowStore from '../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
 import { TaskDef } from '../types/conductor';
-import { CircleCheck, Stethoscope, X } from 'lucide-react';
+import type { ValidationItem } from '../types/workflow';
+import { CMASTER_RESERVED_INPUT } from '../cmaster/types';
+import { CircleCheck, Stethoscope, Wrench, X } from 'lucide-react';
 
 interface HealthCheckPanelProps {
     isOpen: boolean;
@@ -14,10 +16,12 @@ interface HealthCheckPanelProps {
  * 工作流健康检查面板 - 展示错误和警告列表
  */
 const HealthCheckPanel = ({ isOpen, onClose, theme = 'dark', onTaskSelect }: HealthCheckPanelProps) => {
-    const { validationResults, setSelectedTask, taskMap } = useWorkflowStore(useShallow((s) => ({
+    const { validationResults, setSelectedTask, taskMap, updateTask, mode } = useWorkflowStore(useShallow((s) => ({
             validationResults: s.validationResults,
             setSelectedTask: s.setSelectedTask,
             taskMap: s.taskMap,
+            updateTask: s.updateTask,
+            mode: s.mode,
         })));
     const { errors, warnings } = validationResults || { isValid: true, errors: [], warnings: [] };
 
@@ -33,6 +37,20 @@ const HealthCheckPanel = ({ isOpen, onClose, theme = 'dark', onTaskSelect }: Hea
             }
         }
     };
+
+    /** 执行校验条目给出的快速修复（只在编辑模式下提供） */
+    const applyFix = (item: ValidationItem) => {
+        if (!item.fix) return;
+        if (item.fix.kind === 'pass_cmaster') {
+            const task = taskMap[item.ref];
+            if (!task) return;
+            updateTask(item.ref, 'inputParameters', {
+                ...(task.inputParameters || {}),
+                [CMASTER_RESERVED_INPUT]: '${workflow.input._cmaster}',
+            });
+        }
+    };
+    const canFix = mode === 'edit';
 
     const bgColor = 'var(--glass-surface)';
     const textColor = 'var(--text-primary)';
@@ -141,6 +159,29 @@ const HealthCheckPanel = ({ isOpen, onClose, theme = 'dark', onTaskSelect }: Hea
                                     WARNING {warn.ref !== 'UNKNOWN' && `[${warn.ref}]`}
                                 </div>
                                 <div style={{ fontSize: '13px', color: textColor }}>{warn.message}</div>
+                                {warn.fix && canFix && (
+                                    <button
+                                        type="button"
+                                        onClick={(e) => { e.stopPropagation(); applyFix(warn); }}
+                                        onKeyDown={(e) => e.stopPropagation()}
+                                        style={{
+                                            marginTop: '8px',
+                                            padding: '4px 10px',
+                                            fontSize: '12px',
+                                            borderRadius: 'var(--cm-radius-sm)',
+                                            border: '1px solid var(--cm-border-default)',
+                                            background: 'var(--cm-surface-2)',
+                                            color: 'var(--cm-text-primary)',
+                                            cursor: 'pointer',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '6px',
+                                        }}
+                                    >
+                                        <Wrench size={14} strokeWidth={1.75} aria-hidden="true" />
+                                        {warn.fix.label}
+                                    </button>
+                                )}
                             </div>
                         ))}
                     </>

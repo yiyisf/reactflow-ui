@@ -35,6 +35,9 @@ const QUICK_SNIPPETS = [
     { label: '工作流 ID', value: '${workflow.workflowId}', desc: '当前工作流实例 ID' },
     { label: '关联 ID', value: '${workflow.correlationId}', desc: '工作流关联 ID' },
     { label: '工作流状态', value: '${workflow.status}', desc: '当前工作流状态' },
+    { label: '操作用户 ID', value: '${workflow.input._cmaster.caller.userId}', desc: '由 CMASTER 写入的已认证用户，用于权限检查' },
+    { label: '操作用户所在组织', value: '${workflow.input._cmaster.caller.orgId}', desc: '由 CMASTER 写入的组织 ID' },
+    { label: '发起入口', value: '${workflow.input._cmaster.via.channel}', desc: 'mcp / ide / openapi' },
 ];
 
 /** FORK_JOIN_DYNAMIC 简化模式字段：Conductor ForkJoinDynamicTaskMapper 从 inputParameters 读取，兼容旧版顶层值 */

@@ -99,6 +99,16 @@ export function useOnboardingController(opts: OnboardingControllerOptions): Onbo
     promotionsRef.current = {};
   }, [provider]);
 
+  // X5（v1.4.0）：沙箱默认用宿主提供的当前用户作为模拟操作用户；用户在沙箱配置里改过的不覆盖
+  const ctxUserId = data.context?.user?.id;
+  const ctxUserName = data.context?.user?.name;
+  useEffect(() => {
+    if (!ctxUserId || !ctxUserName) return;
+    const store = useWorkflowStore.getState();
+    if (store.sandboxCaller) return;
+    store.setSandboxCaller({ caller: { userId: ctxUserId, userName: ctxUserName } });
+  }, [ctxUserId, ctxUserName]);
+
   const enabled = !!provider && !disabled;
   // P2: the skeleton's ownerEmail comes from the host option, else from the onboarding context user
   const effectiveOwnerEmail = ownerEmail ?? data.context?.user?.email;

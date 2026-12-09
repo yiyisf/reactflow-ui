@@ -8,6 +8,7 @@
 import { WorkflowDef, TaskDef, parseWorkflowInputParams } from '../../types/conductor';
 import { TaskExecutionData } from '../../types/workflow';
 import { schemaRegistry } from '../ai/schemaRegistry';
+import { CMASTER_FIELDS, cmasterExpr } from '../../cmaster/fields';
 
 export type ValueType = 'string' | 'number' | 'boolean' | 'object' | 'array' | 'any';
 
@@ -512,6 +513,19 @@ export function getCompletionItems(
             sourceRef: 'workflow',
             sourceLabel: '系统元数据',
             description: sys.desc,
+        });
+    }
+
+    // 4. 操作用户（v1.4.0 `_cmaster`，由治理服务写入，不在输入参数里声明）
+    for (const f of CMASTER_FIELDS) {
+        items.push({
+            label: `workflow.input.${f.path}`,
+            value: cmasterExpr(f.path),
+            category: 'system',
+            valueType: f.valueType,
+            sourceRef: 'workflow.input._cmaster',
+            sourceLabel: f.trusted ? '操作用户（由 CMASTER 写入）' : '平台自报（未核实）',
+            description: `${f.label}：${f.description}`,
         });
     }
 

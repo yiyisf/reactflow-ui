@@ -5,6 +5,8 @@ import type { WorkflowDef, WorkflowInstance } from '../../types/conductor';
 import { coerceRunInputs } from './runInputs';
 import useWorkflowStore from '../../store/workflowStore';
 import UnsavedRunNotice from '../UnsavedRunNotice';
+import { CMASTER_RESERVED_INPUT } from '../../cmaster/types';
+import { stripReservedInput } from '../../cmaster/context';
 
 interface WorkflowRunCardProps {
     workflowDef: WorkflowDef;
@@ -47,7 +49,9 @@ const WorkflowRunCard: React.FC<WorkflowRunCardProps> = ({
     onPollExecution,
     onClose,
 }) => {
-    const inputParams = parseWorkflowInputParams(workflowDef.inputParameters as any, workflowDef);
+    // X2：`_cmaster` 由治理服务写入，表单里不出现
+    const inputParams = parseWorkflowInputParams(workflowDef.inputParameters as any, workflowDef)
+        .filter(p => p.name !== CMASTER_RESERVED_INPUT);
     const [phase, setPhase] = useState<Phase>('form');
     const [paramValues, setParamValues] = useState<Record<string, string>>(() =>
         Object.fromEntries(inputParams.map(p => [p.name, '']))
@@ -110,7 +114,7 @@ const WorkflowRunCard: React.FC<WorkflowRunCardProps> = ({
         setPhase('running');
         setExecStatus('');
         try {
-            const { workflowId } = await onTriggerExecution(workflowDef.name, workflowDef.version ?? 1, input);
+            const { workflowId } = await onTriggerExecution(workflowDef.name, workflowDef.version ?? 1, stripReservedInput(input).input);
             if (cancelledRef.current) return;
             setExecutionId(workflowId);
             await startPolling(workflowId);

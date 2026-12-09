@@ -418,13 +418,17 @@ export function normalizeWorkflowDef(def: WorkflowDef, options: NormalizeOptions
     const existingInputs = new Set<string>(
         rawInputs.map(p => (typeof p === 'string' ? p : p.name)).filter(Boolean),
     );
+    // v1.4.0：`_cmaster` 由治理服务写入，不能声明为输入参数（X1）；AI 误加时直接去掉并说明
+    if (existingInputs.delete('_cmaster')) {
+        autoFixed.push('去掉了输入参数 _cmaster：操作用户由治理服务在启动时写入，流程直接读取 ${workflow.input._cmaster.caller.userId}');
+    }
     const allTasks = collectAllTasksInOrder(tasks);
     for (const t of allTasks) {
         const exprs = extractExpressions(t.inputParameters);
         for (const expr of exprs) {
             if (expr.startsWith('workflow.input.')) {
                 const topKey = expr.slice('workflow.input.'.length).split('.')[0];
-                if (topKey && !existingInputs.has(topKey)) {
+                if (topKey && topKey !== '_cmaster' && !existingInputs.has(topKey)) {
                     existingInputs.add(topKey);
                 }
             }

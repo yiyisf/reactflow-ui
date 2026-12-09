@@ -943,6 +943,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
                             libraryCatalog={libraryProvider ? libraryCatalog : undefined}
                             onStepAdded={handleStepAdded}
                             onSandboxRun={handleSandboxRun}
+                            sandboxCaller={workflowStore.sandboxCaller}
                             readOnly={!!aiStore.pendingProposal}
                             onChange={(newDef) => workflowStore.setWorkflowDefOnly(newDef)}
                             onAskAi={(step) => {

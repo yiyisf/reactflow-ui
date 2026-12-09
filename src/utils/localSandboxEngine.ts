@@ -16,6 +16,8 @@ import {
   type ScriptEvaluator,
   type ScriptResult,
 } from './sandbox/scriptRunner';
+import { analyzeCmasterUsage } from '../cmaster/analyze';
+import { CMASTER_CONTEXT_VERSION, CMASTER_RESERVED_INPUT, type CmasterCaller, type CmasterContext } from '../cmaster/types';
 
 /**
  * In-browser sandbox for Conductor workflows.
@@ -56,6 +58,44 @@ export interface SandboxDryRunOptions {
    * loop conditions, so there it is the number of iterations run (default 2, as before).
    */
   maxLoopIterations?: number;
+  /**
+   * v1.4.0：模拟的操作用户。流程读取了 `_cmaster` 时，沙箱像治理服务一样写入 `_cmaster`（标 `simulated: true`）；
+   * 不传时用「沙箱模拟用户」，传 null 表示不注入。模拟输入里手填的 `_cmaster` 一律被替换，与生产行为一致。
+   */
+  cmaster?: SandboxCmasterOptions | null;
+}
+
+/** 沙箱里模拟的操作用户 */
+export interface SandboxCmasterOptions {
+  caller: CmasterCaller;
+  /** 模拟团队数字人（共享客户端）调用 */
+  shared?: boolean;
+  /** 模拟经 MCP 调用时的客户端名称；不填时按「在 IDE 中运行」模拟 */
+  clientName?: string;
+  /** 平台自报的请求人（只在模拟团队数字人时有意义） */
+  untrustedRequester?: string;
+}
+
+/** 没有配置模拟操作用户时使用 */
+export const DEFAULT_SANDBOX_CALLER: CmasterCaller = { userId: 'sandbox-user', userName: '沙箱模拟用户' };
+
+/** 构造沙箱注入的 `_cmaster` */
+export function buildSandboxCmaster(opts: SandboxCmasterOptions | undefined): CmasterContext {
+  const caller = opts?.caller && opts.caller.userId && opts.caller.userName ? opts.caller : DEFAULT_SANDBOX_CALLER;
+  const viaMcp = !!(opts?.clientName || opts?.shared);
+  return {
+    v: CMASTER_CONTEXT_VERSION,
+    caller: { ...caller },
+    via: {
+      channel: viaMcp ? 'mcp' : 'ide',
+      ...(opts?.clientName ? { clientName: opts.clientName } : {}),
+      ...(opts?.shared ? { shared: true } : {}),
+    },
+    untrusted: { requester: opts?.shared && opts.untrustedRequester ? opts.untrustedRequester : null, conversationId: null },
+    requestId: 'sandbox',
+    startedAt: new Date().toISOString(),
+    simulated: true,
+  };
 }
 
 export interface SandboxAsyncOptions extends SandboxDryRunOptions {
@@ -795,7 +835,8 @@ export function buildDefaultWorkflowMockInput(workflowDef: WorkflowDef): Record<
     let match: RegExpExecArray | null;
     while ((match = regex.exec(rawJson)) !== null) {
       const field = match[1];
-      if (field && !(field in input)) {
+      // `_cmaster` 由沙箱按「模拟操作用户」单独注入，不生成占位值
+      if (field && field !== CMASTER_RESERVED_INPUT && !(field in input)) {
         input[field] = `mock_${field}`;
       }
     }
@@ -809,10 +850,15 @@ export function buildDefaultWorkflowMockInput(workflowDef: WorkflowDef): Record<
 function createContext(workflowDef: WorkflowDef, options: SandboxDryRunOptions, canRunScripts: boolean) {
   const baseStartTime = Date.now() - 2000;
   // S13: like Conductor at start, inputTemplate fills inputs the caller did not give; variables start from the definition
-  const workflowInput = {
+  const workflowInput: Record<string, unknown> = {
     ...structuredClone(workflowDef.inputTemplate ?? {}),
     ...(options.workflowInput || buildDefaultWorkflowMockInput(workflowDef)),
   };
+  // v1.4.0：`_cmaster` 只能由治理服务（沙箱里是模拟）写入，手填的值一律替换
+  delete workflowInput[CMASTER_RESERVED_INPUT];
+  if (options.cmaster !== null && analyzeCmasterUsage(workflowDef).readsCmaster) {
+    workflowInput[CMASTER_RESERVED_INPUT] = buildSandboxCmaster(options.cmaster);
+  }
   const ctx: SandboxRuntimeContext = {
     workflowInput,
     variables: structuredClone(workflowDef.variables ?? {}),

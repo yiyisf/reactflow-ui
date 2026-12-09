@@ -15,6 +15,8 @@ import type { TaskDef } from '../types/conductor';
 import { ClipboardList, Compass, Eraser, FlaskConical, RefreshCw, RotateCcw, Shuffle, TriangleAlert, X, Zap } from 'lucide-react';
 import { getSwitchRoutingHint, type SwitchRoutingHint } from '../utils/sandbox/switchHints';
 import { getStatusMeta } from '../utils/statusMeta';
+import { analyzeCmasterUsage } from '../cmaster/analyze';
+import { SandboxCallerSection, callerFromDraft, draftFromCaller, type SandboxCallerDraft } from './SandboxCallerSection';
 
 interface SandboxConfigModalProps {
     isOpen: boolean;
@@ -40,12 +42,27 @@ const DEFAULT_DRAFT: TaskDraftMock = {
 };
 
 export const SandboxConfigModal: React.FC<SandboxConfigModalProps> = ({ isOpen, onClose }) => {
-    const { workflowDef, theme, themeColor, runLocalSandboxDryRun } = useWorkflowStore(useShallow((s) => ({
+    const { workflowDef, theme, themeColor, runLocalSandboxDryRun, sandboxCaller, setSandboxCaller } = useWorkflowStore(useShallow((s) => ({
             workflowDef: s.workflowDef,
             theme: s.theme,
             themeColor: s.themeColor,
             runLocalSandboxDryRun: s.runLocalSandboxDryRun,
+            sandboxCaller: s.sandboxCaller,
+            setSandboxCaller: s.setSandboxCaller,
         })));
+    // X5（v1.4.0）：流程读取了 `_cmaster` 时，配置模拟操作用户
+    const usesCmaster = useMemo(() => analyzeCmasterUsage(workflowDef).readsCmaster, [workflowDef]);
+    const [callerDraft, setCallerDraft] = useState<SandboxCallerDraft>(() => draftFromCaller(sandboxCaller));
+    const [callerError, setCallerError] = useState<string | null>(null);
+    // 每次打开弹窗时从 store 重新取值（渲染期间按 isOpen 的变化调整状态，不用 effect）
+    const [wasOpen, setWasOpen] = useState(isOpen);
+    if (isOpen !== wasOpen) {
+        setWasOpen(isOpen);
+        if (isOpen) {
+            setCallerDraft(draftFromCaller(sandboxCaller));
+            setCallerError(null);
+        }
+    }
 
     const [activeTab, setActiveTab] = useState<'input' | 'tasks' | 'engine'>('input');
     const [inputJsonText, setInputJsonText] = useState('');
@@ -156,6 +173,16 @@ export const SandboxConfigModal: React.FC<SandboxConfigModalProps> = ({ isOpen, 
     };
 
     const handleRunWithMocks = () => {
+        if (usesCmaster) {
+            const r = callerFromDraft(callerDraft);
+            if ('error' in r) {
+                setCallerError(r.error);
+                setActiveTab('input');
+                return;
+            }
+            setCallerError(null);
+            setSandboxCaller(r.value);
+        }
         let parsedInput: Record<string, any> = {};
         try {
             parsedInput = inputJsonText.trim() ? JSON.parse(inputJsonText) : {};
@@ -363,6 +390,10 @@ export const SandboxConfigModal: React.FC<SandboxConfigModalProps> = ({ isOpen, 
                                 overflowY: 'auto',
                             }}
                         >
+                            {usesCmaster && (
+                                <SandboxCallerSection draft={callerDraft} onChange={setCallerDraft} error={callerError} />
+                            )}
+
                             {/* Quick Switch Branch Helper Bar */}
                             {switchInputHints.length > 0 && (
                                 <div

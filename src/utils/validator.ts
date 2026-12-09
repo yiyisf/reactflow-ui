@@ -3,6 +3,7 @@ import { WorkflowDef, TaskDef } from '../types/conductor';
 import { ValidationItem, ValidationResults } from '../types/workflow';
 import { ruleEngine } from '../services/ai/ruleEngine';
 import { buildDataFlowGraph } from '../services/wlsp/workflowLsp';
+import { analyzeCmasterUsage } from '../cmaster/analyze';
 
 interface ValidationContext {
     taskRefs: Set<string>;
@@ -192,6 +193,33 @@ export const validateWorkflow = (workflowDef: WorkflowDef | null): ValidationRes
             message: `任务 "${d.taskRef}" 的表达式 ${d.expression} 引用了不存在的任务：请改成已有任务的引用名，或先添加该任务`,
         });
     });
+
+    // 2c. 操作用户标准字段 `_cmaster`（v1.4.0，设计 6.2）
+    const cmaster = analyzeCmasterUsage(workflowDef);
+    if (cmaster.declaresReservedInput) {
+        errors.push({
+            type: 'GLOBAL',
+            ref: 'GLOBAL',
+            message: '`_cmaster` 是保留字段，由治理服务在启动时写入操作用户，请删除这个输入参数（含默认值与参数说明里的同名项）',
+        });
+    }
+    if (cmaster.readsCmaster) {
+        for (const ref of cmaster.subWorkflowsMissingCmaster) {
+            warnings.push({
+                type: 'TASK',
+                ref,
+                message: `子流程 "${ref}" 没有传入 _cmaster，子流程拿不到操作用户：在它的输入参数里加上 "_cmaster": "\${workflow.input._cmaster}"`,
+                fix: { kind: 'pass_cmaster', label: '传入 _cmaster' },
+            });
+        }
+    }
+    for (const ref of cmaster.untrustedInConditions) {
+        warnings.push({
+            type: 'TASK',
+            ref,
+            message: `任务 "${ref}" 用 _cmaster.untrusted 做判断：这是平台自报、未经核实的信息，不能用于权限或分支判断，请改用 _cmaster.caller`,
+        });
+    }
 
     // 3. 结构性校验 (环路检测)
     // A22：有重复引用名时依赖图按名字合并了不同任务，会算出不存在的「环路」；此时只报重复引用名

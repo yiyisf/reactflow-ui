@@ -350,9 +350,10 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
         // catalogSnapshot.revision：目录加载完成 / 变化后重建
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [actions, importedActions, libraryProvider, libraryCatalog, catalogSnapshot.revision]);
-    const { setWorkflow, setWorkflowDefOnly, refreshGraph, graphStale, setTheme, setThemeColor, setLayoutDirection, setNodesLocked, selectedTask, setSelectedTask, edgeType, importExecutionJSON, setMode, setViewMode, isDetailPanelOpen, setIsDetailPanelOpen, selectTaskAction, workflowDef: storeWorkflowDef, isSimRunning, startSimulation, stopSimulation, mode, setShowRunPanel, showAnalysisPanel, setShowAnalysisPanel, executionData, workflowInstance } = useWorkflowStore(useShallow((s) => ({
+    const { setWorkflow, setWorkflowDefOnly, refreshGraph, graphStale, setTheme, setThemeColor, setLayoutDirection, setNodesLocked, selectedTask, setSelectedTask, edgeType, importExecutionJSON, setMode, setViewMode, isDetailPanelOpen, setIsDetailPanelOpen, selectTaskAction, workflowDef: storeWorkflowDef, isSimRunning, startSimulation, stopSimulation, mode, setShowRunPanel, showAnalysisPanel, setShowAnalysisPanel, executionData, workflowInstance, sandboxCaller } = useWorkflowStore(useShallow((s) => ({
             setWorkflow: s.setWorkflow,
             setWorkflowDefOnly: s.setWorkflowDefOnly,
+            sandboxCaller: s.sandboxCaller,
             refreshGraph: s.refreshGraph,
             graphStale: s.graphStale,
             setTheme: s.setTheme,
@@ -765,6 +766,7 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
                         currentWorkflowLevel={effectiveWorkflowLevel}
                         onStepAdded={handleStepAdded}
                         onSandboxRun={handleSandboxRun}
+                        sandboxCaller={sandboxCaller}
                         readOnly={readOnly || mode === 'run'}
                         onSave={onSave}
                         // 卡片视图与画布共用同一份撤销历史

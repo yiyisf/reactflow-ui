@@ -8,6 +8,8 @@ import { Play, X } from 'lucide-react';
 import UnsavedRunNotice from './UnsavedRunNotice';
 import { coerceRunInputs } from './AiNative/runInputs';
 import { startExecutionPolling, type ExecutionPoller } from '../utils/executionPoller';
+import { CMASTER_RESERVED_INPUT } from '../cmaster/types';
+import { stripReservedInput } from '../cmaster/context';
 
 export interface WorkflowRunPanelProps {
     onTriggerExecution?: (
@@ -43,7 +45,18 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState('');
 
-    const params: WorkflowInputParam[] = parseWorkflowInputParams(workflowDef?.inputParameters, workflowDef);
+    // X2：`_cmaster` 由治理服务写入，表单里不出现（即使流程误声明了它，校验会报错）
+    const params: WorkflowInputParam[] = parseWorkflowInputParams(workflowDef?.inputParameters, workflowDef)
+        .filter(p => p.name !== CMASTER_RESERVED_INPUT);
+    /** JSON 模式里手填了 `_cmaster`：运行时会被移除 */
+    const jsonHasReserved = inputMode === 'json' && (() => {
+        try {
+            const v = JSON.parse(jsonInput);
+            return !!v && typeof v === 'object' && !Array.isArray(v) && Object.prototype.hasOwnProperty.call(v, CMASTER_RESERVED_INPUT);
+        } catch {
+            return false;
+        }
+    })();
 
     // R2: one poller at a time. Cancelled on unmount, on re-trigger and when the user leaves run mode.
     const pollerRef = useRef<ExecutionPoller | null>(null);
@@ -133,8 +146,10 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
     const handleExecute = useCallback(async () => {
         if (!onTriggerExecution || !workflowDef) return;
 
-        const inputObj = getInputObject();
-        if (inputObj === null) return;
+        const rawInput = getInputObject();
+        if (rawInput === null) return;
+        // X2：传给宿主的输入里永远没有 `_cmaster`
+        const inputObj = stripReservedInput(rawInput).input;
 
         // Validate required fields
         const missingRequired = params.filter(p => p.required && (inputObj[p.name] === undefined || inputObj[p.name] === ''));
@@ -289,6 +304,11 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
                                 placeholder='{\n  "key": "value"\n}'
                             />
                             {jsonError && <p className="wrp-error">{jsonError}</p>}
+                            {jsonHasReserved && (
+                                <p className="wrp-hint-inline" role="status">
+                                    运行时会移除 <code>_cmaster</code>：操作用户由治理服务写入，不能手填
+                                </p>
+                            )}
                         </div>
                     )}
 

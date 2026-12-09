@@ -1,6 +1,10 @@
 import type { BusinessStep } from './types';
 import type { ActionRegistry } from '../actions/registry';
 import type { WorkflowInputParam } from '../types/conductor';
+import { CMASTER_FIELDS } from '../cmaster/fields';
+
+/** 「操作用户」分组的键 */
+export const CMASTER_PILL_GROUP = 'workflow.input._cmaster';
 
 export interface PillItem {
   /** 引用路径（不含 `${}`），如 "create_vm.output.instanceId" */
@@ -128,6 +132,20 @@ export function buildPillGroups(
     visit(step, `#${i + 1} ${step.name || action?.name || step.taskReferenceName}`);
   });
 
+  // 操作用户（v1.4.0 `_cmaster`）：由治理服务写入，所有流程都可以读取；平台自报的字段不放进来，避免被拿去做判断
+  groups.push({
+    key: CMASTER_PILL_GROUP,
+    title: '操作用户',
+    icon: 'user',
+    note: '由 CMASTER 在启动时写入，可用于权限检查',
+    items: CMASTER_FIELDS.filter((f) => f.trusted).map((f) => ({
+      rawRef: `workflow.input.${f.path}`,
+      label: f.label,
+      type: f.valueType,
+      stepLabel: '操作用户',
+    })),
+  });
+
   return groups;
 }
 
@@ -136,6 +154,10 @@ export function describePillRef(ref: string, groups: PillGroup[]): string {
   for (const g of groups) {
     const hit = g.items.find((it) => it.rawRef === ref);
     if (hit) return g.key === 'workflow.input' ? `全局入参 · ${hit.label}` : `${hit.stepLabel} · ${hit.label}`;
+  }
+  if (ref.startsWith('workflow.input._cmaster')) {
+    const f = CMASTER_FIELDS.find((x) => `workflow.input.${x.path}` === ref);
+    return f ? `操作用户 · ${f.label}` : `操作用户 · ${ref.slice('workflow.input.'.length)}`;
   }
   if (ref.startsWith('workflow.input.')) return `全局入参 · ${ref.slice('workflow.input.'.length)}`;
   for (const g of groups) {

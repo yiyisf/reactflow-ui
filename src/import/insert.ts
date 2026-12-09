@@ -37,6 +37,8 @@ export function collectWorkflowInputRefs(tasks: TaskDef[]): string[] {
     const names = new Set<string>();
     const text = JSON.stringify(tasks);
     for (const m of text.matchAll(/\$\{workflow\.input\.([A-Za-z_][\w-]*)/g)) names.add(m[1]);
+    // `_cmaster` 由治理服务写入，不补进入参声明
+    names.delete('_cmaster');
     return Array.from(names);
 }
 

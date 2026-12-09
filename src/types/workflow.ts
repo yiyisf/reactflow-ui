@@ -1,5 +1,6 @@
 import { Node, Edge, Position } from 'reactflow';
 import { WorkflowDef, TaskDef, WorkflowInstance, TaskInstance } from './conductor';
+import type { SandboxCmasterOptions } from '../utils/localSandboxEngine';
 
 // ─── 视图模式 ───────────────────────────────────────────────────────────────
 
@@ -111,7 +112,14 @@ export interface ValidationItem {
     type: 'TASK' | 'GLOBAL';
     ref: string;
     message: string;
+    /** 可一键修复时给出修复方式；体检面板据此显示按钮 */
+    fix?: ValidationFix;
 }
+
+/** 校验条目的快速修复 */
+export type ValidationFix =
+    /** 给 SUB_WORKFLOW 任务补上 `"_cmaster": "${workflow.input._cmaster}"`（ref 为该任务） */
+    | { kind: 'pass_cmaster'; label: string };
 
 /**
  * 校验结果
@@ -245,6 +253,9 @@ export interface WorkflowState {
     } | null;
     /** 本地沙箱：试运行进行中（脚本在 Web Worker 中异步执行） */
     sandboxRunning: boolean;
+    /** 本地沙箱：模拟的操作用户（v1.4.0 `_cmaster`）；null 时用「沙箱模拟用户」或宿主提供的当前用户 */
+    sandboxCaller: SandboxCmasterOptions | null;
+    setSandboxCaller: (caller: SandboxCmasterOptions | null) => void;
     /** 本地沙箱：最近一次需要提示用户的消息（空流程、执行出错），界面显示后调用 clearSandboxNotice */
     sandboxNotice: { text: string; type: 'error' | 'info'; timestamp: number } | null;
     /** 运行态：是否显示底部并发瀑布流与时空回放面板 */

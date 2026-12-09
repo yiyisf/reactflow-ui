@@ -337,6 +337,8 @@ const useWorkflowStore = create<WorkflowStore>()(
 
                 sandboxRunning: false,
                 sandboxNotice: null,
+                sandboxCaller: null,
+                setSandboxCaller: (caller) => set({ sandboxCaller: caller }),
 
                 // Pillar 2: 瀑布流时间轴、时间旅行指针与循环迭代选择
                 showWaterfallPanel: false,
@@ -1160,6 +1162,7 @@ const useWorkflowStore = create<WorkflowStore>()(
                             workflowInput: mockInput,
                             taskMocks,
                             maxLoopIterations,
+                            cmaster: get().sandboxCaller ?? undefined,
                         });
                     } catch (err) {
                         const msg = err instanceof Error ? err.message : String(err);

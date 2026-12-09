@@ -306,7 +306,7 @@
         </svg>
         <div class="legend">
           <span><i class="ai"></i>智能体发起的请求</span>
-          <span><i class="data"></i>运行与领域调用</span>
+          <span><i class="data"></i>运行</span>
           <span><i></i>普通调用</span>
           <span><i class="box"></i>新增</span>
         </div>
@@ -407,7 +407,7 @@
 
       <h2 id="risk">权限与风险分级</h2>
       <p class="prose">有效权限是几层的交集，任何一层不允许就拒绝；风险级别是能力的属性，不由调用方声明，按参数只升不降。</p>
-      <div class="card"><p class="cm-mono" style="font-size: 13px; line-height: 24px; color: var(--cm-text-primary);">有效权限 = 用户在 CMASTER 的权限 ∩ 用户对这个客户端的授权 ∩ 客户端的登记上限 ∩ 能力自身策略 ∩ 开放清单 ∩ 流程自身的控制（环境开关、变更前置审批）∩ 实时约束（配额、预算、熔断、急停）</p></div>
+      <div class="card"><p class="cm-mono" style="font-size: 13px; line-height: 24px; color: var(--cm-text-primary);">能否调用 = 开放清单（流程是否开放给当前用户、当前客户端）∩ 用户对客户端的授权 ∩ 客户端的登记上限 ∩ 实时约束（配额、预算、熔断、急停）<br>调用之后 = 流程自身的控制（按场景的权限检查、环境开关、变更前置审批）</p></div>
       <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>开放清单（治理服务可配置）</h4><ul><li>按能力配置：是否经 MCP 开放、是否允许共享客户端（团队数字人）、允许的客户端、风险级别（只能调高）、配额与影响上限；环境不在这里管，由流程配置决定</li><li>CMASTER 管理员修改，每次修改写审计；下一次调用即生效，已在运行的用急停停止</li><li>首批：通用运维基础变更类流程（应用运维领域），流程内已有变更前置审批</li></ul></div>
       <div class="grid g4">
         <div class="card"><h4>L0 · 只读</h4><p>查流程、看结果、解释流程</p><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>自动放行</span></div>
@@ -467,8 +467,8 @@
         <thead><tr><th>工具</th><th>级别</th><th>做什么</th></tr></thead>
         <tbody>
           <tr><td><span class="cm-code">search_capabilities</span></td><td>L0</td><td>检索当前用户可用的能力</td></tr>
-          <tr><td><span class="cm-code">describe_capability</span></td><td>L0</td><td>能力说明、入参出参、风险级别、允许的环境</td></tr>
-          <tr><td><span class="cm-code">plan_capability_run</span></td><td>按能力</td><td>生成计划，返回可执行 / 待审批 / 拒绝</td></tr>
+          <tr><td><span class="cm-code">describe_capability</span></td><td>L0</td><td>能力说明、入参出参、风险级别</td></tr>
+          <tr><td><span class="cm-code">plan_capability_run</span></td><td>按能力</td><td>校验入参与开放清单，返回可执行或拒绝；审批在流程内</td></tr>
           <tr><td><span class="cm-code">apply_plan</span></td><td>按能力</td><td>执行计划，必须带幂等键</td></tr>
           <tr><td><span class="cm-code">get_run</span>、<span class="cm-code">cancel_run</span></td><td>L0 / 同能力</td><td>查看运行状态与结果、取消运行</td></tr>
           <tr><td><span class="cm-code">explain_workflow</span></td><td>L0</td><td>打码后的流程解释</td></tr>
@@ -519,6 +519,7 @@
           <tr><td>PG schema 划分与容量</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> </td><td>DBA</td></tr>
           <tr><td>其他：审计保留期、链头外送、现有服务整改立项</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 见设计文档第 15 节</td><td>各方</td></tr>
           <tr><td>团队数字人</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 以负责人名义授权；待各数字人定负责人人选</td><td>各数字人平台</td></tr>
+          <tr><td>专用审批系统能否展示调用链</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 不能单独展示时，由流程写入审批申请的说明字段</td><td>审批系统负责人</td></tr>
         </tbody>
       </table></div>
     </div>

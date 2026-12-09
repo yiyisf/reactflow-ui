@@ -192,7 +192,7 @@
     <span class="cm-docs__group">落地</span>
     <a href="#teams">各方改造</a>
     <a href="#milestones">里程碑</a>
-    <a href="#decisions">待定事项</a>
+    <a href="#decisions">决策记录</a>
   </aside>
 
   <main class="main">
@@ -426,10 +426,11 @@
           <tr><td>流程</td><td>按场景检查调用人能否做这次操作；环境开关；变更前置审批</td><td>—</td></tr>
         </tbody>
       </table></div>
-      <h3>调用人怎么传进流程</h3>
-      <p class="prose">治理服务启动运行时写入保留入参 <span class="cm-code">_cmaster</span>。调用人只来自访问令牌；智能体入参里带 <span class="cm-code">_cmaster</span> 一律丢弃。IDE 与 OpenAPI 入口按同样格式写入，流程只读这一个来源。</p>
+      <h3>调用人怎么传进流程：新增标准字段 <span class="cm-code">_cmaster</span></h3>
+      <p class="prose">现有流程没有专门获取操作用户的字段，<span class="cm-code">_cmaster</span> 作为唯一标准来源。流程用 <span class="cm-code">${workflow.input._cmaster.caller.userId}</span> 读取，子流程要显式传下去；缺失时拒绝。治理服务启动运行时写入保留入参 <span class="cm-code">_cmaster</span>。调用人只来自访问令牌；智能体入参里带 <span class="cm-code">_cmaster</span> 一律丢弃。IDE 与 OpenAPI 入口按同样格式写入，流程只读这一个来源。</p>
       <div class="cm-codeblock"><div class="cm-codeblock__bar">流程输入 · 由治理服务写入</div><pre>{
   <span class="attr">"_cmaster"</span>: {
+    <span class="attr">"v"</span>: 1,
     <span class="attr">"caller"</span>: { <span class="attr">"userId"</span>: <span class="str">"u123"</span>, <span class="attr">"userName"</span>: <span class="str">"张三"</span>, <span class="attr">"orgId"</span>: <span class="str">"o45"</span> },
     <span class="attr">"via"</span>: { <span class="attr">"channel"</span>: <span class="str">"mcp"</span>, <span class="attr">"clientName"</span>: <span class="str">"opencode"</span>, <span class="attr">"grantId"</span>: <span class="str">"…"</span> },
     <span class="attr">"requestId"</span>: <span class="str">"…"</span>
@@ -439,7 +440,7 @@
       <div class="checks">
         <div class="check"><span class="n">1</span><div><b>按场景检查权限，只读调用人</b><span class="d">权限检查只读 <span class="cm-code">_cmaster.caller</span>；不读普通入参里的「操作人」，也不允许入参覆盖调用人</span></div><span class="cm-badge cm-badge--failed"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg>冒充无效</span></div>
         <div class="check"><span class="n">2</span><div><b>拒绝时说清原因</b><span class="d">如「张三 没有 订单系统 的重启权限」；<span class="cm-code">get_run</span> 原样返回给智能体</span></div><span class="cm-badge cm-badge--failed"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg>以原因失败</span></div>
-        <div class="check"><span class="n">3</span><div><b>环境开关与前置审批</b><span class="d">不允许的环境直接拒绝；变更类有前置审批，审批单显示「张三 · 通过 opencode」</span></div><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>流程内控制</span></div>
+        <div class="check"><span class="n">3</span><div><b>环境开关与前置审批</b><span class="d">不允许的环境直接拒绝；变更类有前置审批（流程内的专用审批系统，与 MCP 无关）</span></div><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>流程内控制</span></div>
         <div class="check"><span class="n">4</span><div><b>子流程拿到同一调用人</b><span class="d">父流程把 <span class="cm-code">_cmaster</span> 原样传给子流程</span></div><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>平台约定</span></div>
       </div>
       <div class="cm-callout cm-callout--warn"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div><b>残留风险</b>权限检查是否正确取决于每个流程，漏了检查的流程可以被借来越权。缓解：只开放评审过的流程（开放清单），审计记录每次调用的调用人与结果。需要更强保证时，可以启用设计文档附录 B 的领域调用代理，在 v1.5.0 评估。</div></div>
@@ -501,25 +502,19 @@
         <div class="m"><span class="dot"></span><span class="date">2027-06-03</span><span class="what">v1.6.0 持续好用</span></div>
       </div>
 
-      <h2 id="decisions">待定事项</h2>
+      <h2 id="decisions">决策记录</h2>
       <div class="tw"><table class="t">
-        <thead><tr><th>事项</th><th>状态</th><th>谁定</th></tr></thead>
+        <thead><tr><th>事项</th><th>状态</th><th>结论</th></tr></thead>
         <tbody>
-          <tr><td>首批开放的能力</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 平台提供的通用运维基础变更类流程；开放清单在治理服务可配置</td><td>—</td></tr>
-          <tr><td>环境与审批</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 都由流程控制：环境开关不允许即拒绝，流程内有变更前置审批</td><td>—</td></tr>
-          <tr><td>首批调用方</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> opencode、pi、DSH（DeepSeek harness）、mcporter 0.7.3；服务端平台 TS SDK 1.32.2 / Python SDK 1.26.0，首期按 2025-11-25</td><td>—</td></tr>
-          <tr><td>MCP 服务开发与运维</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> CMASTER 团队，熟悉 TS 服务端</td><td>—</td></tr>
-          <tr><td>认证服务接入方式与排期</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 交接码方式，与 M1 同期</td><td>—</td></tr>
-          <tr><td>服务间身份的阶段</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 初版内网互信，签名第二阶段</td><td>—</td></tr>
-          <tr><td>角色与组织信息来源</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 组织用已有接口，角色在 CMASTER</td><td>—</td></tr>
-          <tr><td>业务权限由谁判断</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 流程按场景检查；MCP 只判断流程是否开放给当前用户</td><td>—</td></tr>
-          <tr><td>现有流程读取操作人的字段名</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 字段不同时治理服务按现有字段写入，不改流程</td><td>平台</td></tr>
-          <tr><td>DCR 是否受限开启</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> mcporter 等预计只能用 DCR；建议受限开启，以实测为准</td><td>安全</td></tr>
-          <tr><td>网关路由配置</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 随 M1 在 TEST 配好</td><td>网关负责人</td></tr>
-          <tr><td>PG schema 划分与容量</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> </td><td>DBA</td></tr>
-          <tr><td>其他：审计保留期、链头外送、现有服务整改立项</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 见设计文档第 15 节</td><td>各方</td></tr>
-          <tr><td>团队数字人</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span> 以负责人名义授权；待各数字人定负责人人选</td><td>各数字人平台</td></tr>
-          <tr><td>专用审批系统能否展示调用链</td><td><span class="cm-badge cm-badge--pending"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-circle"/></svg>待定</span> 不能单独展示时，由流程写入审批申请的说明字段</td><td>审批系统负责人</td></tr>
+          <tr><td>首批能力与开放清单</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>通用运维基础变更类流程；开放清单在治理服务可配置</td></tr>
+          <tr><td>业务权限与操作用户字段</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>流程按场景检查；新增标准字段 <span class="cm-code">_cmaster</span>，三个入口统一写入</td></tr>
+          <tr><td>环境与审批</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>都在流程内；审批是业务场景内的专用审批系统，MCP 不涉及</td></tr>
+          <tr><td>首批调用方与协议</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>opencode、pi、DSH、mcporter；TS / Python SDK；首期 2025-11-25</td></tr>
+          <tr><td>客户端注册</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>服务端平台预注册；本地工具 CIMD 优先，DCR 开启（受限）</td></tr>
+          <tr><td>团队数字人</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>以负责人名义授权；首批试用负责人已有人选</td></tr>
+          <tr><td>认证服务、网关覆盖身份头、PG 实例、角色与组织</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>见设计文档第 15.1 节</td></tr>
+          <tr><td>网关路由、PG schema、CIMD 域名、技术验证、首批流程改造</td><td><span class="cm-badge cm-badge--running"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-clock"/></svg>M1 前就绪</span></td><td>见设计文档第 15.2 节</td></tr>
+          <tr><td>审计保留期、链头外送、服务签名、mTLS、领域调用代理、审批收件箱、新协议端点、关闭 DCR、企业托管授权</td><td><span class="cm-badge cm-badge--skipped"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-history"/></svg>后续改进</span></td><td>记录，不影响开工（第 15.3 节）</td></tr>
         </tbody>
       </table></div>
     </div>
@@ -529,7 +524,7 @@
     <b>文档信息</b>
     <span>状态：修订稿，待评审</span>
     <span>依据：MCP 规范 2026-07-28；Conductor OSS v3.21.20</span>
-    <span>更新：2026-12-08</span>
+    <span>更新：2026-12-09</span>
     <span style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--cm-border-subtle);"><a href="./v1.4.0-MCP能力开放与权限管控设计.md">阅读完整设计文档</a></span>
     <span><a href="https://github.com/yiyisf/reactflow-ui/pull/87" target="_blank" rel="noreferrer">在 PR #87 里评论</a></span>
   </aside>

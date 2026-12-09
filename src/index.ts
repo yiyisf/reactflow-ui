@@ -123,6 +123,28 @@ export type {
     StartTrialResult,
     PromotionStatus,
 } from './providers/types';
+// v1.4.0 AI 能力开放：扩展点契约与操作用户标准字段 `_cmaster`
+export type {
+    RiskLevel,
+    ClientRegistration,
+    CapabilityReviewStatus,
+    OutputDisclosure,
+    CapabilityViewer,
+    CapabilityExposureDraft,
+    CapabilityExposure,
+    CapabilityAnalysis,
+    OpenListEntry,
+    OpenListPatch,
+    OpenListChange,
+    CapabilityExposureProvider,
+    AgentScope,
+    AgentClientRef,
+    AgentGrant,
+    AgentActivity,
+    AgentClient,
+    AgentGrantProvider,
+} from './exposure';
+export * from './cmaster';
 // 自助接入：向导 / 命名生成器 / 申请上线面板与纯函数
 export { WorkflowNameBuilder, OnboardingWizard, PromotionPanel, OnboardingGuideCard } from './components/onboarding';
 export type {

@@ -3,6 +3,7 @@ import { resolveProviders, stabilizeProviders } from './resolve';
 import type { IdeProviders, OnboardingProvider } from './types';
 import type { LibraryProvider } from '../library/types';
 import type { TelemetrySink } from '../telemetry/types';
+import type { AgentGrantProvider, CapabilityExposureProvider } from '../exposure/types';
 
 const lib = (n: string) => ({ __n: n } as unknown as LibraryProvider);
 const sink = (n: string) => ({ __n: n, track() {} } as unknown as TelemetrySink);
@@ -70,5 +71,25 @@ describe('stabilizeProviders 按字段稳定', () => {
         const next = stabilizeProviders(first, {});
         expect(next === first).toBe(false);
         expect(next.library).toBeUndefined();
+    });
+});
+
+describe('v1.4.0 新扩展点：capabilities、agentGrants', () => {
+    const cap = (n: string) => ({ __n: n } as unknown as CapabilityExposureProvider);
+    const grants = (n: string) => ({ __n: n } as unknown as AgentGrantProvider);
+
+    it('与其他字段同样按层回落', () => {
+        const c1 = cap('context'), c2 = cap('component'), g1 = grants('context');
+        const r = resolveProviders({ component: { capabilities: c2 }, context: { capabilities: c1, agentGrants: g1 } });
+        expect(r.capabilities).toBe(c2);
+        expect(r.agentGrants).toBe(g1);
+    });
+
+    it('新字段变化时 stabilizeProviders 返回新对象', () => {
+        const l = lib('a');
+        const first = stabilizeProviders(undefined, resolveProviders({ component: { library: l } }));
+        const next = stabilizeProviders(first, resolveProviders({ component: { library: l, agentGrants: grants('x') } }));
+        expect(next === first).toBe(false);
+        expect(stabilizeProviders(next, resolveProviders({ component: { library: l, agentGrants: next.agentGrants } }))).toBe(next);
     });
 });

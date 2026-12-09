@@ -399,4 +399,16 @@ export interface WorkflowInstance {
     updatedBy?: string;
     /** 浏览器沙箱试运行产生的实例（模拟数据，不存在于服务端） */
     isSandbox?: boolean;
+    /**
+     * v1.4.0：调用链备用来源。运行视图优先读 `input._cmaster`；
+     * 宿主出于数据保护剥掉了 `input` 时，在 `onPollExecution` 里填这个字段。
+     */
+    delegation?: {
+        principal: { id: string; name: string };
+        client?: { id: string; name: string; kind: 'agent_platform' | 'agent_tool' | 'ide' | 'openapi'; shared?: boolean };
+        /** 共享客户端（团队数字人）时平台自报的请求人，未核实，只用于展示 */
+        untrustedRequester?: string;
+        capabilityId?: string;
+        planId?: string;
+    };
 }

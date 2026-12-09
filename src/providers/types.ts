@@ -4,6 +4,7 @@
  */
 import type { LibraryProvider } from '../library/types';
 import type { TelemetrySink } from '../telemetry/types';
+import type { AgentGrantProvider, CapabilityExposureProvider } from '../exposure/types';
 
 export interface OnboardingContext {
     env: 'TEST' | 'PROD';
@@ -49,5 +50,9 @@ export interface IdeProviders {
     onboarding?: OnboardingProvider;
     /** 接入埋点（1.3.0） */
     telemetry?: TelemetrySink;
-    // 预留：review?、templates?、executionSamples?（1.4.0 / 1.5.0）
+    /** 能力登记与开放清单（1.4.0），接治理服务 */
+    capabilities?: CapabilityExposureProvider;
+    /** 智能体授权管理（1.4.0），接 CMASTER MCP 服务的授权管理接口 */
+    agentGrants?: AgentGrantProvider;
+    // 预留：review?、templates?、executionSamples?（1.5.0 / 1.6.0）
 }

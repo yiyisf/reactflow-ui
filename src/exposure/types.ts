@@ -1,0 +1,158 @@
+/**
+ * v1.4.0 AI 能力开放的扩展点契约：能力登记与开放清单、智能体授权管理。
+ * 设计见 docs/design/v1.4.0-MCP能力开放与权限管控设计.md 第 4、5.2、12.4 节，
+ * 实施计划见 docs/v1.4.0-beta-release-plan.md。
+ *
+ * SDK 不直连后端：宿主把 CapabilityExposureProvider 接到治理服务，
+ * 把 AgentGrantProvider 接到 CMASTER MCP 服务的授权管理接口（可经治理服务转发）。
+ */
+
+export type RiskLevel = 'L0' | 'L1' | 'L2' | 'L3';
+
+/** 客户端注册方式：预注册、客户端元数据文档、动态注册（名称由客户端自报，未经核实） */
+export type ClientRegistration = 'registered' | 'cimd' | 'dcr';
+
+export type CapabilityReviewStatus = 'pending' | 'approved' | 'rejected';
+
+/** 输出字段的披露方式：返回给智能体 / 打码后返回 / 只给人看 */
+export type OutputDisclosure = 'return' | 'mask' | 'human_only';
+
+export interface CapabilityViewer {
+    user: { id: string; name: string };
+    /** CMASTER 管理员：可以修改开放清单、停用客户端 */
+    isAdmin: boolean;
+}
+
+/** 能力登记的内容（由能力负责人填写，平台评审） */
+export interface CapabilityExposureDraft {
+    workflowName: string;
+    version: number;
+    /** 给模型看的说明，由 CMASTER 维护，客户端不能改写 */
+    description: string;
+    /** 按输出字段（点号路径）设置披露方式；未列出的字段默认只给人看 */
+    outputDisclosure: Record<string, OutputDisclosure>;
+    /** 团队数字人（共享客户端）能否调用，默认 false */
+    allowSharedClients: boolean;
+    owner: { id: string; name: string };
+}
+
+export interface CapabilityExposure extends CapabilityExposureDraft {
+    capabilityId: string;
+    reviewStatus: CapabilityReviewStatus;
+    reviewComment?: string;
+    riskLevel: RiskLevel;
+    updatedAt: string;
+}
+
+/** 服务端对一个流程版本的分析：风险级别与依据，以及不满足开放条件的地方（设计 6.3） */
+export interface CapabilityAnalysis {
+    riskLevel: RiskLevel;
+    /** 风险级别的依据：哪个步骤的哪个动作 */
+    riskReasons: Array<{ taskRef: string; action: string; level: RiskLevel }>;
+    /** 不满足开放条件的地方；非空时不能提交 */
+    blockers: Array<{ taskRef?: string; message: string }>;
+}
+
+/** 开放清单里的一项（设计 5.2.1）。开放给谁沿用 CMASTER 按组织开放流程的权限，这里不配置 */
+export interface OpenListEntry {
+    capabilityId: string;
+    workflowName: string;
+    version: number;
+    displayName: string;
+    /** 服务端计算的风险级别 */
+    riskLevel: RiskLevel;
+    /** 管理员调高后的风险级别；只能调高，不能低于 riskLevel */
+    riskOverride?: Exclude<RiskLevel, 'L0'>;
+    exposedViaMcp: boolean;
+    /** 团队数字人（共享客户端）能否调用，默认 false */
+    allowSharedClients: boolean;
+    clientTypes: ClientRegistration[];
+    quota: { perMinute: number };
+    updatedAt: string;
+    updatedBy: string;
+}
+
+export type OpenListPatch = Partial<Pick<OpenListEntry, 'riskOverride' | 'exposedViaMcp' | 'allowSharedClients' | 'clientTypes' | 'quota'>>;
+
+export interface OpenListChange {
+    at: string;
+    by: string;
+    reason: string;
+    /** 改了哪些字段：字段名 → [修改前, 修改后] */
+    diff: Partial<Record<keyof OpenListPatch, [unknown, unknown]>>;
+}
+
+export interface CapabilityExposureProvider {
+    /** 当前用户与是否为 CMASTER 管理员 */
+    getViewer(signal?: AbortSignal): Promise<CapabilityViewer>;
+    /** 流程版本的登记情况；没有登记时返回 null */
+    getExposure(workflowName: string, version: number, signal?: AbortSignal): Promise<CapabilityExposure | null>;
+    analyze(workflowName: string, version: number, signal?: AbortSignal): Promise<CapabilityAnalysis>;
+    submit(draft: CapabilityExposureDraft): Promise<{ capabilityId: string; reviewStatus: CapabilityReviewStatus }>;
+    withdraw(capabilityId: string, reason: string): Promise<void>;
+    /** 开放清单（管理员）。宿主不提供时，开放清单管理只读或不显示 */
+    listOpenList?(signal?: AbortSignal): Promise<OpenListEntry[]>;
+    /** 修改开放清单；必须带原因。风险级别调低、配额不是正整数时应拒绝 */
+    updateOpenListEntry?(capabilityId: string, patch: OpenListPatch, reason: string): Promise<OpenListEntry>;
+    listOpenListChanges?(capabilityId: string, signal?: AbortSignal): Promise<OpenListChange[]>;
+}
+
+/** MCP 授权范围（设计 4.6） */
+export type AgentScope = 'cmaster.capability.read' | 'cmaster.run' | 'cmaster.draft.write';
+
+export interface AgentClientRef {
+    id: string;
+    name: string;
+    registration: ClientRegistration;
+    /** 共享客户端（团队数字人） */
+    shared: boolean;
+}
+
+/** 用户给某个智能体客户端的一条授权 */
+export interface AgentGrant {
+    grantId: string;
+    client: AgentClientRef;
+    scopes: AgentScope[];
+    createdAt: string;
+    lastUsedAt?: string;
+    /** 刷新令牌的绝对到期时间 */
+    expiresAt: string;
+}
+
+/** 授权下的一次调用（审计摘要） */
+export interface AgentActivity {
+    at: string;
+    tool: string;
+    capabilityId?: string;
+    /** 对应的流程实例 ID（运行类调用才有） */
+    workflowId?: string;
+    outcome: 'success' | 'denied' | 'failed';
+    /** 拒绝或失败的原因 */
+    reason?: string;
+    /** 共享客户端时平台自报的请求人，未核实 */
+    untrustedRequester?: string;
+}
+
+/** 管理员视图里的客户端 */
+export interface AgentClient extends AgentClientRef {
+    /** 负责人（预注册的平台、团队数字人） */
+    owner?: { id: string; name: string };
+    status: 'active' | 'disabled';
+    grantCount: number;
+    createdAt: string;
+    lastUsedAt?: string;
+}
+
+export interface AgentGrantProvider {
+    listMyGrants(signal?: AbortSignal): Promise<AgentGrant[]>;
+    revoke(grantId: string): Promise<void>;
+    listActivity(
+        grantId: string,
+        page?: { cursor?: string },
+        signal?: AbortSignal,
+    ): Promise<{ items: AgentActivity[]; nextCursor?: string }>;
+    /** 管理员：全部客户端 */
+    listClients?(signal?: AbortSignal): Promise<AgentClient[]>;
+    /** 管理员：停用客户端并吊销其名下全部授权；必须带原因 */
+    disableClient?(clientId: string, reason: string): Promise<void>;
+}

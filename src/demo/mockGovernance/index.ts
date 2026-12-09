@@ -6,3 +6,5 @@ export type { MockGovernanceProvider, MockGovernanceProviderOptions } from './mo
 export { DEMO_DOMAINS, DEMO_WORKFLOW_NAMES, createDemoLibraryData } from './libraryData';
 export { createMockOnboardingProvider, DEMO_USER, DEMO_FOREIGN_PRODUCTS } from './mockOnboardingProvider';
 export type { MockOnboardingProvider, MockOnboardingProviderOptions } from './mockOnboardingProvider';
+export { createMockCapabilityProvider, createMockAgentGrantProvider } from './mockExposureProviders';
+export type { MockCapabilityProvider, MockAgentGrantProvider, MockExposureOptions } from './mockExposureProviders';

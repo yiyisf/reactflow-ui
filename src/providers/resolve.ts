@@ -10,7 +10,7 @@ export interface ProviderSources {
     context?: Partial<IdeProviders>;
 }
 
-const FIELDS = ['library', 'onboarding', 'telemetry'] as const;
+const FIELDS = ['library', 'onboarding', 'telemetry', 'capabilities', 'agentGrants'] as const;
 
 /**
  * 按字段解析：专用 prop > 组件 `providers` prop > 外层 `WorkflowIdeProvider` > 无。

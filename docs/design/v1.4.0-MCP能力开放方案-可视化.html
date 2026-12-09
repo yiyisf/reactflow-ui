@@ -169,7 +169,7 @@
 
 <nav class="cm-nav" style="position: sticky; top: 0; z-index: 10; height: 64px; padding: 0 24px;">
   <a href="#top" class="cm-nav__brand" style="color: var(--cm-text-primary);"><svg width="24" height="24" viewBox="0 0 100 100" aria-hidden="true"><path d="M75.46 24.54A36 36 0 1 0 75.46 75.46" fill="none" stroke="#ff6a13" stroke-width="10" stroke-linecap="round"></path><g stroke="#ff6a13" stroke-width="4" opacity=".7"><line x1="50" y1="50" x2="75.5" y2="24.5"></line><line x1="50" y1="50" x2="14" y2="50"></line><line x1="50" y1="50" x2="75.5" y2="75.5"></line></g><g fill="var(--cm-surface-0)" stroke="#ff6a13" stroke-width="6"><circle cx="75.46" cy="24.54" r="7"></circle><circle cx="14" cy="50" r="7"></circle><circle cx="75.46" cy="75.46" r="7"></circle></g><circle cx="50" cy="50" r="11" fill="#ff6a13"></circle></svg><span><em>C</em>MASTER <span style="font-weight: 500; color: var(--cm-text-muted);">设计方案</span></span></a>
-  <span class="cm-version hide-sm"><b>v1.4.0</b>修订稿 · 待评审</span>
+  <span class="cm-version hide-sm"><b>v1.4.0</b>已通过评审</span>
   <span style="flex-grow: 1;"></span>
   <a class="hide-sm" href="https://github.com/yiyisf/reactflow-ui/pull/87" target="_blank" rel="noreferrer">查看 PR #87</a>
   <button type="button" class="cm-btn cm-btn--sm theme-btn" id="theme-btn"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-sun"/></svg><span>切换浅色</span></button>
@@ -202,7 +202,7 @@
       <h1>让智能体按用户的权限，使用 CMASTER 编排能力</h1>
       <p class="lead prose">读完这一页，你能说清楚：新增了什么服务、各服务之间怎么调用，智能体的每一次调用如何被授权、被约束、被审计，以及每个团队要做哪些改造。先看整体，再看局部。</p>
 
-      <div class="cm-callout cm-callout--note"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-info"/></svg><div><b>状态</b>修订稿，待 2026-12-09 方案评审（M0）。以 <a href="./v1.4.0-MCP能力开放与权限管控设计.md">Markdown 设计文档</a>为准，本页是它的可视化版本；文中日期均为建议值。</div></div>
+      <div class="cm-callout cm-callout--note"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-info"/></svg><div><b>状态</b>已通过 2026-12-09 方案评审（M0）。以 <a href="./v1.4.0-MCP能力开放与权限管控设计.md">Markdown 设计文档</a>为准，本页是它的可视化版本；M0 之后的日期为建议值。</div></div>
 
       <!-- ================= PART 1 ================= -->
       <div class="part"><span class="cm-eyebrow">第一部分</span><b>整体</b></div>
@@ -490,12 +490,12 @@
         <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-database"/></svg>DBA · 现有 PG 实例</h4><ul><li>新建 <span class="cm-code">cmaster_mcp</span>、<span class="cm-code">cmaster_audit</span> 两个 schema 与独立账号</li><li>评估审计写入量对现有实例的影响</li></ul></div>
         <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-git-pull-request"/></svg>SDK（本仓库）</h4><ul><li>能力登记、开放清单管理页、授权管理</li><li>运行视图显示调用链与流程权限检查的失败原因</li><li>契约与演示站模拟实现；可以独立发版</li></ul></div>
       </div>
-      <p class="figcap">MCP 服务、治理服务与 SDK 的工作量待 M0 评审后由各团队评估，本页不写未经评估的数字。</p>
+      <p class="figcap">MCP 服务、治理服务与 SDK 的工作量由各团队在开工时评估，本页不写未经评估的数字。</p>
 
-      <h2 id="milestones">里程碑（建议，待 M0 确认）</h2>
+      <h2 id="milestones">里程碑（M0 已通过，其余为建议日期）</h2>
       <div class="ms">
-        <div class="m is-next"><span class="dot"></span><span class="date">2026-12-09</span><span class="what">M0 方案评审</span></div>
-        <div class="m"><span class="dot"></span><span class="date">2027-01-08</span><span class="what">SDK 1.4.0-beta</span></div>
+        <div class="m"><span class="dot"></span><span class="date">2026-12-09</span><span class="what">M0 方案评审 · 已通过</span></div>
+        <div class="m is-next"><span class="dot"></span><span class="date">2027-01-08</span><span class="what">SDK 1.4.0-beta</span></div>
         <div class="m"><span class="dot"></span><span class="date">2027-02-05</span><span class="what">服务端联调（TEST）· 认证服务同期</span></div>
         <div class="m"><span class="dot"></span><span class="date">2027-03-11</span><span class="what">v1.4.0 正式</span></div>
         <div class="m"><span class="dot"></span><span class="date">2027-04-22</span><span class="what">v1.5.0 放心上线 · 签名第二阶段</span></div>
@@ -522,7 +522,7 @@
 
   <aside class="cm-docs__toc toc">
     <b>文档信息</b>
-    <span>状态：修订稿，待评审</span>
+    <span>状态：已通过 M0 评审（2026-12-09）</span>
     <span>依据：MCP 规范 2026-07-28；Conductor OSS v3.21.20</span>
     <span>更新：2026-12-09</span>
     <span style="margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--cm-border-subtle);"><a href="./v1.4.0-MCP能力开放与权限管控设计.md">阅读完整设计文档</a></span>

@@ -4,6 +4,8 @@ import useWorkflowStore from '../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
 import { CircleAlert, FolderOpen, Play, Search } from 'lucide-react';
 import { getStatusMeta } from '../utils/statusMeta';
+import { RunCallerChip } from './RunCallerChip';
+import { resolveRunCaller } from '../cmaster/context';
 
 /**
  * 运行态状态栏组件
@@ -124,6 +126,9 @@ const ExecutionStatusBar = () => {
 
     const wfMeta = getStatusMeta(workflowInstance?.status ?? 'RUNNING');
     const WfIcon = wfMeta.icon;
+    const hasCaller = !!resolveRunCaller(workflowInstance);
+    // v1.4.0：流程被 TERMINATE（如权限检查不通过）结束时，原因写在流程实例上，单个步骤看不到
+    const wfReason = wfMeta.isFailure ? workflowInstance?.reasonForIncompletion : undefined;
 
     return (
         <div className="execution-status-bar">
@@ -134,6 +139,15 @@ const ExecutionStatusBar = () => {
                         <span className="status-value highlight" style={{ color: 'var(--text-primary)', opacity: 0.8 }}>{workflowInstance.workflowId}</span>
                     </div>
                     <div className="status-divider" />
+                    {hasCaller && (
+                        <>
+                            <div className="status-item" style={{ minWidth: 0, maxWidth: 360 }}>
+                                <span className="status-label">发起人:</span>
+                                <RunCallerChip instance={workflowInstance} compact />
+                            </div>
+                            <div className="status-divider" />
+                        </>
+                    )}
                 </>
             )}
             <div className="status-item">
@@ -167,6 +181,12 @@ const ExecutionStatusBar = () => {
                 <span className="status-value" style={{ color: 'var(--status-in-progress)' }}>{inProgressCount}</span>
             </div>
             {pollError}
+            {wfReason && (
+                <div className="status-item" role="status" style={{ color: 'var(--cm-status-failed)', display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: 420 }} title={wfReason}>
+                    <CircleAlert size={14} strokeWidth={1.75} aria-hidden="true" />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{wfReason}</span>
+                </div>
+            )}
             <div className="status-divider" />
             <div style={{ display: 'flex', gap: '8px' }}>
                 <button

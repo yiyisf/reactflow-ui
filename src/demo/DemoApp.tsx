@@ -32,7 +32,10 @@ function DemoApp() {
 
   // 扩展点：演示用的模拟实现（流程库 + 控制台埋点），经 WorkflowIdeProvider 一次配置、两个 IDE 共用。
   // 流程库为带网络延迟、可模拟加载失败的模拟治理服务；更换 library 实例即触发目录重新加载。
-  const [providers, setProviders] = useState(() => createMockProviders());
+  // 演示站没有真实发布：能力登记按当前画布上的同名流程检查开放条件
+  const [providers, setProviders] = useState(() =>
+    createMockProviders({ exposure: { getDraftDef: () => useWorkflowStore.getState().workflowDef } }),
+  );
   // 当前编辑的流程层级：用于演示分层调用规则（空 = 不限）
   const [workflowLevel, setWorkflowLevel] = useState<WorkflowLevel | ''>('');
 

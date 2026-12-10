@@ -6,6 +6,8 @@ import { CmIcon } from '../icons/CmIcon';
 import { getStatusMeta } from '../../utils/statusMeta';
 import { generateStorySentence, runHeadline } from '../../utils/runStory';
 import { translateTechnicalError, type FriendlyErrorDiagnosis } from '../../utils/friendlyErrorTranslator';
+import { RunCallerChip } from '../RunCallerChip';
+import { resolveRunCaller } from '../../cmaster/context';
 
 export interface RunStoryTimelineProps {
   instance: WorkflowInstance;
@@ -93,6 +95,17 @@ export const RunStoryTimeline: React.FC<RunStoryTimelineProps> = ({
               执行 ID: <span style={{ fontFamily: 'var(--cm-font-mono)' }}>{instance.workflowId}</span> · 共 {tasks.length} 个步骤
               {headline.durationSec !== undefined && ` · 总耗时约 ${headline.durationSec} 秒`}
             </div>
+            {/* v1.4.0：调用链；流程被 TERMINATE（如权限检查不通过）结束时的原因 */}
+            {resolveRunCaller(instance) && (
+              <div style={{ marginTop: 6 }}>
+                <RunCallerChip instance={instance} />
+              </div>
+            )}
+            {wfMeta.isFailure && instance.reasonForIncompletion && (
+              <div role="status" style={{ marginTop: 6, fontSize: 12, color: 'var(--text-primary)', lineHeight: 1.5 }}>
+                原因：{instance.reasonForIncompletion}
+              </div>
+            )}
           </div>
         </div>
 

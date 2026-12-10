@@ -63,12 +63,12 @@ for (const theme of THEMES) {
         await expect(bar.getByText('张三 · 通过 opencode')).toBeVisible();
         await expect(bar.getByText('张三 没有 订单系统 的查询权限')).toBeVisible();
         await settle(page);
-        await expect(bar).toHaveScreenshot(`run-caller-${theme}-mcp.png`);
+        await expect(page).toHaveScreenshot(`run-caller-${theme}-mcp.png`);
 
         await page.evaluate(() => (window as unknown as FixtureWindow).__showRun('shared'));
         await expect(bar.getByText('运维数字人 代 张三')).toBeVisible();
         await expect(bar.getByText('群内请求人：李四（平台自报，未核实）')).toBeVisible();
         await settle(page);
-        await expect(bar).toHaveScreenshot(`run-caller-${theme}-shared.png`);
+        await expect(page).toHaveScreenshot(`run-caller-${theme}-shared.png`);
     });
 }

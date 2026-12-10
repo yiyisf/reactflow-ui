@@ -141,7 +141,7 @@ const ExecutionStatusBar = () => {
                     <div className="status-divider" />
                     {hasCaller && (
                         <>
-                            <div className="status-item" style={{ minWidth: 0, maxWidth: 360 }}>
+                            <div className="status-item" style={{ minWidth: 0, maxWidth: 300 }}>
                                 <span className="status-label">发起人:</span>
                                 <RunCallerChip instance={workflowInstance} compact />
                             </div>
@@ -182,7 +182,7 @@ const ExecutionStatusBar = () => {
             </div>
             {pollError}
             {wfReason && (
-                <div className="status-item" role="status" style={{ color: 'var(--cm-status-failed)', display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: 420 }} title={wfReason}>
+                <div className="status-item" role="status" style={{ color: 'var(--cm-status-failed)', display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: 320, minWidth: 0 }} title={wfReason}>
                     <CircleAlert size={14} strokeWidth={1.75} aria-hidden="true" />
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{wfReason}</span>
                 </div>

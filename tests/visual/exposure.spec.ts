@@ -67,7 +67,7 @@ for (const theme of THEMES) {
 
         await page.evaluate(() => (window as unknown as FixtureWindow).__showRun('shared'));
         await expect(bar.getByText('运维数字人 代 张三')).toBeVisible();
-        await expect(bar.getByText('群内请求人：李四（平台自报，未核实）')).toBeVisible();
+        await expect(bar.getByTitle(/群内请求人：李四（平台自报，未核实）/)).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`run-caller-${theme}-shared.png`);
     });

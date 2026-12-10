@@ -5,7 +5,7 @@ import { describeCaller, resolveRunCaller } from '../cmaster/context';
 
 export interface RunCallerChipProps {
     instance: Pick<WorkflowInstance, 'input' | 'delegation'> | null | undefined;
-    /** compact：只一行，用于状态栏；默认在下方另起一行显示平台自报的请求人 */
+    /** compact：只一行、只显示调用链，用于状态栏（平台自报的请求人放在悬停提示里）；默认在下方另起一行显示请求人 */
     compact?: boolean;
 }
 
@@ -42,7 +42,7 @@ export const RunCallerChip: React.FC<RunCallerChipProps> = ({ instance, compact 
                 <Icon size={14} strokeWidth={1.75} aria-hidden="true" style={{ color: iconColor, flex: 'none' }} />
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.text}</span>
             </span>
-            {requester && (
+            {requester && !compact && (
                 <span style={{ color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
                     {requester}
                 </span>

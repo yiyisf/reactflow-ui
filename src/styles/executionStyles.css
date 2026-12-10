@@ -235,7 +235,7 @@
     /* Ensure row alignment */
     /* 放得下时一行；放不下时换行（各项内部 nowrap，不会竖排） */
     flex-wrap: wrap;
-    gap: 32px;
+    gap: 24px;
     align-items: center;
     font-size: 14px;
     color: var(--text-primary);

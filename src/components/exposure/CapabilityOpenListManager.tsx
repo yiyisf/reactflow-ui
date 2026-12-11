@@ -177,7 +177,7 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
                                                 {canEdit ? (
                                                     <select
                                                         aria-label={`${e.displayName} 的风险级别`}
-                                                        style={{ ...inputStyle, width: 170 }}
+                                                        style={{ ...inputStyle, width: 'auto', minWidth: 170 }}
                                                         value={d.effectiveRisk}
                                                         onChange={(ev) => setDraft(e.capabilityId, { effectiveRisk: ev.target.value as OpenListDraft['effectiveRisk'] })}
                                                     >

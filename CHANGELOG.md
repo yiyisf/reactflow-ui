@@ -4,6 +4,50 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 
 ---
 
+## [1.4.0-beta.0] - 2026-12-11
+
+> 主题：v1.4.0「AI 能力开放」的 SDK 侧预览版，发布在 npm 的 `beta` 标签（`latest` 仍为 1.3.3）。SDK 只交付契约、界面与演示站的模拟实现，不依赖服务端进度。设计见 `docs/design/v1.4.0-MCP能力开放与权限管控设计.md`，实施计划与编号见 `docs/v1.4.0-beta-release-plan.md`，宿主接法见 `docs/integration-guide.md` 4.8。
+
+### Added · 扩展点契约（批次 1）
+- **C1 两个新扩展点**：`IdeProviders` 新增 `capabilities`（`CapabilityExposureProvider`：能力登记、开放清单与修改记录、当前用户是否为管理员）和 `agentGrants`（`AgentGrantProvider`：我的授权、撤销、调用记录；管理员查看与停用客户端）。两者与已有扩展点一样逐字段按层解析。类型从包入口导出。
+- **C2 操作用户字段 `_cmaster`（v1）**：新增 `src/cmaster/`，治理服务启动运行时把操作用户写入流程输入的保留字段 `_cmaster`。导出的工具函数：
+  - `readCmasterContext` / `parseCmasterContext`：格式不对返回 `null`，不抛错；
+  - `stripReservedInput`；
+  - `describeCaller`：生成「张三 · 通过 opencode」「运维数字人 代 张三」；
+  - `resolveRunCaller`；
+  - `analyzeCmasterUsage`：静态检查是否读取操作用户、是否误声明为输入参数、哪些子流程没传、条件判断里是否用了未核实的信息。
+- **C3 调用链来源**：运行视图优先读 `WorkflowInstance.input._cmaster`；宿主剥掉 `input` 时，可以填新增的可选字段 `WorkflowInstance.delegation`。
+- **C4 模拟实现**：演示站的 `createMockProviders()` 补齐两个新扩展点。
+
+### Added · `_cmaster` 编辑支持（批次 2）
+- **X1**：流程把 `_cmaster` 声明为输入参数（`inputParameters` / `inputTemplate` / `inputSchema`）时校验报错。
+- **X2**：运行对话框与 AI 运行卡片不显示 `_cmaster`，传给 `onTriggerExecution` 的输入里去掉它；JSON 模式手填时提示。
+- **X3**：专业模式补全、任务面板快捷片段、业务模式数据胶囊新增「操作用户」字段；平台自报的字段标「未核实」，数据胶囊不提供。
+- **X4**：读取了 `_cmaster` 的流程里，子流程没传时警告，体检面板新增「传入 `_cmaster`」快速修复（`ValidationItem` 新增可选字段 `fix`）；条件判断里用了 `_cmaster.untrusted` 时警告。
+- **X5**：沙箱在流程读取 `_cmaster` 时注入模拟操作用户（`simulated: true`），手填的值一律替换。沙箱配置新增「模拟操作用户」，可以换人、模拟经智能体或团队数字人调用；默认取 `OnboardingProvider` 的当前用户。`StepFlowEditor` 新增可选属性 `sandboxCaller`。
+- **X6**：AI 系统提示说明 `_cmaster` 的读法与限制。AI 规范化、接口导入、沙箱默认输入不再把 `_cmaster` 当成普通入参。
+
+### Added · 界面（批次 3）
+- **U1「登记为 AI 能力」**：接了 `capabilities` 时出现在工具栏，组件 `CapabilityExposurePanel`。面板包括：
+  - 风险级别与依据；
+  - 开放条件，以服务端对已发布版本的分析为准，另列当前画布的检查；
+  - 给模型看的说明、输出披露、是否允许团队数字人调用；
+  - 提交评审、撤回（撤回需填原因）。
+- **U2 开放清单管理 `CapabilityOpenListManager`**：独立组件。管理员可以设置经 MCP 开放、团队数字人、客户端类型、风险级别（只能调高）、每分钟配额。保存必须填原因，修改记录用中文写出前后差异；非管理员只读。
+- **U3 智能体授权管理 `AgentGrantManager`**：独立组件。
+  - 我的授权：DCR 客户端标「名称未核实」，团队数字人标「以你的名义」；显示授权范围与到期时间、调用记录，可以撤销。
+  - 全部客户端（管理员）：可以停用客户端，需填原因。
+- **U4 运行视图调用链 `RunCallerChip`**：专业模式状态栏与业务模式运行故事显示调用链；流程被 `TERMINATE` 结束（如权限检查不通过）时显示流程级失败原因。
+- 演示站新增 `admin.html`，演示两个管理组件，可以切换主题与管理员身份。
+
+### Fixed
+- 运行状态栏放不下时换行，不再溢出画布、压住缩放按钮。
+
+### 兼容性
+- 不接新扩展点时界面与行为不变。唯一对所有流程生效的变化：`_cmaster` 成为保留名称，流程不能再把它声明为输入参数，运行对话框会去掉手填的 `_cmaster`。
+
+---
+
 ## [1.3.3] - 2026-11-30
 
 > 主题：批次 0 补审与 1.3.2 遗留问题，校验与默认值对齐 Conductor OSS v3.21.20。编号与验收见 `docs/v1.3.3-release-plan.md`。

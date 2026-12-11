@@ -230,7 +230,7 @@ const providers = { library: libraryProvider, telemetry: telemetrySink };
 </WorkflowIdeProvider>
 ```
 
-`IdeProviders` 目前包含：`library`（`LibraryProvider`）、`onboarding`（`OnboardingProvider`，见 4.6）、`telemetry`（`TelemetrySink`）。也可以只在单个组件上传 `providers` prop，或在组件内通过 `useIdeProviders()` 读取外层配置。
+`IdeProviders` 目前包含：`library`（`LibraryProvider`）、`onboarding`（`OnboardingProvider`，见 4.6）、`telemetry`（`TelemetrySink`）、`capabilities`（`CapabilityExposureProvider`）与 `agentGrants`（`AgentGrantProvider`，见 4.8）。也可以只在单个组件上传 `providers` prop，或在组件内通过 `useIdeProviders()` 读取外层配置。
 
 **解析顺序**（逐字段，高优先级缺少该字段时才落到下一层）：
 
@@ -367,6 +367,81 @@ const providers = { library: libraryProvider, telemetry: telemetrySink, onboardi
 - **敏感头不落定义**：`Authorization`、`Cookie`、`Proxy-Authorization`、`X-Api-Key`、名称含 `token` / `secret` / `api-key` 的头与 curl `-u` 一律替换为 `${workflow.input.<名称>}` 占位（值需在流程入参中提供完整头内容，如 `Bearer xxx`），导入面板给出提示，建议改用凭据管理；curl / Postman 中名称敏感的查询参数与请求体字段默认值同样占位。步骤引用的 `workflow.input.*` 会自动补进流程入参声明。
 - **限制**：仅 JSON，**不支持 YAML**（提示「YAML 请先转为 JSON 后再导入」，不引入 YAML 依赖）；不支持 multipart / 表单上传 / Cookie 参数；导入的动作只在当前流程与本次会话的动作库中，刷新后已有步骤以「专业步骤」卡片保留（定义无损），**登记为流程库能力属 v1.4.0**。
 - 埋点：`api_imported`（`format`、`count`）与每个步骤一条 `step_added`（`source: 'import'`）。示例文件见仓库 `public/sample-imports/`。
+
+### 4.8 AI 能力开放（v1.4.0）
+
+v1.4.0 让内网智能体平台与 agent 工具经 MCP 调用 CMASTER 的已登记能力。服务端（CMASTER MCP 服务、治理服务）不在 SDK 里，设计见 [`docs/design/v1.4.0-MCP能力开放与权限管控设计.md`](./design/v1.4.0-MCP能力开放与权限管控设计.md)。SDK 提供两个扩展点、四个界面，以及操作用户字段 `_cmaster` 的编辑支持。
+
+#### 两个扩展点
+
+| 扩展点 | 接到哪里 | 不接时 |
+|---|---|---|
+| `capabilities`：`CapabilityExposureProvider` | 治理服务：能力登记、开放清单 | 工具栏不出现「登记为 AI 能力」 |
+| `agentGrants`：`AgentGrantProvider` | CMASTER MCP 服务的授权管理接口（可经治理服务转发） | 不影响 IDE；授权管理组件无法使用 |
+
+```tsx
+import { WorkflowIdeProvider, WorkflowIDE } from '@yiyi_zhang/reactflow-ui';
+
+<WorkflowIdeProvider providers={{ library, capabilities, agentGrants }}>
+  <WorkflowIDE uiMode="business" />
+</WorkflowIdeProvider>
+```
+
+契约见 `src/exposure/types.ts`（类型从包入口导出）。要点：
+
+- `getViewer()` 返回当前用户与是否为 CMASTER 管理员；只有管理员能修改开放清单、停用客户端。
+- `analyze(name, version)` 由服务端按**已发布版本**检查开放条件（设计 6.3），`blockers` 非空时面板禁止提交。
+- 开放清单的读写（`listOpenList` / `updateOpenListEntry` / `listOpenListChanges`）是可选方法；`updateOpenListEntry` 必须带修改原因。风险级别只能调高；配额不是正整数、客户端类型为空时应拒绝。
+- 「开放给谁」不在开放清单里，沿用 CMASTER 按组织开放流程的权限。
+
+#### 四个界面
+
+| 界面 | 放在哪里 | 说明 |
+|---|---|---|
+| 「登记为 AI 能力」（`CapabilityExposurePanel`） | IDE 工具栏，接了 `capabilities` 时自动出现 | 风险级别与依据、开放条件、给模型看的说明、输出披露、是否允许团队数字人调用、提交评审与撤回 |
+| 开放清单管理（`CapabilityOpenListManager`） | 宿主的管理后台 | 独立组件：`<CapabilityOpenListManager provider={capabilities} theme="dark" />` |
+| 智能体授权管理（`AgentGrantManager`） | 宿主的个人中心或管理后台 | 独立组件：`<AgentGrantManager provider={agentGrants} theme="dark" isAdmin={isAdmin} />`；`isAdmin` 为真且实现了 `listClients` 时显示「全部客户端」 |
+| 运行视图调用链（`RunCallerChip`） | IDE 运行视图，自动显示 | 「张三 · 通过 opencode」「运维数字人 代 张三」；流程被 `TERMINATE` 结束时显示原因 |
+
+两个独立组件的根节点带 `data-mode`，主题由 `theme` 传入，不依赖 IDE。演示见演示站的 `admin.html`。
+
+#### 操作用户字段 `_cmaster`
+
+现有流程没有获取操作用户的字段。v1.4.0 起，**治理服务**在 MCP、IDE、OpenAPI 三个入口启动运行时，把操作用户写入流程输入的保留字段 `_cmaster`（v1）。流程从这里读取操作用户，按场景检查权限：
+
+```json
+{
+  "_cmaster": {
+    "v": 1,
+    "caller": { "userId": "u123", "userName": "张三", "orgId": "o45", "orgName": "应用运维部" },
+    "via": { "channel": "mcp", "clientName": "opencode", "shared": false },
+    "untrusted": { "requester": null, "conversationId": null },
+    "requestId": "…"
+  }
+}
+```
+
+宿主（治理服务）侧必须做到：
+
+- `caller` 只取自已认证的身份。任何入口传入的 `_cmaster` 一律丢弃后重写；团队数字人（共享客户端）调用时，`caller` 是负责人。
+- `untrusted` 只放平台自报、未经核实的信息，例如群内请求人。
+
+流程作者侧：
+
+- 读取：`"operator": "${workflow.input._cmaster.caller.userId}"`。
+- 子流程不会继承父流程的输入，要显式传下去：`"_cmaster": "${workflow.input._cmaster}"`。
+- 不要把 `_cmaster` 声明为输入参数，也不要用 `untrusted` 做判断；`_cmaster` 缺失时应拒绝运行。
+
+SDK 的支持：
+
+- 声明 `_cmaster` 时校验报错；运行对话框不显示、也不向宿主传 `_cmaster`。
+- 补全与数据胶囊提供「操作用户」字段。
+- 子流程没传 `_cmaster` 时警告，体检面板可以一键补上。
+- 沙箱按「模拟操作用户」注入，可以在沙箱配置里换人或模拟团队数字人；默认取 `OnboardingProvider` 的当前用户。
+
+工具函数从包入口导出：`readCmasterContext`、`stripReservedInput`、`describeCaller`、`resolveRunCaller`、`analyzeCmasterUsage`。
+
+宿主出于数据保护在 `onPollExecution` 里剥掉了实例的 `input` 时，可以填可选字段 `WorkflowInstance.delegation`，运行视图会用它显示调用链。
 
 ## 5. 用治理服务实现 `LibraryProvider`
 
@@ -629,9 +704,11 @@ const errors = validateWorkflowName(def.name, domainsFromServer); // 例如：�
 | `libraryProvider` | 流程库目录与版本 | v1.2.0 | 治理服务 `/api/library/*` |
 | `OnboardingProvider` | 试用、产品、业务域、上线申请 | v1.3.0 | 治理服务自助试用接口 |
 | `TelemetrySink` | 接入漏斗与使用事件 | v1.3.0 | 治理服务事件接口 |
-| `ReviewProvider` | 发布审核与影响范围 | v1.4.0 | 治理服务审核与引用索引 |
-| `ExecutionSampleProvider` | 按权限取执行样本 | v1.5.0 | 治理服务执行查询 |
-| `TemplateProvider` | 组织模板存取 | v1.5.0 | 治理服务模板接口 |
+| `CapabilityExposureProvider` | 能力登记与开放清单（4.8） | v1.4.0 | 治理服务能力目录 |
+| `AgentGrantProvider` | 智能体授权查看、撤销与调用记录（4.8） | v1.4.0 | CMASTER MCP 服务授权管理接口 |
+| `ReviewProvider` / `ApprovalProvider` | 发布审核、计划审批 | v1.5.0 | 治理服务审核与审批 |
+| `ExecutionSampleProvider` | 按权限取执行样本 | v1.6.0 | 治理服务执行查询 |
+| `TemplateProvider` | 组织模板存取 | v1.6.0 | 治理服务模板接口 |
 
 ## 10. 相关文档
 

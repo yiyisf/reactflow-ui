@@ -6,6 +6,7 @@ import React from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { CircleAlert, Info, TriangleAlert } from 'lucide-react';
+import '../../styles/tokens.css';
 import './exposure.css';
 
 export type ButtonKind = 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -27,7 +28,9 @@ export function buttonStyle(kind: ButtonKind = 'secondary', opts: { size?: 'sm' 
         border: '1px solid transparent',
     };
     const byKind: Record<ButtonKind, CSSProperties> = {
-        primary: { background: 'var(--cm-brand-500)', color: 'var(--cm-on-brand)', borderColor: 'var(--cm-brand-500)' },
+        // 走品牌别名：随 data-brand / data-mode 切换（浅色主题用 brand-600 保证对比度；已弃用的蓝色主题仍为蓝色）。
+        // 组件根节点必须带 data-brand，否则 --color-on-accent 会落到默认的白色。
+        primary: { background: 'var(--color-accent)', color: 'var(--color-on-accent)', borderColor: 'var(--color-accent)' },
         secondary: { background: 'var(--cm-surface-3)', color: 'var(--cm-text-primary)', borderColor: 'var(--cm-border-default)' },
         ghost: { background: 'transparent', color: 'var(--cm-text-secondary)', borderColor: 'var(--cm-border-default)' },
         danger: { background: 'var(--cm-status-failed)', color: 'var(--cm-on-danger)', borderColor: 'var(--cm-status-failed)' },

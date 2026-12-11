@@ -28,7 +28,7 @@ export function AdminDemo() {
             style={{
                 background: 'transparent', border: 'none', fontFamily: 'inherit', fontSize: 13, fontWeight: 600, cursor: 'pointer',
                 padding: '14px 12px', color: view === v ? 'var(--cm-text-primary)' : 'var(--cm-text-secondary)',
-                borderBottom: view === v ? '2px solid var(--cm-brand-500)' : '2px solid transparent',
+                borderBottom: view === v ? '2px solid var(--color-accent)' : '2px solid transparent',
             }}
         >
             {label}
@@ -36,7 +36,7 @@ export function AdminDemo() {
     );
 
     return (
-        <div data-mode={theme} style={{ minHeight: '100vh', width: '100%', background: 'var(--cm-canvas)', colorScheme: theme, display: 'flex', flexDirection: 'column' }}>
+        <div data-mode={theme} data-brand="orange" style={{ minHeight: '100vh', width: '100%', background: 'var(--cm-canvas)', colorScheme: theme, display: 'flex', flexDirection: 'column' }}>
             <header style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '0 24px', height: 48, background: 'var(--cm-surface-0)', borderBottom: '1px solid var(--cm-border-default)', color: 'var(--cm-text-primary)' }}>
                 <strong style={{ fontSize: 14 }}>CMASTER 管理后台（演示）</strong>
                 <nav role="tablist" aria-label="管理页" style={{ display: 'flex', alignSelf: 'stretch', alignItems: 'flex-end' }}>

@@ -74,5 +74,16 @@ for (const theme of THEMES) {
         await expect(page.getByRole('table').getByText('mcporter')).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`grants-${theme}-clients.png`);
+
+        // 停用客户端：必须填原因，按钮写明后果
+        const row = page.getByRole('row').filter({ hasText: 'mcporter' });
+        await row.getByRole('button', { name: '停用客户端' }).click();
+        const disable = page.getByRole('dialog', { name: '停用「mcporter」？' });
+        const go = disable.getByRole('button', { name: '停用并吊销 1 个授权' });
+        await expect(go).toBeDisabled();
+        await disable.getByLabel(/停用原因/).fill('演练');
+        await go.click();
+        await expect(page.getByText('已停用「mcporter」，并吊销了它名下的全部授权。')).toBeVisible();
+        await expect(page.getByRole('row').filter({ hasText: 'mcporter' }).getByText('已停用')).toBeVisible();
     });
 }

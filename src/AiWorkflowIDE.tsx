@@ -30,6 +30,7 @@ import { useLibraryCatalogLoader, useLibraryCatalogSnapshot } from './library/us
 import type { LibraryProvider } from './library/types';
 import type { IdeProviders } from './providers/types';
 import { useResolvedProviders } from './providers/WorkflowIdeProvider';
+import { CapabilityExposureEntry } from './components/exposure/CapabilityExposureEntry';
 import { useTelemetry, useIdeOpenedOnce, useProStoreTelemetry } from './telemetry/useTelemetry';
 import type { ExecutionActions, ThemeMode, ThemeColor, LayoutDirection, ViewMode, WorkflowExecutionInput } from './types/workflow';
 import type { CustomTool } from './services/ai/toolRegistry';
@@ -910,6 +911,10 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
                         </button>
                     )}
                     <OnboardingToolbarButtons c={onboarding} />
+                    <CapabilityExposureEntry
+                        provider={resolvedProviders.capabilities}
+                        disabled={!!aiStore.pendingProposal}
+                    />
                     <div className="biz-view-toggle">
                         <button
                             className={`biz-view-toggle-btn ${!showBusinessView ? 'active' : ''}`}

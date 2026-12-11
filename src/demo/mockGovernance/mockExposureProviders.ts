@@ -31,6 +31,11 @@ export interface MockExposureOptions {
   isAdmin?: boolean;
   /** 固定「现在」，便于测试；默认 Date.now */
   now?: () => number;
+  /**
+   * 演示站没有真实的发布：返回同名流程的当前画布定义时，按它检查开放条件（便于演示「改好后提交」）。
+   * 不提供或返回 null 时，按演示流程库里的最新发布版本检查。
+   */
+  getDraftDef?: (workflowName: string) => WorkflowDef | null;
 }
 
 interface FailureControl {
@@ -150,6 +155,10 @@ function analyzeDef(def: WorkflowDef | null, name: string): CapabilityAnalysis {
 
 export function createMockCapabilityProvider(options: MockExposureOptions = {}): MockCapabilityProvider {
   const gate = createGate(options.latencyMs ?? 300);
+  const defFor = (name: string): WorkflowDef | null => {
+    const draft = options.getDraftDef?.(name);
+    return draft && draft.name === name ? draft : latestPublished(name);
+  };
   const user = options.user ?? { ...DEMO_USER };
   let isAdmin = options.isAdmin ?? true;
   const now = options.now ?? Date.now;
@@ -235,12 +244,12 @@ export function createMockCapabilityProvider(options: MockExposureOptions = {}):
 
     async analyze(workflowName, _version, signal) {
       await gate.enter(signal);
-      return analyzeDef(latestPublished(workflowName), workflowName);
+      return analyzeDef(defFor(workflowName), workflowName);
     },
 
     async submit(draft) {
       await gate.enter();
-      const analysis = analyzeDef(latestPublished(draft.workflowName), draft.workflowName);
+      const analysis = analyzeDef(defFor(draft.workflowName), draft.workflowName);
       if (analysis.blockers.length > 0) {
         throw new Error(`不满足开放条件：${analysis.blockers[0].message}`);
       }

@@ -233,9 +233,9 @@
     display: flex;
     flex-direction: row;
     /* Ensure row alignment */
-    flex-wrap: nowrap;
-    /* Prevent wrapping */
-    gap: 32px;
+    /* 放得下时一行；放不下时换行（各项内部 nowrap，不会竖排） */
+    flex-wrap: wrap;
+    gap: 24px;
     align-items: center;
     font-size: 14px;
     color: var(--text-primary);
@@ -244,6 +244,10 @@
     /* Ensure clicks work */
     width: max-content;
     /* Shrink to fit content */
+    /* v1.4.0：加上调用链与流程失败原因后一行可能放不下，限制宽度，超出时换行，不再溢出到画面外 */
+    max-width: calc(100vw - 48px);
+    box-sizing: border-box;
+    row-gap: 8px;
 }
 
 .execution-status-bar .status-item {

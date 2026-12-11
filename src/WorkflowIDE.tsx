@@ -20,6 +20,7 @@ import { useLibraryCatalogLoader, useLibraryCatalogSnapshot } from './library/us
 import type { LibraryProvider } from './library/types';
 import type { IdeProviders } from './providers/types';
 import { useResolvedProviders } from './providers/WorkflowIdeProvider';
+import { CapabilityExposureEntry } from './components/exposure/CapabilityExposureEntry';
 import { useTelemetry, useIdeOpenedOnce, useProStoreTelemetry } from './telemetry/useTelemetry';
 import { StepFlowEditor } from './components/business/StepFlowEditor';
 import { TemplateGallery } from './components/template/TemplateGallery';
@@ -597,6 +598,13 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
                 )}
                 {/* 自助接入：新建流程 / 申请上线 */}
                 {mode !== 'run' && <OnboardingToolbarButtons c={onboarding} />}
+                {/* v1.4.0：登记为 AI 能力（接了 capabilities 扩展点时显示） */}
+                {mode !== 'run' && (
+                    <CapabilityExposureEntry
+                        provider={resolvedProviders.capabilities}
+                        disabled={readOnly || !!workflowExecution}
+                    />
+                )}
 
                 {/* 模板中心按钮（编辑/查看态下可用） */}
                 {mode !== 'run' && (

@@ -1,0 +1,40 @@
+/* v1.4.0 AI 能力开放界面 */
+@keyframes cm-exposure-spin {
+    to { transform: rotate(360deg); }
+}
+.cm-spin {
+    animation: cm-exposure-spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .cm-spin { animation: none; }
+}
+.cm-exposure-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+.cm-exposure-table th {
+    text-align: left;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--cm-text-secondary);
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--cm-border-default);
+    white-space: nowrap;
+}
+.cm-exposure-table td {
+    padding: 10px;
+    border-bottom: 1px solid var(--cm-border-subtle);
+    vertical-align: middle;
+    color: var(--cm-text-primary);
+}
+.cm-exposure-table tr:hover td {
+    background: var(--cm-surface-2);
+}
+.cm-exposure-root button:focus-visible,
+.cm-exposure-root input:focus-visible,
+.cm-exposure-root select:focus-visible,
+.cm-exposure-root textarea:focus-visible {
+    outline: 2px solid var(--cm-focus-ring);
+    outline-offset: 2px;
+}

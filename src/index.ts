@@ -145,8 +145,13 @@ export type {
     AgentGrantProvider,
 } from './exposure';
 export * from './cmaster';
-export { CapabilityExposurePanel, RunCallerChip } from './components/exposure';
-export type { CapabilityExposurePanelProps, RunCallerChipProps } from './components/exposure';
+export { CapabilityExposurePanel, CapabilityOpenListManager, AgentGrantManager, RunCallerChip } from './components/exposure';
+export type {
+    CapabilityExposurePanelProps,
+    CapabilityOpenListManagerProps,
+    AgentGrantManagerProps,
+    RunCallerChipProps,
+} from './components/exposure';
 // 自助接入：向导 / 命名生成器 / 申请上线面板与纯函数
 export { WorkflowNameBuilder, OnboardingWizard, PromotionPanel, OnboardingGuideCard } from './components/onboarding';
 export type {

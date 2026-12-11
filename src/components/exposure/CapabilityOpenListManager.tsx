@@ -105,7 +105,7 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
     }, [saving, drafts]);
 
     return (
-        <div data-mode={theme} className="cm-exposure-root" style={{ background: 'var(--cm-canvas)', color: 'var(--cm-text-primary)', padding: 24, fontSize: 13, colorScheme: theme, minHeight: '100%', boxSizing: 'border-box' }}>
+        <div data-mode={theme} data-brand="orange" className="cm-exposure-root" style={{ background: 'var(--cm-canvas)', color: 'var(--cm-text-primary)', padding: 24, fontSize: 13, colorScheme: theme, minHeight: '100%', boxSizing: 'border-box' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
                 <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, flex: 1 }}>开放清单</h1>
                 {entries && (

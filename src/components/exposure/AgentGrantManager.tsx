@@ -23,7 +23,7 @@ export function AgentGrantManager({ provider, theme = 'dark', isAdmin = false }:
     const showClients = isAdmin && typeof provider.listClients === 'function';
     const [tab, setTab] = useState<Tab>('mine');
     return (
-        <div data-mode={theme} className="cm-exposure-root" style={{ background: 'var(--cm-canvas)', color: 'var(--cm-text-primary)', padding: 24, fontSize: 13, colorScheme: theme, minHeight: '100%', boxSizing: 'border-box' }}>
+        <div data-mode={theme} data-brand="orange" className="cm-exposure-root" style={{ background: 'var(--cm-canvas)', color: 'var(--cm-text-primary)', padding: 24, fontSize: 13, colorScheme: theme, minHeight: '100%', boxSizing: 'border-box' }}>
             <h1 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700 }}>智能体授权</h1>
             <p style={{ margin: '0 0 16px', color: 'var(--cm-text-secondary)', lineHeight: 1.6 }}>
                 智能体只能在你授权的范围内、以你的权限调用 CMASTER。在浏览器里退出登录不会撤销这些授权，要撤销请在这里操作；离职或调岗时会自动撤销。
@@ -41,7 +41,7 @@ export function AgentGrantManager({ provider, theme = 'dark', isAdmin = false }:
                                 background: 'transparent', border: 'none', fontFamily: 'inherit', fontSize: 13, fontWeight: 600, cursor: 'pointer',
                                 padding: '8px 12px', marginBottom: -1,
                                 color: tab === k ? 'var(--cm-text-primary)' : 'var(--cm-text-secondary)',
-                                borderBottom: tab === k ? '2px solid var(--cm-brand-500)' : '2px solid transparent',
+                                borderBottom: tab === k ? '2px solid var(--color-accent)' : '2px solid transparent',
                             }}
                         >
                             {label}

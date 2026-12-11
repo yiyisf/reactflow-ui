@@ -40,6 +40,20 @@ jobs:
           fi
           echo "Publishing version $(node -p "require('./package.json').version")"
 
+      # Pre-releases (1.4.0-beta.0) go to the dist-tag named after the pre-release id ("beta"), never to "latest".
+      # npm 11 refuses to publish a pre-release without --tag; older npm would have moved "latest" to it.
       - name: Publish to npm (via OIDC Trusted Publishing)
-        run: npm publish --provenance --access public
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          case "$VERSION" in
+            *-*)
+              PRE="${VERSION#*-}"
+              DIST_TAG="${PRE%%.*}"
+              echo "Pre-release $VERSION -> dist-tag $DIST_TAG"
+              npm publish --provenance --access public --tag "$DIST_TAG"
+              ;;
+            *)
+              npm publish --provenance --access public
+              ;;
+          esac
 

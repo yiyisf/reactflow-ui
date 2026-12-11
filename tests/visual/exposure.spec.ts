@@ -11,7 +11,12 @@ const THEMES = ['dark', 'light'] as const;
 
 /** 夹具挂在 window 上的测试钩子 */
 type FixtureWindow = Window & {
-    __store: { getState(): { updateTask(ref: string, field: string, value: unknown): void } };
+    __store: {
+        getState(): {
+            updateTask(ref: string, field: string, value: unknown): void;
+            workflowInstance: { input?: { _cmaster?: { caller?: { userName?: string }; via?: { shared?: boolean }; simulated?: boolean } } } | null;
+        };
+    };
     __showRun(kind: 'mcp' | 'shared'): void;
 };
 
@@ -72,3 +77,29 @@ for (const theme of THEMES) {
         await expect(page).toHaveScreenshot(`run-caller-${theme}-shared.png`);
     });
 }
+
+for (const theme of THEMES) {
+    test(`sandbox caller · ${theme}`, async ({ page }) => {
+        await page.goto(`/tests/visual/fixtures/exposure.html?theme=${theme}`);
+        await expect(page.locator(`[data-mode="${theme}"]`).first()).toBeAttached();
+        await page.getByTitle(/人工模拟数据配置台/).first().click();
+        const dialog = page.getByRole('dialog', { name: '本地沙箱试运行配置台' });
+        const section = dialog.getByRole('group', { name: '模拟操作用户' });
+        await expect(section).toBeVisible();
+        await expect(section.getByLabel('姓名')).toHaveValue('沙箱模拟用户');
+        await section.getByLabel('用户 ID').fill('u-lisi');
+        await section.getByLabel('姓名').fill('李四');
+        await section.getByRole('radio', { name: '团队数字人' }).check();
+        await section.getByLabel(/群内请求人/).fill('王五');
+        await settle(page);
+        await expect(section).toHaveScreenshot(`sandbox-caller-${theme}.png`);
+
+        await dialog.getByRole('button', { name: /应用模拟数据并启动沙箱试运行/ }).click();
+        // 沙箱按模拟操作用户注入 _cmaster（标 simulated），手填的值不会被采用
+        await page.waitForFunction(() => {
+            const ctx = (window as unknown as FixtureWindow).__store.getState().workflowInstance?.input?._cmaster;
+            return ctx?.caller?.userName === '李四' && ctx.via?.shared === true && ctx.simulated === true;
+        });
+    });
+}
+

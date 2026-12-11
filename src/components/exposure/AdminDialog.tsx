@@ -59,6 +59,7 @@ export function AdminDialog({ title, theme, onClose, children, footer, width = 4
     return createPortal(
         <div
             data-mode={theme}
+            data-brand="orange"
             onClick={onClose}
             style={{
                 position: 'fixed', inset: 0, zIndex: 2000, background: 'var(--cm-overlay)',

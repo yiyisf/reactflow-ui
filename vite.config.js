@@ -58,6 +58,7 @@ export default defineConfig(({ mode }) => {
             v13: path.resolve(__dirname, 'v1-3.html'),
             v132: path.resolve(__dirname, 'v1-3-2.html'),
             app: path.resolve(__dirname, 'app.html'),
+            admin: path.resolve(__dirname, 'admin.html'),
           },
         },
       },

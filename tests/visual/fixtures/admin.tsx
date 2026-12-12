@@ -8,13 +8,13 @@ import '../../../src/index.css';
 import '../../../src/styles/tokens.css';
 import { CapabilityOpenListManager } from '../../../src/components/exposure/CapabilityOpenListManager';
 import { AgentGrantManager } from '../../../src/components/exposure/AgentGrantManager';
-import { createMockAgentGrantProvider, createMockCapabilityProvider } from '../../../src/demo/mockGovernance';
+import { createMockAgentGrantProvider, createMockCapabilityProvider, createMockGrantState } from '../../../src/demo/mockGovernance';
 
 const q = new URLSearchParams(location.search);
 const theme = q.get('theme') === 'light' ? 'light' : 'dark';
 const isAdmin = q.get('admin') !== '0';
 const NOW = Date.parse('2027-01-05T10:00:00+08:00');
-const opts = { latencyMs: 0, isAdmin, now: () => NOW };
+const opts = { latencyMs: 0, isAdmin, now: () => NOW, grantState: createMockGrantState(() => NOW) };
 
 // 「到期天数」按真实时间计算；固定页面时间，截图才稳定
 const RealDate = Date;

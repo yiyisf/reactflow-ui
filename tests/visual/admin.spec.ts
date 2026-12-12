@@ -79,7 +79,7 @@ for (const theme of THEMES) {
         const row = page.getByRole('row').filter({ hasText: 'mcporter' });
         await row.getByRole('button', { name: '停用客户端' }).click();
         const disable = page.getByRole('dialog', { name: '停用「mcporter」？' });
-        const go = disable.getByRole('button', { name: '停用并吊销 1 个授权' });
+        const go = disable.getByRole('button', { name: '停用并吊销 2 个授权' });
         await expect(go).toBeDisabled();
         await disable.getByLabel(/停用原因/).fill('演练');
         await go.click();

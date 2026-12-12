@@ -7,6 +7,7 @@ import type { IdeEvent, TelemetrySink } from '../telemetry/types';
 import {
     createMockAgentGrantProvider,
     createMockCapabilityProvider,
+    createMockGrantState,
     createMockGovernanceProvider,
     createMockOnboardingProvider,
 } from './mockGovernance';
@@ -33,7 +34,15 @@ export function createMockProviders(
         library: createMockGovernanceProvider(),
         onboarding: createMockOnboardingProvider(options.onboarding),
         telemetry: consoleSink,
-        capabilities: createMockCapabilityProvider(options.exposure),
-        agentGrants: createMockAgentGrantProvider(options.exposure),
+        ...exposureProviders(options.exposure),
+    };
+}
+
+/** 能力登记与授权管理共用一份授权数据：急停的客户端、用户粒度会改动授权 */
+function exposureProviders(options: MockExposureOptions = {}) {
+    const grantState = options.grantState ?? createMockGrantState(options.now);
+    return {
+        capabilities: createMockCapabilityProvider({ ...options, grantState }),
+        agentGrants: createMockAgentGrantProvider({ ...options, grantState }),
     };
 }

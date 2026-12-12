@@ -1,4 +1,5 @@
 import type {
+  AdminAgentGrant,
   AgentActivity,
   AgentClient,
   AgentGrant,
@@ -6,9 +7,12 @@ import type {
   CapabilityAnalysis,
   CapabilityExposure,
   CapabilityExposureProvider,
+  CapabilitySideEffects,
   OpenListChange,
   OpenListEntry,
   OpenListPatch,
+  KillSwitch,
+  KillSwitchTarget,
   RiskLevel,
 } from '../../exposure/types';
 import type { WorkflowDef } from '../../types/conductor';
@@ -36,6 +40,11 @@ export interface MockExposureOptions {
    * 不提供或返回 null 时，按演示流程库里的最新发布版本检查。
    */
   getDraftDef?: (workflowName: string) => WorkflowDef | null;
+  /**
+   * 授权与客户端的共享状态（beta.1）：急停的客户端、用户粒度要改动授权数据。
+   * createMockProviders 让两个模拟实现共用一份；单独创建时各自有一份。
+   */
+  grantState?: MockGrantState;
 }
 
 interface FailureControl {
@@ -164,6 +173,8 @@ export function createMockCapabilityProvider(options: MockExposureOptions = {}):
   const now = options.now ?? Date.now;
   const iso = () => new Date(now()).toISOString();
   let seq = 0;
+  const grantState = options.grantState ?? createMockGrantState(now);
+  const switches: KillSwitch[] = [];
 
   const seedAt = new Date(now() - 3 * 86_400_000).toISOString();
   const exposures = new Map<string, CapabilityExposure>();
@@ -175,6 +186,7 @@ export function createMockCapabilityProvider(options: MockExposureOptions = {}):
     displayName: string,
     reviewStatus: CapabilityExposure['reviewStatus'],
     entry: Pick<OpenListEntry, 'exposedViaMcp' | 'allowSharedClients' | 'clientTypes'> & { perMinute: number },
+    sideEffects: CapabilitySideEffects,
   ) => {
     const def = latestPublished(name);
     const version = def?.version ?? 1;
@@ -189,6 +201,7 @@ export function createMockCapabilityProvider(options: MockExposureOptions = {}):
       outputDisclosure: {},
       allowSharedClients: entry.allowSharedClients,
       owner: { id: 'u-zhangsan', name: '张三' },
+      sideEffects: { ...sideEffects },
       reviewStatus,
       riskLevel,
       updatedAt: seedAt,
@@ -206,6 +219,7 @@ export function createMockCapabilityProvider(options: MockExposureOptions = {}):
         quota: { perMinute: entry.perMinute },
         updatedAt: seedAt,
         updatedBy: '张三',
+        sideEffects: { ...sideEffects },
       });
       changes.set(capabilityId, []);
     }
@@ -213,13 +227,13 @@ export function createMockCapabilityProvider(options: MockExposureOptions = {}):
 
   seed(DEMO_WORKFLOW_NAMES.METRIC, '查询监控指标', 'approved', {
     exposedViaMcp: true, allowSharedClients: true, clientTypes: ['registered', 'cimd', 'dcr'], perMinute: 60,
-  });
+  }, { kind: 'read', reversible: true });
   seed(DEMO_WORKFLOW_NAMES.ECS_SNAPSHOT, '云主机快照', 'approved', {
     exposedViaMcp: true, allowSharedClients: false, clientTypes: ['registered', 'cimd'], perMinute: 10,
-  });
+  }, { kind: 'write', reversible: true, note: '只新增快照，不改动原云主机' });
   seed(DEMO_WORKFLOW_NAMES.AUTO_SCALE, '告警自动扩容', 'pending', {
     exposedViaMcp: false, allowSharedClients: false, clientTypes: ['registered'], perMinute: 10,
-  });
+  }, { kind: 'write', reversible: true });
 
   const requireAdmin = () => {
     if (!isAdmin) throw new Error('只有 CMASTER 管理员可以修改开放清单');
@@ -244,12 +258,12 @@ export function createMockCapabilityProvider(options: MockExposureOptions = {}):
 
     async analyze(workflowName, _version, signal) {
       await gate.enter(signal);
-      return analyzeDef(defFor(workflowName), workflowName);
+      return withSideEffects(analyzeDef(defFor(workflowName), workflowName), exposures.get(workflowName)?.sideEffects);
     },
 
     async submit(draft) {
       await gate.enter();
-      const analysis = analyzeDef(defFor(draft.workflowName), draft.workflowName);
+      const analysis = withSideEffects(analyzeDef(defFor(draft.workflowName), draft.workflowName), draft.sideEffects);
       if (analysis.blockers.length > 0) {
         throw new Error(`不满足开放条件：${analysis.blockers[0].message}`);
       }
@@ -322,37 +336,130 @@ export function createMockCapabilityProvider(options: MockExposureOptions = {}):
       await gate.enter(signal);
       return structuredClone(changes.get(capabilityId) ?? []);
     },
+
+    async listKillSwitches(signal) {
+      // 非管理员也能看急停状态（只读）
+      await gate.enter(signal);
+      // 生效中的在前，其余按启用时间倒序
+      return structuredClone([...switches].sort((a, b) =>
+        a.status === b.status ? b.activatedAt.localeCompare(a.activatedAt) : a.status === 'active' ? -1 : 1));
+    },
+
+    async activateKillSwitch(target, reason) {
+      await gate.enter();
+      requireAdmin();
+      if (!reason.trim()) throw new Error('请填写急停原因');
+      const same = switches.find((k) => k.status === 'active' && sameTarget(k.target, target));
+      if (same) return structuredClone(same);
+      let targetLabel: string | undefined;
+      const effect: KillSwitch['effect'] = {};
+      if (target.scope === 'global') {
+        targetLabel = target.keepReadOnly ? '全部 MCP 调用（保留只读查询）' : '全部 MCP 调用';
+      } else if (target.scope === 'capability') {
+        const e = openList.get(target.capabilityId);
+        if (!e) throw new Error('开放清单里没有这个能力');
+        targetLabel = e.displayName;
+        // 演示：终止运行中的实例时假定有 2 个正在运行
+        effect.terminatedRuns = target.terminateRunning ? 2 : 0;
+      } else if (target.scope === 'client') {
+        const c = grantState.clients.get(target.clientId);
+        if (!c) throw new Error('客户端不存在');
+        targetLabel = c.name;
+        effect.revokedGrants = grantState.disableClient(target.clientId);
+      } else {
+        if (!target.userId.trim()) throw new Error('请填写用户 ID');
+        targetLabel = grantState.userName(target.userId) ?? target.userId;
+        effect.revokedGrants = grantState.revokeUser(target.userId);
+      }
+      seq += 1;
+      const k: KillSwitch = {
+        id: `ks-${seq}`,
+        target: structuredClone(target),
+        targetLabel,
+        status: 'active',
+        activatedAt: iso(),
+        activatedBy: user.name,
+        reason: reason.trim(),
+        effect,
+      };
+      switches.push(k);
+      return structuredClone(k);
+    },
+
+    async releaseKillSwitch(id, reason) {
+      await gate.enter();
+      requireAdmin();
+      if (!reason.trim()) throw new Error('请填写解除原因');
+      const k = switches.find((x) => x.id === id);
+      if (!k) throw new Error('急停记录不存在');
+      if (k.status === 'released') return structuredClone(k);
+      k.status = 'released';
+      k.releasedAt = iso();
+      k.releasedBy = user.name;
+      k.releaseReason = reason.trim();
+      return structuredClone(k);
+    },
   };
 }
 
-export function createMockAgentGrantProvider(options: MockExposureOptions = {}): MockAgentGrantProvider {
-  const gate = createGate(options.latencyMs ?? 300);
-  const isAdmin = options.isAdmin ?? true;
-  const now = options.now ?? Date.now;
+function sameTarget(a: KillSwitchTarget, b: KillSwitchTarget): boolean {
+  if (a.scope !== b.scope) return false;
+  if (a.scope === 'global') return true;
+  if (a.scope === 'client' && b.scope === 'client') return a.clientId === b.clientId;
+  if (a.scope === 'capability' && b.scope === 'capability') return a.capabilityId === b.capabilityId;
+  if (a.scope === 'user' && b.scope === 'user') return a.userId === b.userId;
+  return false;
+}
+
+/** 删除且不可逆的能力判为 L3（v1.5.0 之前不经 MCP 开放） */
+function withSideEffects(a: CapabilityAnalysis, se: CapabilitySideEffects | undefined): CapabilityAnalysis {
+  if (!se || se.kind !== 'delete' || se.reversible) return a;
+  const blockers = a.blockers.some((b) => b.message.includes('L3'))
+    ? a.blockers
+    : [...a.blockers, { message: '会删除且不可逆，判为 L3：v1.5.0 之前不经 MCP 开放' }];
+  return { ...a, riskLevel: 'L3', riskReasons: [...a.riskReasons, { taskRef: '副作用声明', action: '删除且不可逆', level: 'L3' }], blockers };
+}
+
+/** 授权与客户端的内存数据，两个模拟实现共用 */
+export interface MockGrantState {
+  clients: Map<string, AgentClient>;
+  grants: Map<string, AdminAgentGrant>;
+  activity: Map<string, AgentActivity[]>;
+  /** 停用客户端并吊销其名下全部授权，返回吊销数 */
+  disableClient(clientId: string): number;
+  /** 吊销某个用户的全部授权，返回吊销数 */
+  revokeUser(userId: string): number;
+  /** 删除一个授权（及其调用记录） */
+  revokeGrant(grantId: string): boolean;
+  /** 已知的用户名（急停按用户时显示） */
+  userName(userId: string): string | undefined;
+}
+
+export function createMockGrantState(now: () => number = Date.now): MockGrantState {
   const day = 86_400_000;
   const at = (offsetMs: number) => new Date(now() + offsetMs).toISOString();
-
   const clients = new Map<string, AgentClient>([
     ['cl-opencode', {
       id: 'cl-opencode', name: 'opencode', registration: 'cimd', shared: false, status: 'active',
-      grantCount: 1, createdAt: at(-20 * day), lastUsedAt: at(-3_600_000),
+      grantCount: 0, createdAt: at(-20 * day), lastUsedAt: at(-3_600_000),
     }],
     ['cl-mcporter', {
       id: 'cl-mcporter', name: 'mcporter', registration: 'dcr', shared: false, status: 'active',
-      grantCount: 1, createdAt: at(-6 * day), lastUsedAt: at(-2 * day),
+      grantCount: 0, createdAt: at(-6 * day), lastUsedAt: at(-2 * day),
     }],
     ['cl-ops-dh', {
       id: 'cl-ops-dh', name: '运维数字人', registration: 'registered', shared: true, status: 'active',
-      owner: { id: 'demo-user', name: '演示用户' }, grantCount: 1, createdAt: at(-10 * day), lastUsedAt: at(-600_000),
+      owner: { id: 'demo-user', name: '演示用户' }, grantCount: 0, createdAt: at(-10 * day), lastUsedAt: at(-600_000),
     }],
   ]);
-
-  const grants = new Map<string, AgentGrant>();
+  const grants = new Map<string, AdminAgentGrant>();
   const activity = new Map<string, AgentActivity[]>();
-  const addGrant = (grantId: string, clientId: string, scopes: AgentGrant['scopes'], createdDaysAgo: number, items: AgentActivity[]) => {
+  const users = new Map<string, string>([['demo-user', '演示用户'], ['u-zhangsan', '张三'], ['u-lisi', '李四']]);
+  const add = (grantId: string, userId: string, clientId: string, scopes: AgentGrant['scopes'], createdDaysAgo: number, items: AgentActivity[]) => {
     const c = clients.get(clientId)!;
     grants.set(grantId, {
       grantId,
+      user: { id: userId, name: users.get(userId) ?? userId },
       client: { id: c.id, name: c.name, registration: c.registration, shared: c.shared },
       scopes,
       createdAt: at(-createdDaysAgo * day),
@@ -361,23 +468,82 @@ export function createMockAgentGrantProvider(options: MockExposureOptions = {}):
     });
     activity.set(grantId, items);
   };
-  addGrant('gr-1', 'cl-opencode', ['cmaster.capability.read', 'cmaster.run'], 12, [
+  add('gr-1', 'demo-user', 'cl-opencode', ['cmaster.capability.read', 'cmaster.run'], 12, [
     { at: at(-3_600_000), tool: 'apply_plan', capabilityId: 'cap-2', workflowId: 'wf-demo-1001', outcome: 'success' },
     { at: at(-3_700_000), tool: 'plan_capability_run', capabilityId: 'cap-2', outcome: 'success' },
     { at: at(-day), tool: 'apply_plan', capabilityId: 'cap-2', workflowId: 'wf-demo-0998', outcome: 'denied', reason: '演示用户 没有 订单系统 的快照权限' },
     { at: at(-2 * day), tool: 'search_capabilities', outcome: 'success' },
   ]);
-  addGrant('gr-2', 'cl-mcporter', ['cmaster.capability.read'], 6, [
+  add('gr-2', 'demo-user', 'cl-mcporter', ['cmaster.capability.read'], 6, [
     { at: at(-2 * day), tool: 'search_capabilities', outcome: 'success' },
   ]);
-  addGrant('gr-3', 'cl-ops-dh', ['cmaster.capability.read', 'cmaster.run'], 10, [
+  add('gr-3', 'demo-user', 'cl-ops-dh', ['cmaster.capability.read', 'cmaster.run'], 10, [
     { at: at(-600_000), tool: 'apply_plan', capabilityId: 'cap-1', workflowId: 'wf-demo-1003', outcome: 'success', untrustedRequester: '李四' },
     { at: at(-900_000), tool: 'apply_plan', capabilityId: 'cap-1', workflowId: 'wf-demo-1002', outcome: 'failed', reason: '监控服务超时', untrustedRequester: '王五' },
   ]);
+  // 其他用户的授权：只在管理员视图（listGrants）里可见
+  add('gr-4', 'u-zhangsan', 'cl-opencode', ['cmaster.capability.read', 'cmaster.run'], 4, [
+    { at: at(-5 * 3_600_000), tool: 'apply_plan', capabilityId: 'cap-1', workflowId: 'wf-demo-1010', outcome: 'success' },
+  ]);
+  add('gr-5', 'u-lisi', 'cl-mcporter', ['cmaster.capability.read'], 2, []);
 
+  const recount = () => {
+    for (const c of clients.values()) c.grantCount = 0;
+    for (const g of grants.values()) {
+      const c = clients.get(g.client.id);
+      if (c) c.grantCount += 1;
+    }
+  };
+  recount();
+
+  const revokeWhere = (pred: (g: AdminAgentGrant) => boolean) => {
+    let n = 0;
+    for (const [id, g] of grants) {
+      if (pred(g)) {
+        grants.delete(id);
+        activity.delete(id);
+        n += 1;
+      }
+    }
+    recount();
+    return n;
+  };
+
+  return {
+    clients,
+    grants,
+    activity,
+    disableClient(clientId) {
+      const c = clients.get(clientId);
+      if (!c) throw new Error('客户端不存在');
+      c.status = 'disabled';
+      return revokeWhere((g) => g.client.id === clientId);
+    },
+    revokeUser(userId) {
+      return revokeWhere((g) => g.user.id === userId);
+    },
+    revokeGrant(grantId) {
+      return revokeWhere((g) => g.grantId === grantId) > 0;
+    },
+    userName(userId) {
+      return users.get(userId);
+    },
+  };
+}
+
+export function createMockAgentGrantProvider(options: MockExposureOptions = {}): MockAgentGrantProvider {
+  const gate = createGate(options.latencyMs ?? 300);
+  const isAdmin = options.isAdmin ?? true;
+  const me = options.user ?? { ...DEMO_USER };
+  const state = options.grantState ?? createMockGrantState(options.now);
   const PAGE = 20;
   const requireAdmin = () => {
     if (!isAdmin) throw new Error('只有 CMASTER 管理员可以管理客户端');
+  };
+  /** 去掉授权人，作为「我的授权」返回 */
+  const mine = (g: AdminAgentGrant): AgentGrant => {
+    const { user: _user, ...rest } = g;
+    return structuredClone(rest);
   };
 
   return {
@@ -385,22 +551,19 @@ export function createMockAgentGrantProvider(options: MockExposureOptions = {}):
 
     async listMyGrants(signal) {
       await gate.enter(signal);
-      return [...grants.values()].map((g) => structuredClone(g));
+      return [...state.grants.values()].filter((g) => g.user.id === me.id).map(mine);
     },
 
     async revoke(grantId) {
       await gate.enter();
-      const g = grants.get(grantId);
-      if (!g) throw new Error('授权不存在或已撤销');
-      grants.delete(grantId);
-      activity.delete(grantId);
-      const c = clients.get(g.client.id);
-      if (c) c.grantCount = Math.max(0, c.grantCount - 1);
+      const g = state.grants.get(grantId);
+      if (!g || g.user.id !== me.id) throw new Error('授权不存在或已撤销');
+      state.revokeGrant(grantId);
     },
 
     async listActivity(grantId, page, signal) {
       await gate.enter(signal);
-      const items = activity.get(grantId);
+      const items = state.activity.get(grantId);
       if (!items) throw new Error('授权不存在或已撤销');
       const start = page?.cursor ? Number(page.cursor) : 0;
       const slice = items.slice(start, start + PAGE);
@@ -411,23 +574,33 @@ export function createMockAgentGrantProvider(options: MockExposureOptions = {}):
     async listClients(signal) {
       await gate.enter(signal);
       requireAdmin();
-      return [...clients.values()].map((c) => structuredClone(c));
+      return [...state.clients.values()].map((c) => structuredClone(c));
     },
 
     async disableClient(clientId, reason) {
       await gate.enter();
       requireAdmin();
       if (!reason.trim()) throw new Error('请填写停用原因');
-      const c = clients.get(clientId);
-      if (!c) throw new Error('客户端不存在');
-      c.status = 'disabled';
-      for (const [id, g] of grants) {
-        if (g.client.id === clientId) {
-          grants.delete(id);
-          activity.delete(id);
-        }
-      }
-      c.grantCount = 0;
+      state.disableClient(clientId);
+    },
+
+    async listGrants(filter, page, signal) {
+      await gate.enter(signal);
+      requireAdmin();
+      const all = [...state.grants.values()].filter(
+        (g) => (!filter.clientId || g.client.id === filter.clientId) && (!filter.userId || g.user.id === filter.userId),
+      );
+      const start = page?.cursor ? Number(page.cursor) : 0;
+      const slice = all.slice(start, start + PAGE);
+      const next = start + PAGE < all.length ? String(start + PAGE) : undefined;
+      return { items: structuredClone(slice), ...(next ? { nextCursor: next } : {}) };
+    },
+
+    async revokeGrantAsAdmin(grantId, reason) {
+      await gate.enter();
+      requireAdmin();
+      if (!reason.trim()) throw new Error('请填写撤销原因');
+      if (!state.revokeGrant(grantId)) throw new Error('授权不存在或已撤销');
     },
   };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentGrantProvider, CapabilityExposureProvider } from '../../exposure/types';
-import { createMockAgentGrantProvider, createMockCapabilityProvider } from './mockExposureProviders';
+import { createMockAgentGrantProvider, createMockCapabilityProvider, createMockGrantState } from './mockExposureProviders';
 import { DEMO_WORKFLOW_NAMES } from './libraryData';
 
 const NOW = Date.parse('2027-01-05T10:00:00+08:00');
@@ -123,5 +123,92 @@ describe('createMockAgentGrantProvider', () => {
 
     it('非管理员不能看全部客户端', async () => {
         await expect(createMockAgentGrantProvider({ ...opts, isAdmin: false }).listClients!()).rejects.toThrow('管理员');
+    });
+});
+
+describe('beta.1：副作用、急停、授权明细', () => {
+    const shared = () => {
+        const grantState = createMockGrantState(() => NOW);
+        return {
+            caps: createMockCapabilityProvider({ ...opts, grantState }),
+            grants: createMockAgentGrantProvider({ ...opts, grantState }),
+        };
+    };
+
+    it('开放清单带副作用声明', async () => {
+        const list = await createMockCapabilityProvider(opts).listOpenList!();
+        expect(list[0].sideEffects).toEqual({ kind: 'read', reversible: true });
+        expect(list[1].sideEffects?.kind).toBe('write');
+    });
+
+    it('删除且不可逆 → 判为 L3，提交被拒', async () => {
+        const p = createMockCapabilityProvider({ ...opts, getDraftDef: () => ({
+            name: 'del', version: 1, tasks: [{ name: 'c', taskReferenceName: 'c', type: 'HTTP', inputParameters: { u: '${workflow.input._cmaster.caller.userId}' } }],
+        } as never) });
+        await expect(p.submit({
+            workflowName: 'del', version: 1, description: '删除快照', outputDisclosure: {}, allowSharedClients: false,
+            owner: { id: 'u', name: '张三' }, sideEffects: { kind: 'delete', reversible: false },
+        })).rejects.toThrow('L3');
+        const r = await p.submit({
+            workflowName: 'del', version: 1, description: '删除快照', outputDisclosure: {}, allowSharedClients: false,
+            owner: { id: 'u', name: '张三' }, sideEffects: { kind: 'delete', reversible: true, rollbackCapabilityId: 'cap-9' },
+        });
+        expect(r.reviewStatus).toBe('pending');
+    });
+
+    it('管理员按客户端、按用户查看授权，结果带授权人；「我的授权」只看到自己的', async () => {
+        const { grants } = shared();
+        const byClient = await grants.listGrants!({ clientId: 'cl-mcporter' });
+        expect(byClient.items.map((g) => g.user.name)).toEqual(['演示用户', '李四']);
+        const byUser = await grants.listGrants!({ userId: 'u-zhangsan' });
+        expect(byUser.items.map((g) => g.client.name)).toEqual(['opencode']);
+        expect((await grants.listMyGrants()).map((g) => g.grantId)).toEqual(['gr-1', 'gr-2', 'gr-3']);
+        expect((await grants.listMyGrants())[0]).not.toHaveProperty('user');
+    });
+
+    it('管理员撤销他人授权要原因；用户不能撤销别人的授权', async () => {
+        const { grants } = shared();
+        await expect(grants.revoke('gr-4')).rejects.toThrow('已撤销');
+        await expect(grants.revokeGrantAsAdmin!('gr-4', ' ')).rejects.toThrow('原因');
+        await grants.revokeGrantAsAdmin!('gr-4', '离岗');
+        expect((await grants.listGrants!({ userId: 'u-zhangsan' })).items).toEqual([]);
+        expect((await grants.listClients!()).find((c) => c.id === 'cl-opencode')?.grantCount).toBe(1);
+    });
+
+    it('急停：客户端粒度停用客户端并吊销授权，授权管理同步反映', async () => {
+        const { caps, grants } = shared();
+        const k = await caps.activateKillSwitch!({ scope: 'client', clientId: 'cl-mcporter' }, '异常调用');
+        expect(k).toMatchObject({ status: 'active', targetLabel: 'mcporter', effect: { revokedGrants: 2 } });
+        expect((await grants.listClients!()).find((c) => c.id === 'cl-mcporter')).toMatchObject({ status: 'disabled', grantCount: 0 });
+        expect((await grants.listMyGrants()).some((g) => g.client.id === 'cl-mcporter')).toBe(false);
+    });
+
+    it('急停：用户粒度吊销该用户全部授权', async () => {
+        const { caps, grants } = shared();
+        const k = await caps.activateKillSwitch!({ scope: 'user', userId: 'demo-user' }, '账号异常');
+        expect(k).toMatchObject({ targetLabel: '演示用户', effect: { revokedGrants: 3 } });
+        expect(await grants.listMyGrants()).toEqual([]);
+    });
+
+    it('急停：同一目标不重复新建；全局与能力粒度；解除需原因，解除后列在后面', async () => {
+        const { caps } = shared();
+        const g1 = await caps.activateKillSwitch!({ scope: 'global', keepReadOnly: true }, '演练');
+        const g2 = await caps.activateKillSwitch!({ scope: 'global', keepReadOnly: false }, '再次');
+        expect(g2.id).toBe(g1.id);
+        const [first] = await caps.listOpenList!();
+        const c = await caps.activateKillSwitch!({ scope: 'capability', capabilityId: first.capabilityId, terminateRunning: true }, '发现问题');
+        expect(c).toMatchObject({ targetLabel: '查询监控指标', effect: { terminatedRuns: 2 } });
+        await expect(caps.releaseKillSwitch!(g1.id, '')).rejects.toThrow('原因');
+        const released = await caps.releaseKillSwitch!(g1.id, '演练结束');
+        expect(released).toMatchObject({ status: 'released', releaseReason: '演练结束' });
+        expect((await caps.listKillSwitches!()).map((k) => k.status)).toEqual(['active', 'released']);
+    });
+
+    it('急停：原因必填，非管理员不能启用但能查看', async () => {
+        const { caps } = shared();
+        await expect(caps.activateKillSwitch!({ scope: 'global', keepReadOnly: true }, '  ')).rejects.toThrow('原因');
+        const viewer = createMockCapabilityProvider({ ...opts, isAdmin: false });
+        await expect(viewer.activateKillSwitch!({ scope: 'global', keepReadOnly: true }, '演练')).rejects.toThrow('管理员');
+        await expect(viewer.listKillSwitches!()).resolves.toEqual([]);
     });
 });

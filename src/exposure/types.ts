@@ -23,6 +23,17 @@ export interface CapabilityViewer {
     isAdmin: boolean;
 }
 
+/** 能力的副作用（设计 5.2，beta.1）。删除且不可逆的能力由服务端判为 L3 */
+export interface CapabilitySideEffects {
+    kind: 'read' | 'write' | 'delete';
+    /** 写 / 删除是否可逆；只读时忽略 */
+    reversible: boolean;
+    /** 回滚用的能力 ID（可选，可逆时建议填写） */
+    rollbackCapabilityId?: string;
+    /** 补充说明，例如「只影响测试环境的快照」 */
+    note?: string;
+}
+
 /** 能力登记的内容（由能力负责人填写，平台评审） */
 export interface CapabilityExposureDraft {
     workflowName: string;
@@ -34,6 +45,8 @@ export interface CapabilityExposureDraft {
     /** 团队数字人（共享客户端）能否调用，默认 false */
     allowSharedClients: boolean;
     owner: { id: string; name: string };
+    /** 副作用与回滚（beta.1 新增；beta.0 的宿主可以不返回） */
+    sideEffects?: CapabilitySideEffects;
 }
 
 export interface CapabilityExposure extends CapabilityExposureDraft {
@@ -70,6 +83,8 @@ export interface OpenListEntry {
     quota: { perMinute: number };
     updatedAt: string;
     updatedBy: string;
+    /** 能力登记时声明的副作用（beta.1，可选；未声明时界面显示「未声明」） */
+    sideEffects?: CapabilitySideEffects;
 }
 
 export type OpenListPatch = Partial<Pick<OpenListEntry, 'riskOverride' | 'exposedViaMcp' | 'allowSharedClients' | 'clientTypes' | 'quota'>>;
@@ -95,6 +110,39 @@ export interface CapabilityExposureProvider {
     /** 修改开放清单；必须带原因。风险级别调低、配额不是正整数时应拒绝 */
     updateOpenListEntry?(capabilityId: string, patch: OpenListPatch, reason: string): Promise<OpenListEntry>;
     listOpenListChanges?(capabilityId: string, signal?: AbortSignal): Promise<OpenListChange[]>;
+    /** 急停（设计 7.4，beta.1，管理员）：当前生效与历史记录 */
+    listKillSwitches?(signal?: AbortSignal): Promise<KillSwitch[]>;
+    /** 启用急停；必须带原因。同一目标已有生效中的急停时返回它，不新建 */
+    activateKillSwitch?(target: KillSwitchTarget, reason: string): Promise<KillSwitch>;
+    /** 解除急停；必须带原因。客户端、用户粒度解除后不恢复已吊销的授权 */
+    releaseKillSwitch?(id: string, reason: string): Promise<KillSwitch>;
+}
+
+/** 急停的粒度与对象（设计 7.4） */
+export type KillSwitchTarget =
+    /** 所有 MCP 调用拒绝；keepReadOnly 为 true 时只读查询照常 */
+    | { scope: 'global'; keepReadOnly: boolean }
+    /** 停用客户端并吊销其名下全部授权 */
+    | { scope: 'client'; clientId: string }
+    /** 能力下线，未执行的计划作废；terminateRunning 为 true 时终止运行中的实例 */
+    | { scope: 'capability'; capabilityId: string; terminateRunning: boolean }
+    /** 吊销该用户的全部授权 */
+    | { scope: 'user'; userId: string };
+
+export interface KillSwitch {
+    id: string;
+    target: KillSwitchTarget;
+    /** 展示用：客户端名、能力名、用户名 */
+    targetLabel?: string;
+    status: 'active' | 'released';
+    activatedAt: string;
+    activatedBy: string;
+    reason: string;
+    releasedAt?: string;
+    releasedBy?: string;
+    releaseReason?: string;
+    /** 生效结果摘要 */
+    effect?: { revokedGrants?: number; terminatedRuns?: number };
 }
 
 /** MCP 授权范围（设计 4.6） */
@@ -155,4 +203,17 @@ export interface AgentGrantProvider {
     listClients?(signal?: AbortSignal): Promise<AgentClient[]>;
     /** 管理员：停用客户端并吊销其名下全部授权；必须带原因 */
     disableClient?(clientId: string, reason: string): Promise<void>;
+    /** 管理员（beta.1）：按客户端或用户查看具体授权，结果带授权人 */
+    listGrants?(
+        filter: { clientId?: string; userId?: string },
+        page?: { cursor?: string },
+        signal?: AbortSignal,
+    ): Promise<{ items: AdminAgentGrant[]; nextCursor?: string }>;
+    /** 管理员（beta.1）：撤销某个用户的授权；必须带原因 */
+    revokeGrantAsAdmin?(grantId: string, reason: string): Promise<void>;
+}
+
+/** 管理员视图里的授权：带授权人 */
+export interface AdminAgentGrant extends AgentGrant {
+    user: { id: string; name: string };
 }

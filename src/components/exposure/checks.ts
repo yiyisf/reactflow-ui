@@ -1,5 +1,5 @@
 import type { WorkflowDef } from '../../types/conductor';
-import type { CapabilityAnalysis, CapabilityReviewStatus, RiskLevel } from '../../exposure/types';
+import type { CapabilityAnalysis, CapabilityReviewStatus, CapabilitySideEffects, RiskLevel } from '../../exposure/types';
 import { analyzeCmasterUsage } from '../../cmaster/analyze';
 
 /** 「登记为 AI 能力」里的一条开放条件（设计 6.3） */
@@ -47,11 +47,29 @@ export function localExposureChecks(def: Pick<WorkflowDef, 'tasks' | 'inputParam
 }
 
 /** 能否提交：以服务端对已发布版本的分析为准；分析没回来时不能提交 */
-export function canSubmitExposure(analysis: CapabilityAnalysis | null, description: string): { ok: boolean; reason?: string } {
+export function canSubmitExposure(
+    analysis: CapabilityAnalysis | null,
+    description: string,
+    sideEffects?: CapabilitySideEffects,
+): { ok: boolean; reason?: string } {
     if (!analysis) return { ok: false, reason: '正在检查开放条件' };
     if (analysis.blockers.length > 0) return { ok: false, reason: '已发布版本还不满足开放条件，修改并发布新版本后再登记' };
     if (!description.trim()) return { ok: false, reason: '请填写给模型看的说明' };
+    const block = sideEffectsBlock(sideEffects);
+    if (block) return { ok: false, reason: block };
     return { ok: true };
+}
+
+/** 删除且不可逆：判为 L3，v1.5.0 之前不经 MCP 开放（设计 5.2） */
+export function sideEffectsBlock(se: CapabilitySideEffects | undefined): string | null {
+    return se && se.kind === 'delete' && !se.reversible ? '会删除且不可逆，将判为 L3：v1.5.0 之前不经 MCP 开放' : null;
+}
+
+/** 开放清单里的副作用文字：只读 / 会修改 · 可逆 / 会删除 · 不可逆；未声明时 null */
+export function sideEffectsLabel(se: CapabilitySideEffects | undefined): string | null {
+    if (!se) return null;
+    if (se.kind === 'read') return '只读';
+    return `${se.kind === 'write' ? '会修改' : '会删除'} · ${se.reversible ? '可逆' : '不可逆'}`;
 }
 
 export const RISK_LABEL: Record<RiskLevel, string> = {

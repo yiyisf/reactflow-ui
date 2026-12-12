@@ -103,3 +103,35 @@ for (const theme of THEMES) {
     });
 }
 
+for (const theme of THEMES) {
+    test(`exposure side effects · ${theme}`, async ({ page }) => {
+        await page.goto(`/tests/visual/fixtures/exposure.html?theme=${theme}`);
+        await expect(page.locator(`[data-mode="${theme}"]`).first()).toBeAttached();
+        // 先补上子流程的 _cmaster，让开放条件满足，只看副作用对提交的影响
+        await page.evaluate(() => {
+            (window as unknown as FixtureWindow).__store.getState().updateTask('detail', 'inputParameters', { _cmaster: '${workflow.input._cmaster}' });
+        });
+        await page.getByRole('button', { name: '登记为 AI 能力' }).click();
+        const dialog = page.getByRole('dialog', { name: '登记为 AI 能力' });
+        const side = dialog.getByRole('group', { name: '副作用与回滚' });
+        await expect(side).toBeVisible();
+        const submit = dialog.getByRole('button', { name: '提交评审' });
+        await expect(submit).toBeEnabled();
+
+        // 会删除且不可逆 → 警告并禁止提交
+        await side.getByRole('radio', { name: '会删除' }).check();
+        await side.getByRole('checkbox', { name: /可逆/ }).uncheck();
+        await expect(side.getByText(/将判为 L3/)).toBeVisible();
+        await expect(submit).toBeDisabled();
+        await settle(page);
+        await expect(side).toHaveScreenshot(`exposure-side-effects-${theme}-blocked.png`);
+
+        // 可逆并填写回滚能力 → 可以提交
+        await side.getByRole('checkbox', { name: /可逆/ }).check();
+        await side.getByLabel(/回滚用的能力/).fill('cap-2');
+        await expect(submit).toBeEnabled();
+        await submit.click();
+        await expect(dialog.getByText('已提交，等待平台评审')).toBeVisible();
+    });
+}
+

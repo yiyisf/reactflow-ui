@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Ban, CircleCheck, CircleX, LoaderCircle, RefreshCw, ShieldAlert, TriangleAlert, UsersRound } from 'lucide-react';
-import type { AgentActivity, AgentClient, AgentGrant, AgentGrantProvider, ClientRegistration } from '../../exposure/types';
+import type { AdminAgentGrant, AgentActivity, AgentClient, AgentGrant, AgentGrantProvider, ClientRegistration } from '../../exposure/types';
 import { AdminDialog } from './AdminDialog';
 import { Badge, Notice, buttonStyle, codeStyle, errorMessage, formatTime, inputStyle, isAbortError, labelStyle, useDelayedFlag } from './ui';
 import { OUTCOME_LABEL, REGISTRATION_LABEL, SCOPE_LABEL, daysLeft, isUnverifiedClient } from './grantModel';
@@ -247,6 +247,10 @@ function AllClients({ provider, theme }: { provider: AgentGrantProvider; theme: 
     const [busy, setBusy] = useState(false);
     const [actionError, setActionError] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
+    const [expanded, setExpanded] = useState<string | null>(null);
+    const [userQuery, setUserQuery] = useState('');
+    const [userFilter, setUserFilter] = useState<string | null>(null);
+    const canListGrants = typeof provider.listGrants === 'function';
 
     useEffect(() => {
         if (!provider.listClients) return;
@@ -278,11 +282,32 @@ function AllClients({ provider, theme }: { provider: AgentGrantProvider; theme: 
 
     return (
         <section aria-label="全部客户端" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {canListGrants && (
+                    <form
+                        role="search"
+                        style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                        onSubmit={(e) => { e.preventDefault(); setUserFilter(userQuery.trim() || null); }}
+                    >
+                        <label htmlFor="cm-grant-user" style={{ fontSize: 12, color: 'var(--cm-text-secondary)', whiteSpace: 'nowrap' }}>按用户查找授权</label>
+                        <input id="cm-grant-user" style={{ ...inputStyle, width: 200 }} value={userQuery} onChange={(e) => setUserQuery(e.target.value)} placeholder="用户 ID，例如 u-zhangsan" />
+                        <button type="submit" style={buttonStyle('secondary', { size: 'sm', disabled: !userQuery.trim() })} disabled={!userQuery.trim()}>查找</button>
+                        {userFilter && (
+                            <button type="button" style={buttonStyle('ghost', { size: 'sm' })} onClick={() => { setUserFilter(null); setUserQuery(''); }}>清除</button>
+                        )}
+                    </form>
+                )}
+                <span style={{ flex: 1 }} />
                 <button type="button" style={buttonStyle('ghost', { size: 'sm' })} onClick={() => setNonce((n) => n + 1)}>
                     <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />刷新
                 </button>
             </div>
+            {userFilter && canListGrants && (
+                <div style={{ border: '1px solid var(--cm-border-default)', borderRadius: 'var(--cm-radius-lg)', background: 'var(--cm-surface-1)', padding: 12 }}>
+                    <h3 style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 600 }}>用户 <span style={codeStyle}>{userFilter}</span> 的授权</h3>
+                    <AdminGrantList key={`u-${userFilter}-${nonce}`} provider={provider} theme={theme} filter={{ userId: userFilter }} showClient onChanged={() => setNonce((n) => n + 1)} />
+                </div>
+            )}
             {error && <Notice kind="error">{error}</Notice>}
             {spinner && <Loading text="正在读取客户端…" />}
             {notice && <Notice kind="info">{notice}</Notice>}
@@ -318,14 +343,33 @@ function AllClients({ provider, theme }: { provider: AgentGrantProvider; theme: 
                                         </td>
                                         <td style={{ fontVariantNumeric: 'tabular-nums' }}>{c.grantCount}</td>
                                         <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{formatTime(c.lastUsedAt)}</td>
-                                        <td style={{ textAlign: 'right' }}>
-                                            {c.status === 'active' && provider.disableClient && (
-                                                <button type="button" style={buttonStyle('secondary', { size: 'sm' })} onClick={() => { setDisabling(c); setActionError(null); setNotice(null); }}>
-                                                    停用客户端
-                                                </button>
-                                            )}
+                                        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                            <div style={{ display: 'inline-flex', gap: 6 }}>
+                                                {canListGrants && c.grantCount > 0 && (
+                                                    <button
+                                                        type="button"
+                                                        style={buttonStyle('ghost', { size: 'sm' })}
+                                                        aria-expanded={expanded === c.id}
+                                                        onClick={() => setExpanded((x) => (x === c.id ? null : c.id))}
+                                                    >
+                                                        {expanded === c.id ? '收起授权' : '查看授权'}
+                                                    </button>
+                                                )}
+                                                {c.status === 'active' && provider.disableClient && (
+                                                    <button type="button" style={buttonStyle('secondary', { size: 'sm' })} onClick={() => { setDisabling(c); setActionError(null); setNotice(null); }}>
+                                                        停用客户端
+                                                    </button>
+                                                )}
+                                            </div>
                                         </td>
                                     </tr>
+                                    {expanded === c.id && canListGrants && (
+                                        <tr>
+                                            <td colSpan={7} style={{ background: 'var(--cm-surface-0)' }}>
+                                                <AdminGrantList key={`c-${c.id}-${nonce}`} provider={provider} theme={theme} filter={{ clientId: c.id }} onChanged={() => setNonce((n) => n + 1)} />
+                                            </td>
+                                        </tr>
+                                    )}
                                 </Fragment>
                             ))}
                         </tbody>
@@ -372,5 +416,126 @@ function Empty({ text }: { text: string }) {
         <div style={{ padding: 32, textAlign: 'center', color: 'var(--cm-text-secondary)', border: '1px dashed var(--cm-border-default)', borderRadius: 'var(--cm-radius-lg)' }}>
             {text}
         </div>
+    );
+}
+
+/** 管理员：某个客户端或某个用户名下的具体授权，可以撤销（beta.1，设计 4.5） */
+function AdminGrantList({ provider, theme, filter, showClient = false, onChanged }: {
+    provider: AgentGrantProvider;
+    theme: 'dark' | 'light';
+    filter: { clientId?: string; userId?: string };
+    /** 按用户查看时显示客户端列 */
+    showClient?: boolean;
+    /** 撤销后回调（刷新客户端的授权数） */
+    onChanged: () => void;
+}) {
+    const [items, setItems] = useState<AdminAgentGrant[] | null>(null);
+    const [cursor, setCursor] = useState<string | undefined>(undefined);
+    const [next, setNext] = useState<string | undefined>(undefined);
+    const [error, setError] = useState<string | null>(null);
+    const [revoking, setRevoking] = useState<AdminAgentGrant | null>(null);
+    const [reason, setReason] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [actionError, setActionError] = useState<string | null>(null);
+    const { clientId, userId } = filter;
+
+    useEffect(() => {
+        if (!provider.listGrants) return;
+        const ac = new AbortController();
+        provider.listGrants({ clientId, userId }, cursor ? { cursor } : undefined, ac.signal).then(
+            (r) => {
+                if (ac.signal.aborted) return;
+                setItems((prev) => (cursor ? [...(prev ?? []), ...r.items] : r.items));
+                setNext(r.nextCursor);
+                setError(null);
+            },
+            (e: unknown) => { if (!ac.signal.aborted && !isAbortError(e)) setError(errorMessage(e, '读取授权失败')); },
+        );
+        return () => ac.abort();
+    }, [provider, clientId, userId, cursor]);
+
+    const revoke = useCallback(async () => {
+        if (!revoking || !provider.revokeGrantAsAdmin) return;
+        setBusy(true);
+        setActionError(null);
+        try {
+            await provider.revokeGrantAsAdmin(revoking.grantId, reason.trim());
+            setItems((list) => list?.filter((g) => g.grantId !== revoking.grantId) ?? null);
+            setRevoking(null);
+            setReason('');
+            onChanged();
+        } catch (e) {
+            setActionError(errorMessage(e, '撤销失败，请稍后重试'));
+        } finally {
+            setBusy(false);
+        }
+    }, [revoking, provider, reason, onChanged]);
+
+    if (error) return <Notice kind="error">{error}</Notice>;
+    if (!items) return <span style={{ color: 'var(--cm-text-muted)' }}>正在读取授权…</span>;
+    if (items.length === 0) return <span style={{ color: 'var(--cm-text-muted)' }}>没有授权。</span>;
+    return (
+        <>
+            <table className="cm-exposure-table">
+                <thead>
+                    <tr>
+                        <th scope="col">授权人</th>
+                        {showClient && <th scope="col">客户端</th>}
+                        <th scope="col">范围</th>
+                        <th scope="col">最近使用</th>
+                        <th scope="col">到期</th>
+                        <th scope="col"><span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>操作</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {items.map((g) => (
+                        <tr key={g.grantId}>
+                            <td>{g.user.name} <span style={{ color: 'var(--cm-text-muted)', fontSize: 12 }}>{g.user.id}</span></td>
+                            {showClient && <td>{g.client.name}</td>}
+                            <td>
+                                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                    {g.scopes.map((sc) => <span key={sc} style={codeStyle} title={sc}>{SCOPE_LABEL[sc] ?? sc}</span>)}
+                                </div>
+                            </td>
+                            <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{formatTime(g.lastUsedAt)}</td>
+                            <td style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{formatTime(g.expiresAt)}</td>
+                            <td style={{ textAlign: 'right' }}>
+                                {provider.revokeGrantAsAdmin && (
+                                    <button type="button" style={buttonStyle('secondary', { size: 'sm' })} onClick={() => { setRevoking(g); setActionError(null); }}>
+                                        撤销授权
+                                    </button>
+                                )}
+                            </td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            {next && (
+                <button type="button" style={{ ...buttonStyle('ghost', { size: 'sm' }), marginTop: 8 }} onClick={() => setCursor(next)}>加载更多</button>
+            )}
+            {revoking && (
+                <AdminDialog
+                    title={`撤销「${revoking.user.name}」对「${revoking.client.name}」的授权？`}
+                    theme={theme}
+                    onClose={() => { if (!busy) { setRevoking(null); setReason(''); } }}
+                    footer={
+                        <>
+                            <button type="button" style={buttonStyle('secondary')} disabled={busy} onClick={() => { setRevoking(null); setReason(''); }}>保留授权</button>
+                            <button type="button" style={buttonStyle('danger', { disabled: busy || !reason.trim() })} disabled={busy || !reason.trim()} onClick={revoke}>
+                                {busy && <LoaderCircle size={14} strokeWidth={1.75} aria-hidden="true" className="cm-spin" />}
+                                撤销授权
+                            </button>
+                        </>
+                    }
+                >
+                    <div>撤销后，{revoking.user.name} 最迟 5 分钟后无法再通过 {revoking.client.name} 调用 CMASTER；已经在运行的流程不受影响。以后要用，需要本人重新授权。</div>
+                    <div>
+                        <label htmlFor="cm-admin-revoke-reason" style={labelStyle}>撤销原因（写入审计）</label>
+                        <input id="cm-admin-revoke-reason" style={inputStyle} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="例如：已离岗，授权未及时清理" />
+                    </div>
+                    {actionError && <Notice kind="error">{actionError}</Notice>}
+                </AdminDialog>
+            )}
+        </>
     );
 }

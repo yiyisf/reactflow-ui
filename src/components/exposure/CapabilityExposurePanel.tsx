@@ -5,6 +5,7 @@ import type {
     CapabilityAnalysis,
     CapabilityExposure,
     CapabilityExposureProvider,
+    CapabilitySideEffects,
     CapabilityViewer,
     OutputDisclosure,
 } from '../../exposure/types';
@@ -22,7 +23,7 @@ import {
     sectionTitleStyle,
     useDelayedFlag,
 } from './ui';
-import { REVIEW_LABEL, RISK_LABEL, canSubmitExposure, localExposureChecks, outputFields } from './checks';
+import { REVIEW_LABEL, RISK_LABEL, canSubmitExposure, localExposureChecks, outputFields, sideEffectsBlock } from './checks';
 
 export interface CapabilityExposurePanelProps {
     provider: CapabilityExposureProvider;
@@ -67,6 +68,13 @@ export function CapabilityExposurePanel({ provider, workflowDef, onClose, onChan
     const [notice, setNotice] = useState<string | null>(null);
     const [withdrawing, setWithdrawing] = useState(false);
     const [withdrawReason, setWithdrawReason] = useState('');
+    // 副作用与回滚（beta.1，设计 5.2）
+    const [sideKind, setSideKind] = useState<CapabilitySideEffects['kind']>('read');
+    const [reversible, setReversible] = useState(true);
+    const [rollbackId, setRollbackId] = useState('');
+    const [sideNote, setSideNote] = useState('');
+    /** 回滚能力的候选：已登记的能力（宿主提供开放清单时） */
+    const [rollbackOptions, setRollbackOptions] = useState<Array<{ id: string; label: string }>>([]);
 
     useEffect(() => {
         const ac = new AbortController();
@@ -82,6 +90,10 @@ export function CapabilityExposurePanel({ provider, workflowDef, onClose, onChan
                 setDescription(exposure?.description ?? workflowDef.description ?? '');
                 setAllowShared(exposure?.allowSharedClients ?? false);
                 setDisclosure(exposure?.outputDisclosure ?? {});
+                setSideKind(exposure?.sideEffects?.kind ?? 'read');
+                setReversible(exposure?.sideEffects?.reversible ?? true);
+                setRollbackId(exposure?.sideEffects?.rollbackCapabilityId ?? '');
+                setSideNote(exposure?.sideEffects?.note ?? '');
             },
             (e: unknown) => {
                 if (ac.signal.aborted || isAbortError(e)) return;
@@ -93,10 +105,33 @@ export function CapabilityExposurePanel({ provider, workflowDef, onClose, onChan
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [provider, name, version, nonce]);
 
+    // 回滚能力的候选只是便利，读不到也不影响登记
+    useEffect(() => {
+        if (typeof provider.listOpenList !== 'function') return;
+        const ac = new AbortController();
+        provider.listOpenList(ac.signal).then(
+            (list) => {
+                if (!ac.signal.aborted) {
+                    setRollbackOptions(list.filter((e) => e.workflowName !== name).map((e) => ({ id: e.capabilityId, label: e.displayName })));
+                }
+            },
+            () => {},
+        );
+        return () => ac.abort();
+    }, [provider, name]);
+
+    const sideEffects: CapabilitySideEffects = useMemo(() => ({
+        kind: sideKind,
+        reversible: sideKind === 'read' ? true : reversible,
+        ...(sideKind !== 'read' && reversible && rollbackId.trim() ? { rollbackCapabilityId: rollbackId.trim() } : {}),
+        ...(sideNote.trim() ? { note: sideNote.trim() } : {}),
+    }), [sideKind, reversible, rollbackId, sideNote]);
+    const sideBlock = sideEffectsBlock(sideEffects);
+
     const showSpinner = useDelayedFlag(!loaded && !loadError);
     const local = useMemo(() => localExposureChecks(workflowDef), [workflowDef]);
     const fields = useMemo(() => outputFields(workflowDef), [workflowDef]);
-    const gate = canSubmitExposure(loaded?.analysis ?? null, description);
+    const gate = canSubmitExposure(loaded?.analysis ?? null, description, sideEffects);
     const exposure = loaded?.exposure ?? null;
 
     const submit = useCallback(async () => {
@@ -111,6 +146,7 @@ export function CapabilityExposurePanel({ provider, workflowDef, onClose, onChan
                 outputDisclosure: Object.fromEntries(fields.map((f) => [f, disclosure[f] ?? 'human_only'])),
                 allowSharedClients: allowShared,
                 owner: loaded.viewer.user,
+                sideEffects,
             });
             setNotice('已提交，等待平台评审。评审通过后，管理员在开放清单里决定是否经 MCP 开放。');
             setNonce((n) => n + 1);
@@ -120,7 +156,7 @@ export function CapabilityExposurePanel({ provider, workflowDef, onClose, onChan
         } finally {
             setBusy(false);
         }
-    }, [loaded, gate.ok, provider, name, version, description, fields, disclosure, allowShared, onChanged]);
+    }, [loaded, gate.ok, provider, name, version, description, fields, disclosure, allowShared, sideEffects, onChanged]);
 
     const withdraw = useCallback(async () => {
         if (!exposure || !withdrawReason.trim()) return;
@@ -262,6 +298,53 @@ export function CapabilityExposurePanel({ provider, workflowDef, onClose, onChan
                                     </div>
                                 </div>
                             )}
+
+                            <fieldset style={{ margin: 0, padding: 0, border: 'none', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                <legend style={{ ...labelStyle, padding: 0 }}>副作用与回滚</legend>
+                                <div role="radiogroup" aria-label="副作用" style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+                                    {([['read', '只读'], ['write', '会修改'], ['delete', '会删除']] as const).map(([k, label]) => (
+                                        <label key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                                            <input type="radio" name={`${titleId}-side`} checked={sideKind === k} onChange={() => setSideKind(k)} />
+                                            {label}
+                                        </label>
+                                    ))}
+                                </div>
+                                {sideKind !== 'read' && (
+                                    <>
+                                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                                            <input type="checkbox" checked={reversible} onChange={(e) => setReversible(e.target.checked)} />
+                                            可逆：出问题时能恢复到运行前的状态
+                                        </label>
+                                        {reversible && (
+                                            <div>
+                                                <label htmlFor={`${titleId}-rollback`} style={labelStyle}>回滚用的能力（可选，填能力 ID 或从已登记的能力里选）</label>
+                                                <input
+                                                    id={`${titleId}-rollback`}
+                                                    list={`${titleId}-rollback-options`}
+                                                    style={inputStyle}
+                                                    value={rollbackId}
+                                                    onChange={(e) => setRollbackId(e.target.value)}
+                                                    placeholder="例如 cap-12"
+                                                />
+                                                <datalist id={`${titleId}-rollback-options`}>
+                                                    {rollbackOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                                                </datalist>
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                                <div>
+                                    <label htmlFor={`${titleId}-side-note`} style={labelStyle}>补充说明（可选）</label>
+                                    <input
+                                        id={`${titleId}-side-note`}
+                                        style={inputStyle}
+                                        value={sideNote}
+                                        onChange={(e) => setSideNote(e.target.value)}
+                                        placeholder="例如：只新增快照，不改动原云主机"
+                                    />
+                                </div>
+                                {sideBlock && <Notice kind="warning">{sideBlock}。如果能恢复，勾选「可逆」并填写回滚能力。</Notice>}
+                            </fieldset>
 
                             <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
                                 <input type="checkbox" checked={allowShared} onChange={(e) => setAllowShared(e.target.checked)} style={{ marginTop: 3 }} />

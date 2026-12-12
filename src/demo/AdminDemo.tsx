@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { CapabilityOpenListManager } from '../components/exposure/CapabilityOpenListManager';
 import { AgentGrantManager } from '../components/exposure/AgentGrantManager';
-import { createMockAgentGrantProvider, createMockCapabilityProvider } from './mockGovernance';
+import { createMockAgentGrantProvider, createMockCapabilityProvider, createMockGrantState } from './mockGovernance';
 
 type View = 'openlist' | 'grants';
 
@@ -16,8 +16,14 @@ export function AdminDemo() {
     const [theme, setTheme] = useState<'dark' | 'light'>(params.get('theme') === 'light' ? 'light' : 'dark');
     const [isAdmin, setIsAdmin] = useState(params.get('admin') !== '0');
     // 切换管理员身份时重建模拟实现，演示非管理员看到的只读状态
-    const capabilities = useMemo(() => createMockCapabilityProvider({ isAdmin }), [isAdmin]);
-    const grants = useMemo(() => createMockAgentGrantProvider({ isAdmin }), [isAdmin]);
+    // 两个模拟实现共用授权数据：急停的客户端、用户粒度会改动授权
+    const { capabilities, grants } = useMemo(() => {
+        const grantState = createMockGrantState();
+        return {
+            capabilities: createMockCapabilityProvider({ isAdmin, grantState }),
+            grants: createMockAgentGrantProvider({ isAdmin, grantState }),
+        };
+    }, [isAdmin]);
 
     const tab = (v: View, label: string) => (
         <button

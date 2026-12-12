@@ -130,6 +130,7 @@ export type {
     CapabilityReviewStatus,
     OutputDisclosure,
     CapabilityViewer,
+    CapabilitySideEffects,
     CapabilityExposureDraft,
     CapabilityExposure,
     CapabilityAnalysis,
@@ -143,6 +144,9 @@ export type {
     AgentActivity,
     AgentClient,
     AgentGrantProvider,
+    AdminAgentGrant,
+    KillSwitch,
+    KillSwitchTarget,
 } from './exposure';
 export * from './cmaster';
 export { CapabilityExposurePanel, CapabilityOpenListManager, AgentGrantManager, RunCallerChip } from './components/exposure';

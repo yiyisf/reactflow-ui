@@ -78,22 +78,23 @@ for (const theme of THEMES) {
         // 管理员查看客户端下的具体授权并撤销（beta.1）
         const opencode = page.getByRole('row').filter({ hasText: 'opencode' }).first();
         await opencode.getByRole('button', { name: '查看授权' }).click();
-        await expect(page.getByRole('cell', { name: /张三/ })).toBeVisible();
+        await expect(page.getByRole('cell', { name: '张三 u-zhangsan', exact: true })).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`grants-${theme}-client-grants.png`);
-        await page.getByRole('row').filter({ hasText: '张三' }).getByRole('button', { name: '撤销授权' }).click();
+        // 授权明细是嵌在客户端行里的表格：取最内层（最后一个）含张三的行
+        await page.getByRole('row').filter({ hasText: '张三' }).last().getByRole('button', { name: '撤销授权' }).click();
         const revokeDialog = page.getByRole('dialog', { name: '撤销「张三」对「opencode」的授权？' });
         const revokeBtn = revokeDialog.getByRole('button', { name: '撤销授权' });
         await expect(revokeBtn).toBeDisabled();
         await revokeDialog.getByLabel(/撤销原因/).fill('已离岗');
         await revokeBtn.click();
-        await expect(page.getByRole('cell', { name: /张三/ })).toHaveCount(0);
+        await expect(page.getByRole('cell', { name: '张三 u-zhangsan', exact: true })).toHaveCount(0);
 
         // 按用户查找
         await page.getByLabel('按用户查找授权').fill('u-lisi');
         await page.getByRole('button', { name: '查找' }).click();
         await expect(page.getByRole('heading', { name: /u-lisi 的授权/ })).toBeVisible();
-        await expect(page.getByRole('cell', { name: /李四/ })).toBeVisible();
+        await expect(page.getByRole('cell', { name: '李四 u-lisi', exact: true })).toBeVisible();
         await page.getByRole('button', { name: '清除' }).click();
 
         // 停用客户端：必须填原因，按钮写明后果

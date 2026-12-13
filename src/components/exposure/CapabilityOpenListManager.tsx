@@ -1,8 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { CircleCheck, CircleMinus, History, LoaderCircle, RefreshCw, UsersRound } from 'lucide-react';
+import { CircleCheck, CircleMinus, Eye, History, LoaderCircle, RefreshCw, RotateCcw, TriangleAlert, UsersRound } from 'lucide-react';
 import type { CapabilityExposureProvider, CapabilityViewer, OpenListChange, OpenListEntry } from '../../exposure/types';
 import { AdminDialog } from './AdminDialog';
-import { RISK_LABEL } from './checks';
+import { RISK_LABEL, sideEffectsLabel } from './checks';
 import {
     Badge, Notice, buttonStyle, codeStyle, errorMessage, formatTime, inputStyle, isAbortError, labelStyle, useDelayedFlag,
 } from './ui';
@@ -150,6 +150,7 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
                             <tr>
                                 <th scope="col">能力</th>
                                 <th scope="col">风险级别</th>
+                                <th scope="col">副作用</th>
                                 <th scope="col">经 MCP 开放</th>
                                 <th scope="col">团队数字人</th>
                                 <th scope="col">客户端类型</th>
@@ -189,6 +190,7 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
                                                     <Badge tone="neutral">{RISK_LABEL[d.effectiveRisk]}</Badge>
                                                 )}
                                             </td>
+                                            <td><SideEffectsCell entry={e} /></td>
                                             <td>
                                                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: canEdit ? 'pointer' : 'default' }}>
                                                     {canEdit && (
@@ -283,7 +285,7 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
                                         </tr>
                                         {historyFor === e.capabilityId && (
                                             <tr>
-                                                <td colSpan={7} style={{ background: 'var(--cm-surface-0)' }}>
+                                                <td colSpan={8} style={{ background: 'var(--cm-surface-0)' }}>
                                                     {historyError && <Notice kind="error">{historyError}</Notice>}
                                                     {!history && !historyError && <span style={{ color: 'var(--cm-text-muted)' }}>正在读取修改记录…</span>}
                                                     {history && history.length === 0 && <span style={{ color: 'var(--cm-text-muted)' }}>还没有修改记录。</span>}
@@ -352,4 +354,15 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
             )}
         </div>
     );
+}
+
+/** 副作用（登记时声明）：只读 / 会修改 · 可逆 / 会删除 · 不可逆；不可逆用警告色 */
+function SideEffectsCell({ entry }: { entry: OpenListEntry }) {
+    const se = entry.sideEffects;
+    const label = sideEffectsLabel(se);
+    if (!se || !label) return <span style={{ color: 'var(--cm-text-muted)' }}>未声明</span>;
+    const title = [se.rollbackCapabilityId ? `回滚能力：${se.rollbackCapabilityId}` : null, se.note ?? null].filter(Boolean).join('\n') || undefined;
+    if (se.kind === 'read') return <Badge tone="neutral" icon={Eye} title={title}>{label}</Badge>;
+    if (!se.reversible) return <Badge tone="warning" icon={TriangleAlert} title={title}>{label}</Badge>;
+    return <Badge tone="neutral" icon={RotateCcw} title={title}>{label}</Badge>;
 }

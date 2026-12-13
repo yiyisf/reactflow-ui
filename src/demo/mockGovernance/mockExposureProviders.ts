@@ -258,7 +258,8 @@ export function createMockCapabilityProvider(options: MockExposureOptions = {}):
 
     async analyze(workflowName, _version, signal) {
       await gate.enter(signal);
-      return withSideEffects(analyzeDef(defFor(workflowName), workflowName), exposures.get(workflowName)?.sideEffects);
+      // 分析针对已发布版本；副作用随登记内容提交，在 submit 时检查
+      return analyzeDef(defFor(workflowName), workflowName);
     },
 
     async submit(draft) {

@@ -149,11 +149,12 @@ export type {
     KillSwitchTarget,
 } from './exposure';
 export * from './cmaster';
-export { CapabilityExposurePanel, CapabilityOpenListManager, AgentGrantManager, RunCallerChip } from './components/exposure';
+export { CapabilityExposurePanel, CapabilityOpenListManager, AgentGrantManager, McpKillSwitchPanel, RunCallerChip } from './components/exposure';
 export type {
     CapabilityExposurePanelProps,
     CapabilityOpenListManagerProps,
     AgentGrantManagerProps,
+    McpKillSwitchPanelProps,
     RunCallerChipProps,
 } from './components/exposure';
 // 自助接入：向导 / 命名生成器 / 申请上线面板与纯函数

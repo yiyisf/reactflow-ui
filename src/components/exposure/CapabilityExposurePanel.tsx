@@ -7,8 +7,10 @@ import type {
     CapabilityExposureProvider,
     CapabilitySideEffects,
     CapabilityViewer,
+    KillSwitch,
     OutputDisclosure,
 } from '../../exposure/types';
+import { activeFor, activeGlobal } from './killSwitchModel';
 import { ModalShell } from '../onboarding/ModalShell';
 import {
     Badge,
@@ -104,6 +106,15 @@ export function CapabilityExposurePanel({ provider, workflowDef, onClose, onChan
         // workflowDef.description 只作为首次填写的默认值
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [provider, name, version, nonce]);
+
+    // 急停状态（beta.1）：全局或这个能力已急停时提示；读不到不影响登记
+    const [switches, setSwitches] = useState<KillSwitch[]>([]);
+    useEffect(() => {
+        if (typeof provider.listKillSwitches !== 'function') return;
+        const ac = new AbortController();
+        provider.listKillSwitches(ac.signal).then((list) => { if (!ac.signal.aborted) setSwitches(list); }, () => {});
+        return () => ac.abort();
+    }, [provider]);
 
     // 回滚能力的候选只是便利，读不到也不影响登记
     useEffect(() => {
@@ -229,6 +240,16 @@ export function CapabilityExposurePanel({ provider, workflowDef, onClose, onChan
 
                 {loaded && (
                     <>
+                        {activeGlobal(switches) && (
+                            <Notice kind="warning">
+                                MCP 已全局急停（原因：{activeGlobal(switches)!.reason}）：智能体现在不能经 MCP 运行能力。登记不受影响，解除后生效。
+                            </Notice>
+                        )}
+                        {exposure && activeFor(switches, 'capability', exposure.capabilityId) && (
+                            <Notice kind="warning">
+                                这个能力已急停（原因：{activeFor(switches, 'capability', exposure.capabilityId)!.reason}）：智能体现在不能经 MCP 运行它。由管理员在 MCP 急停页面解除。
+                            </Notice>
+                        )}
                         {notice && <Notice kind="info">{notice}</Notice>}
                         {exposure?.reviewStatus === 'rejected' && exposure.reviewComment && (
                             <Notice kind="warning">评审意见：{exposure.reviewComment}</Notice>

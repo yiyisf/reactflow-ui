@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Ban, CircleCheck, CircleX, LoaderCircle, RefreshCw, ShieldAlert, TriangleAlert, UsersRound } from 'lucide-react';
-import type { AdminAgentGrant, AgentActivity, AgentClient, AgentGrant, AgentGrantProvider, ClientRegistration } from '../../exposure/types';
+import type { AdminAgentGrant, AgentActivity, AgentClient, AgentGrant, AgentGrantProvider, CapabilityExposureProvider, ClientRegistration } from '../../exposure/types';
+import { KillSwitchDialog } from './KillSwitchDialog';
 import { AdminDialog } from './AdminDialog';
 import { Badge, Notice, buttonStyle, codeStyle, errorMessage, formatTime, inputStyle, isAbortError, labelStyle, useDelayedFlag } from './ui';
 import { OUTCOME_LABEL, REGISTRATION_LABEL, SCOPE_LABEL, daysLeft, isUnverifiedClient } from './grantModel';
@@ -11,6 +12,11 @@ export interface AgentGrantManagerProps {
     theme?: 'dark' | 'light';
     /** 当前用户是否为 CMASTER 管理员；是且宿主提供了 listClients 时显示「全部客户端」 */
     isAdmin?: boolean;
+    /**
+     * 可选（beta.1）：提供且实现了 activateKillSwitch 时，「全部客户端」每行用「急停」代替「停用客户端」，
+     * 操作进入急停记录，可以在 MCP 急停页面查看与解除
+     */
+    capabilities?: CapabilityExposureProvider;
 }
 
 type Tab = 'mine' | 'clients';
@@ -19,7 +25,7 @@ type Tab = 'mine' | 'clients';
  * 智能体授权管理（v1.4.0，设计 4.5）：用户查看自己授权过的智能体、它们替自己做了什么，并可以撤销；
  * 管理员查看全部客户端并可以停用。独立组件：宿主挂在自己的管理页上。
  */
-export function AgentGrantManager({ provider, theme = 'dark', isAdmin = false }: AgentGrantManagerProps) {
+export function AgentGrantManager({ provider, theme = 'dark', isAdmin = false, capabilities }: AgentGrantManagerProps) {
     const showClients = isAdmin && typeof provider.listClients === 'function';
     const [tab, setTab] = useState<Tab>('mine');
     return (
@@ -49,7 +55,7 @@ export function AgentGrantManager({ provider, theme = 'dark', isAdmin = false }:
                     ))}
                 </div>
             )}
-            {tab === 'mine' || !showClients ? <MyGrants provider={provider} theme={theme} /> : <AllClients provider={provider} theme={theme} />}
+            {tab === 'mine' || !showClients ? <MyGrants provider={provider} theme={theme} /> : <AllClients provider={provider} theme={theme} capabilities={capabilities} />}
         </div>
     );
 }
@@ -238,7 +244,7 @@ function OutcomeBadge({ outcome }: { outcome: AgentActivity['outcome'] }) {
     return <Badge tone="failed" icon={CircleX}>{OUTCOME_LABEL.failed}</Badge>;
 }
 
-function AllClients({ provider, theme }: { provider: AgentGrantProvider; theme: 'dark' | 'light' }) {
+function AllClients({ provider, theme, capabilities }: { provider: AgentGrantProvider; theme: 'dark' | 'light'; capabilities?: CapabilityExposureProvider }) {
     const [clients, setClients] = useState<AgentClient[] | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [nonce, setNonce] = useState(0);
@@ -251,6 +257,8 @@ function AllClients({ provider, theme }: { provider: AgentGrantProvider; theme: 
     const [userQuery, setUserQuery] = useState('');
     const [userFilter, setUserFilter] = useState<string | null>(null);
     const canListGrants = typeof provider.listGrants === 'function';
+    const killSwitch = capabilities && typeof capabilities.activateKillSwitch === 'function' ? capabilities : null;
+    const [stopping, setStopping] = useState<AgentClient | null>(null);
 
     useEffect(() => {
         if (!provider.listClients) return;
@@ -355,7 +363,12 @@ function AllClients({ provider, theme }: { provider: AgentGrantProvider; theme: 
                                                         {expanded === c.id ? '收起授权' : '查看授权'}
                                                     </button>
                                                 )}
-                                                {c.status === 'active' && provider.disableClient && (
+                                                {c.status === 'active' && killSwitch && (
+                                                    <button type="button" style={buttonStyle('secondary', { size: 'sm' })} onClick={() => { setStopping(c); setNotice(null); }}>
+                                                        急停
+                                                    </button>
+                                                )}
+                                                {c.status === 'active' && !killSwitch && provider.disableClient && (
                                                     <button type="button" style={buttonStyle('secondary', { size: 'sm' })} onClick={() => { setDisabling(c); setActionError(null); setNotice(null); }}>
                                                         停用客户端
                                                     </button>
@@ -375,6 +388,20 @@ function AllClients({ provider, theme }: { provider: AgentGrantProvider; theme: 
                         </tbody>
                     </table>
                 </div>
+            )}
+            {stopping && killSwitch && (
+                <KillSwitchDialog
+                    provider={killSwitch}
+                    theme={theme}
+                    target={{ scope: 'client', clientId: stopping.id }}
+                    targetName={stopping.name}
+                    onClose={() => setStopping(null)}
+                    onDone={(k) => {
+                        setStopping(null);
+                        setNotice(`已急停「${stopping.name}」${k.effect?.revokedGrants ? `，吊销了 ${k.effect.revokedGrants} 个授权` : ''}。在 MCP 急停页面查看记录。`);
+                        setNonce((n) => n + 1);
+                    }}
+                />
             )}
             {disabling && (
                 <AdminDialog

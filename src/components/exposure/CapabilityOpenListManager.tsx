@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { CircleCheck, CircleMinus, Eye, History, LoaderCircle, RefreshCw, RotateCcw, TriangleAlert, UsersRound } from 'lucide-react';
-import type { CapabilityExposureProvider, CapabilityViewer, OpenListChange, OpenListEntry } from '../../exposure/types';
+import { CircleCheck, CircleMinus, Eye, History, LoaderCircle, OctagonAlert, RefreshCw, RotateCcw, TriangleAlert, UsersRound } from 'lucide-react';
+import type { CapabilityExposureProvider, CapabilityViewer, KillSwitch, OpenListChange, OpenListEntry } from '../../exposure/types';
+import { KillSwitchDialog } from './KillSwitchDialog';
+import { activeFor } from './killSwitchModel';
 import { AdminDialog } from './AdminDialog';
 import { RISK_LABEL, sideEffectsLabel } from './checks';
 import {
@@ -39,14 +41,23 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
 
     const supported = typeof provider.listOpenList === 'function';
     const canEdit = !!viewer?.isAdmin && typeof provider.updateOpenListEntry === 'function';
+    // 急停（beta.1）：标出已急停的能力；管理员可以从行内急停
+    const [switches, setSwitches] = useState<KillSwitch[]>([]);
+    const [stopping, setStopping] = useState<OpenListEntry | null>(null);
+    const canStop = !!viewer?.isAdmin && typeof provider.activateKillSwitch === 'function';
 
     useEffect(() => {
         if (!supported) return;
         const ac = new AbortController();
-        Promise.all([provider.getViewer(ac.signal), provider.listOpenList!(ac.signal)]).then(
-            ([v, list]) => {
+        Promise.all([
+            provider.getViewer(ac.signal),
+            provider.listOpenList!(ac.signal),
+            provider.listKillSwitches ? provider.listKillSwitches(ac.signal).catch(() => []) : Promise.resolve([]),
+        ]).then(
+            ([v, list, ks]) => {
                 if (ac.signal.aborted) return;
                 setViewer(v);
+                setSwitches(ks);
                 setEntries(list);
                 setDrafts(Object.fromEntries(list.map((e) => [e.capabilityId, draftOf(e)])));
                 setLoadError(null);
@@ -168,7 +179,12 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
                                     <Fragment key={e.capabilityId}>
                                         <tr>
                                             <td>
-                                                <div id={rowId} style={{ fontWeight: 600 }}>{e.displayName}</div>
+                                                <div id={rowId} style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                                    {e.displayName}
+                                                    {activeFor(switches, 'capability', e.capabilityId) && (
+                                                        <Badge tone="failed" icon={OctagonAlert} title={`急停原因：${activeFor(switches, 'capability', e.capabilityId)!.reason}`}>已急停</Badge>
+                                                    )}
+                                                </div>
                                                 <div style={{ marginTop: 4, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                                                     <span style={codeStyle}>{e.workflowName}</span>
                                                     <span style={{ color: 'var(--cm-text-muted)', fontSize: 12 }}>v{e.version}</span>
@@ -263,6 +279,11 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
                                                             放弃
                                                         </button>
                                                     )}
+                                                    {canStop && !activeFor(switches, 'capability', e.capabilityId) && (
+                                                        <button type="button" style={buttonStyle('ghost', { size: 'sm' })} onClick={() => { setStopping(e); setNotice(null); }}>
+                                                            <OctagonAlert size={14} strokeWidth={1.75} aria-hidden="true" />急停
+                                                        </button>
+                                                    )}
                                                     {typeof provider.listOpenListChanges === 'function' && (
                                                         <button
                                                             type="button"
@@ -313,6 +334,20 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
                 </div>
             )}
 
+            {stopping && (
+                <KillSwitchDialog
+                    provider={provider}
+                    theme={theme}
+                    target={{ scope: 'capability', capabilityId: stopping.capabilityId, terminateRunning: false }}
+                    targetName={stopping.displayName}
+                    onClose={() => setStopping(null)}
+                    onDone={(k) => {
+                        setStopping(null);
+                        setSwitches((list) => [k, ...list.filter((x) => x.id !== k.id)]);
+                        setNotice(`已急停「${stopping.displayName}」。在 MCP 急停页面解除。`);
+                    }}
+                />
+            )}
             {saving && (
                 <AdminDialog
                     title={`保存「${saving.displayName}」的修改？`}

@@ -2,9 +2,10 @@ import { useMemo, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { CapabilityOpenListManager } from '../components/exposure/CapabilityOpenListManager';
 import { AgentGrantManager } from '../components/exposure/AgentGrantManager';
+import { McpKillSwitchPanel } from '../components/exposure/McpKillSwitchPanel';
 import { createMockAgentGrantProvider, createMockCapabilityProvider, createMockGrantState } from './mockGovernance';
 
-type View = 'openlist' | 'grants';
+type View = 'openlist' | 'grants' | 'killswitch';
 
 /**
  * 演示站：v1.4.0 的两个管理组件（开放清单、智能体授权）。宿主会把它们挂在自己的管理后台里，不在 IDE 里。
@@ -12,7 +13,8 @@ type View = 'openlist' | 'grants';
  */
 export function AdminDemo() {
     const params = new URLSearchParams(location.search);
-    const [view, setView] = useState<View>(params.get('view') === 'grants' ? 'grants' : 'openlist');
+    const initialView = params.get('view');
+    const [view, setView] = useState<View>(initialView === 'grants' || initialView === 'killswitch' ? initialView : 'openlist');
     const [theme, setTheme] = useState<'dark' | 'light'>(params.get('theme') === 'light' ? 'light' : 'dark');
     const [isAdmin, setIsAdmin] = useState(params.get('admin') !== '0');
     // 切换管理员身份时重建模拟实现，演示非管理员看到的只读状态
@@ -48,6 +50,7 @@ export function AdminDemo() {
                 <nav role="tablist" aria-label="管理页" style={{ display: 'flex', alignSelf: 'stretch', alignItems: 'flex-end' }}>
                     {tab('openlist', '开放清单')}
                     {tab('grants', '智能体授权')}
+                    {tab('killswitch', 'MCP 急停')}
                 </nav>
                 <span style={{ flex: 1 }} />
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--cm-text-secondary)', cursor: 'pointer' }}>
@@ -65,9 +68,9 @@ export function AdminDemo() {
                 </button>
             </header>
             <main style={{ flex: 1, maxWidth: 1200, width: '100%', margin: '0 auto' }}>
-                {view === 'openlist'
-                    ? <CapabilityOpenListManager key={`o-${isAdmin}`} provider={capabilities} theme={theme} />
-                    : <AgentGrantManager key={`g-${isAdmin}`} provider={grants} theme={theme} isAdmin={isAdmin} />}
+                {view === 'openlist' && <CapabilityOpenListManager key={`o-${isAdmin}`} provider={capabilities} theme={theme} />}
+                {view === 'grants' && <AgentGrantManager key={`g-${isAdmin}`} provider={grants} theme={theme} isAdmin={isAdmin} capabilities={capabilities} />}
+                {view === 'killswitch' && <McpKillSwitchPanel key={`k-${isAdmin}`} capabilities={capabilities} agentGrants={grants} theme={theme} />}
             </main>
         </div>
     );

@@ -6,5 +6,7 @@ export { CapabilityOpenListManager } from './CapabilityOpenListManager';
 export type { CapabilityOpenListManagerProps } from './CapabilityOpenListManager';
 export { AgentGrantManager } from './AgentGrantManager';
 export type { AgentGrantManagerProps } from './AgentGrantManager';
+export { McpKillSwitchPanel } from './McpKillSwitchPanel';
+export type { McpKillSwitchPanelProps } from './McpKillSwitchPanel';
 export { RunCallerChip } from '../RunCallerChip';
 export type { RunCallerChipProps } from '../RunCallerChip';

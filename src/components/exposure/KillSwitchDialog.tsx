@@ -88,7 +88,12 @@ export function KillSwitchDialog({ provider, theme, target: initial, targetName,
                         style={inputStyle}
                         value={typed}
                         onChange={(e) => setTyped(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') void go(); }}
+                        onKeyDown={(e) => {
+                            if (e.key !== 'Enter') return;
+                            // 阻止回车的默认动作：对话框关闭后焦点回到打开它的按钮，未阻止时同一次回车会再次「点击」它、重新打开对话框
+                            e.preventDefault();
+                            void go();
+                        }}
                         autoComplete="off"
                     />
                 </div>

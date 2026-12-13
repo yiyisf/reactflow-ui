@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { linkRow } from './chain.js';
 import type { AuditEvent, AuditRow, AuditStore, ChainHead } from './types.js';
 import type { Logger } from '../log.js';
@@ -9,8 +11,13 @@ export interface AuditWriterOptions {
   batchSize?: number;
   /** 批量写：最长多久刷一次，毫秒 */
   flushIntervalMs?: number;
-  /** 批量缓冲上限；超过时丢弃最早的并告警（磁盘缓冲在批次 3） */
+  /** 内存缓冲上限；配置了磁盘缓冲时超过即落盘，否则丢弃最早的并告警 */
   maxBuffered?: number;
+  /**
+   * 磁盘缓冲（设计 11.5）：PG 暂时不可用、内存里积压超过 spillAt 条时写到本地 JSONL 文件，
+   * 恢复后按顺序补写，补写的行照常进入哈希链。目录应在持久卷上，只有服务账号可读写。
+   */
+  spool?: { dir: string; spillAt: number };
   logger?: Logger;
   now?: () => Date;
 }
@@ -38,6 +45,9 @@ export class AuditWriter {
   private timer: NodeJS.Timeout | null = null;
   private readonly batchSize: number;
   private readonly maxBuffered: number;
+  private spillSeq = 0;
+  private flushChain: Promise<void> = Promise.resolve();
+  private replaying = false;
   dropped = 0;
 
   constructor(
@@ -50,6 +60,11 @@ export class AuditWriter {
 
   get writer() {
     return this.options.writer;
+  }
+
+  /** 当前链头（已确认写入的最后一行），用于链头外送 */
+  get currentHead(): ChainHead | null {
+    return this.head;
   }
 
   /** 读取链头；首次写入前自动调用，失败时下次再试 */
@@ -70,14 +85,28 @@ export class AuditWriter {
 
   start() {
     if (this.timer) return;
-    this.timer = setInterval(() => void this.flush().catch(() => {}), this.options.flushIntervalMs ?? 1000);
+    this.timer = setInterval(() => void this.tick(), this.options.flushIntervalMs ?? 1000);
     this.timer.unref();
   }
 
   async stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    await this.flush().catch((err) => this.options.logger?.error('audit_flush_on_stop_failed', { error: String(err), pending: this.buffer.length }));
+    await this.flush().catch((err) => {
+      this.options.logger?.error('audit_flush_on_stop_failed', { error: String(err), pending: this.buffer.length });
+      // 停机时写不进去：有磁盘缓冲就落盘，下次启动补写
+      if (this.options.spool) this.spill();
+    });
+  }
+
+  /** 定时任务：刷缓冲，成功后补写磁盘缓冲 */
+  async tick(): Promise<void> {
+    try {
+      await this.flush();
+      await this.replaySpool();
+    } catch {
+      /* 已在 flush / replaySpool 里记日志，下次再试 */
+    }
   }
 
   /** 同步写：失败时抛 AuditWriteError */
@@ -89,7 +118,9 @@ export class AuditWriter {
   /** 异步批量写 */
   enqueue(event: AuditEvent) {
     this.buffer.push(event);
-    if (this.buffer.length > this.maxBuffered) {
+    if (this.buffer.length > this.maxBuffered && this.options.spool) {
+      this.spill();
+    } else if (this.buffer.length > this.maxBuffered) {
       const over = this.buffer.length - this.maxBuffered;
       this.buffer.splice(0, over);
       this.dropped += over;
@@ -102,8 +133,17 @@ export class AuditWriter {
     return this.buffer.length;
   }
 
-  /** 把缓冲刷到存储；失败时事件放回缓冲最前面 */
-  async flush(): Promise<void> {
+  /**
+   * 把缓冲刷到存储；失败时事件放回缓冲最前面。
+   * 多次调用串行执行（同一时刻只有一批在途），失败放回时才能保持事件顺序。
+   */
+  flush(): Promise<void> {
+    const next = this.flushChain.catch(() => {}).then(() => this.drain());
+    this.flushChain = next;
+    return next;
+  }
+
+  private async drain(): Promise<void> {
     while (this.buffer.length) {
       const batch = this.buffer.splice(0, this.batchSize);
       try {
@@ -111,8 +151,71 @@ export class AuditWriter {
       } catch (err) {
         this.buffer.unshift(...batch);
         this.options.logger?.warn('audit_flush_failed', { error: String(err), pending: this.buffer.length });
+        if (this.options.spool && this.buffer.length >= this.options.spool.spillAt) this.spill();
         throw err;
       }
+    }
+  }
+
+  /** 磁盘缓冲里还有多少个文件 */
+  spoolFiles(): string[] {
+    const sp = this.options.spool;
+    if (!sp) return [];
+    const prefix = `${encodeURIComponent(this.options.writer)}.`;
+    try {
+      return readdirSync(sp.dir)
+        .filter((f) => f.startsWith(prefix) && f.endsWith('.jsonl'))
+        .sort();
+    } catch {
+      return [];
+    }
+  }
+
+  /** 把内存缓冲整体写到磁盘（还没进哈希链，补写时再链接） */
+  private spill() {
+    const sp = this.options.spool!;
+    if (!this.buffer.length) return;
+    const events = this.buffer.splice(0, this.buffer.length);
+    try {
+      mkdirSync(sp.dir, { recursive: true, mode: 0o700 });
+      const name = `${encodeURIComponent(this.options.writer)}.${String(Date.now()).padStart(15, '0')}.${String(this.spillSeq++).padStart(6, '0')}.jsonl`;
+      writeFileSync(join(sp.dir, name), events.map((e) => JSON.stringify(e)).join('\n') + '\n', { mode: 0o600 });
+      this.options.logger?.warn('audit_spilled_to_disk', { events: events.length, file: name });
+    } catch (err) {
+      this.buffer.unshift(...events);
+      this.options.logger?.error('audit_spill_failed', { error: String(err), pending: this.buffer.length });
+    }
+  }
+
+  /** 按文件名顺序补写磁盘缓冲；补写一部分后失败时，把剩下的写回同一个文件 */
+  async replaySpool(): Promise<void> {
+    const sp = this.options.spool;
+    if (!sp || this.replaying) return;
+    this.replaying = true;
+    try {
+      for (const name of this.spoolFiles()) {
+        const path = join(sp.dir, name);
+        const events = readFileSync(path, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => JSON.parse(l) as AuditEvent);
+        let done = 0;
+        try {
+          while (done < events.length) {
+            const batch = events.slice(done, done + this.batchSize);
+            await this.commit(batch);
+            done += batch.length;
+          }
+          unlinkSync(path);
+          this.options.logger?.info('audit_spool_replayed', { events: events.length, file: name });
+        } catch (err) {
+          if (done > 0) writeFileSync(path, events.slice(done).map((e) => JSON.stringify(e)).join('\n') + '\n', { mode: 0o600 });
+          this.options.logger?.warn('audit_spool_replay_failed', { error: String(err), remaining: events.length - done, file: name });
+          throw err;
+        }
+      }
+    } finally {
+      this.replaying = false;
     }
   }
 

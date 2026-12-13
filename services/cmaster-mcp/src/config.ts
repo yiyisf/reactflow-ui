@@ -72,6 +72,22 @@ const EnvSchema = z.object({
 
   AUDIT_STORE: z.enum(['pg', 'memory']).default('pg'),
   AUDIT_DATABASE_URL: z.string().optional(),
+  /** 审计查询用的只读账号（最好指向只读副本，设计 11.6）；调用记录与最近使用时间从这里读 */
+  AUDIT_READ_DATABASE_URL: z.string().optional(),
+  /** 审计磁盘缓冲目录（持久卷）；不配置时 PG 长时间不可用会丢弃最早的只读事件 */
+  AUDIT_SPOOL_DIR: z.string().optional(),
+  AUDIT_SPILL_AT: intFrom(5_000),
+  /** 链头外送：间隔与可选的 SIEM webhook */
+  AUDIT_CHAIN_HEAD_INTERVAL_MS: intFrom(3_600_000),
+  AUDIT_CHAIN_HEAD_WEBHOOK: z.url().optional(),
+
+  /** 内部接口单独监听（只在内网可达，网关不转发） */
+  CMASTER_MCP_INTERNAL_HOST: z.string().default('0.0.0.0'),
+  CMASTER_MCP_INTERNAL_PORT: intFrom(8081),
+  /** 视为 CMASTER 管理员的角色名（治理服务 /internal/mcp/users/{id}/admin-roles 返回） */
+  CMASTER_ADMIN_ROLE: z.string().default('cmaster_admin'),
+  /** 10 分钟内经清理接口吊销的授权数超过多少时告警 */
+  MASS_REVOCATION_THRESHOLD: intFrom(200),
 
   RATE_USER_READ_PER_MIN: intFrom(60),
   RATE_USER_WRITE_PER_MIN: intFrom(10),
@@ -105,7 +121,14 @@ export interface Config {
   };
   handoff: { mode: 'http' | 'dev'; entryUrl?: string; redeemUrl?: string; timeoutMs: number };
   governance: { mode: 'http' | 'mock'; baseUrl?: string; userHeader: string; timeoutMs: number; killSwitchIntervalMs: number; killSwitchStaleMs: number };
-  audit: { store: 'pg' | 'memory'; databaseUrl?: string };
+  audit: {
+    store: 'pg' | 'memory';
+    databaseUrl?: string;
+    readDatabaseUrl?: string;
+    spool?: { dir: string; spillAt: number };
+    chainHead: { intervalMs: number; webhookUrl?: string };
+  };
+  internal: { host: string; port: number; adminRole: string; massRevocationThreshold: number };
   rateLimit: { userReadPerMinute: number; userWritePerMinute: number; clientPerMinute: number };
   revocationReadCacheMs: number;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
@@ -135,6 +158,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (e.GOVERNANCE_MODE === 'http' && !e.GOVERNANCE_BASE_URL) problems.push('缺少 GOVERNANCE_BASE_URL');
   if (e.AUDIT_STORE === 'memory' && !e.CMASTER_MCP_DEV) problems.push('AUDIT_STORE=memory 只能在开发模式使用');
   if (e.AUDIT_STORE === 'pg' && !e.AUDIT_DATABASE_URL) problems.push('缺少 AUDIT_DATABASE_URL');
+  if (e.AUDIT_STORE === 'pg' && !e.AUDIT_READ_DATABASE_URL) problems.push('缺少 AUDIT_READ_DATABASE_URL（审计只读账号）');
+  if (e.CMASTER_MCP_INTERNAL_PORT === e.CMASTER_MCP_PORT) problems.push('CMASTER_MCP_INTERNAL_PORT 不能与对外端口相同');
   if (e.OAUTH_STORE === 'memory' && !e.CMASTER_MCP_DEV) problems.push('OAUTH_STORE=memory 只能在开发模式使用');
   if (e.OAUTH_STORE === 'pg' && !e.OAUTH_DATABASE_URL) problems.push('缺少 OAUTH_DATABASE_URL');
   if (e.AUTH_HANDOFF_MODE === 'dev' && !e.CMASTER_MCP_DEV) problems.push('AUTH_HANDOFF_MODE=dev 只能在开发模式使用');
@@ -194,7 +219,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       killSwitchIntervalMs: e.KILL_SWITCH_INTERVAL_MS,
       killSwitchStaleMs: e.KILL_SWITCH_STALE_MS,
     },
-    audit: { store: e.AUDIT_STORE, databaseUrl: e.AUDIT_DATABASE_URL },
+    audit: {
+      store: e.AUDIT_STORE,
+      databaseUrl: e.AUDIT_DATABASE_URL,
+      readDatabaseUrl: e.AUDIT_READ_DATABASE_URL,
+      spool: e.AUDIT_SPOOL_DIR ? { dir: e.AUDIT_SPOOL_DIR, spillAt: e.AUDIT_SPILL_AT } : undefined,
+      chainHead: { intervalMs: e.AUDIT_CHAIN_HEAD_INTERVAL_MS, webhookUrl: e.AUDIT_CHAIN_HEAD_WEBHOOK },
+    },
+    internal: {
+      host: e.CMASTER_MCP_INTERNAL_HOST,
+      port: e.CMASTER_MCP_INTERNAL_PORT,
+      adminRole: e.CMASTER_ADMIN_ROLE,
+      massRevocationThreshold: e.MASS_REVOCATION_THRESHOLD,
+    },
     rateLimit: {
       userReadPerMinute: e.RATE_USER_READ_PER_MIN,
       userWritePerMinute: e.RATE_USER_WRITE_PER_MIN,

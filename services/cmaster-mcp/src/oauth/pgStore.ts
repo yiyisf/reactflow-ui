@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { AlreadyConsumedError, type OidcStore, type StoredRecord, type UpsertIndexes } from './store.js';
+import { AlreadyConsumedError, type ListedRecord, type OidcStore, type StoredRecord, type UpsertIndexes, decodeCursor, encodeCursor } from './store.js';
 
 /** PostgreSQL 实现：表结构见 migrations/002_oauth.sql */
 export class PgOidcStore implements OidcStore {
@@ -89,6 +89,52 @@ export class PgOidcStore implements OidcStore {
     return res.rows[0].n as number;
   }
 
+  async listModel(model: string): Promise<ListedRecord[]> {
+    const res = await this.pool.query(
+      `SELECT id, payload, extract(epoch FROM expires_at)::bigint AS exp, extract(epoch FROM created_at)::bigint AS created
+       FROM ${this.t('oidc_payload')} WHERE model = $1 AND (expires_at IS NULL OR expires_at > now()) ORDER BY created_at, id`,
+      [model],
+    );
+    return res.rows.map(toListed);
+  }
+
+  async listGrants(filter: { clientId?: string; accountId?: string }, page: { cursor?: string; limit: number }) {
+    const params: unknown[] = [];
+    const p = (v: unknown) => {
+      params.push(v);
+      return `$${params.length}`;
+    };
+    let where = `model = 'Grant' AND (expires_at IS NULL OR expires_at > now())`;
+    if (filter.clientId) where += ` AND client_id = ${p(filter.clientId)}`;
+    if (filter.accountId) where += ` AND account_id = ${p(filter.accountId)}`;
+    const after = decodeCursor(page.cursor);
+    if (after) where += ` AND (extract(epoch FROM created_at)::bigint, id) > (${p(after[0])}::bigint, ${p(after[1])})`;
+    const limit = p(page.limit + 1);
+    const res = await this.pool.query(
+      `SELECT id, payload, extract(epoch FROM expires_at)::bigint AS exp, extract(epoch FROM created_at)::bigint AS created
+       FROM ${this.t('oidc_payload')} WHERE ${where}
+       ORDER BY extract(epoch FROM created_at)::bigint, id LIMIT ${limit}`,
+      params,
+    );
+    const rows = res.rows.map(toListed);
+    const items = rows.slice(0, page.limit);
+    const last = items[items.length - 1];
+    return { items, nextCursor: rows.length > page.limit && last ? encodeCursor(last.createdAt, last.key) : undefined };
+  }
+
+  async countGrantsByClient() {
+    const res = await this.pool.query(
+      `SELECT client_id, count(*)::int AS n FROM ${this.t('oidc_payload')}
+       WHERE model = 'Grant' AND (expires_at IS NULL OR expires_at > now()) GROUP BY client_id`,
+    );
+    return new Map(res.rows.map((r) => [r.client_id as string, r.n as number]));
+  }
+
+  async listDisabledClients() {
+    const res = await this.pool.query(`SELECT client_id, extract(epoch FROM disabled_at)::bigint AS at, reason FROM ${this.t('client_status')}`);
+    return new Map(res.rows.map((r) => [r.client_id as string, { at: Number(r.at), reason: r.reason as string }]));
+  }
+
   async getClientDisabled(clientId: string) {
     const res = await this.pool.query(
       `SELECT extract(epoch FROM disabled_at)::bigint AS at, reason FROM ${this.t('client_status')} WHERE client_id = $1`,
@@ -122,6 +168,10 @@ export class PgOidcStore implements OidcStore {
       [userId, at, reason],
     );
   }
+}
+
+function toListed(r: { id: string; payload: Record<string, unknown>; exp: string | null; created: string }): ListedRecord {
+  return { key: r.id, payload: r.payload, expiresAt: r.exp === null ? null : Number(r.exp), createdAt: Number(r.created) };
 }
 
 function toRecord(r: { payload: Record<string, unknown>; exp: string | null; consumed: string | null }): StoredRecord {

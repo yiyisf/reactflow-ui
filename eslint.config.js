@@ -37,7 +37,8 @@ try {
 }
 
 export default defineConfig([
-  globalIgnores(['dist', 'coverage', '.claude']),
+  // services/* 是独立的服务端包，各自有类型检查与测试（见各自的 package.json）
+  globalIgnores(['dist', 'coverage', '.claude', 'services']),
   {
     files: ['**/*.{js,jsx}'],
     extends: [

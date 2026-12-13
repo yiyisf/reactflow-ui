@@ -43,3 +43,34 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # CMASTER MCP 服务（services/cmaster-mcp）：独立的 Node 包，有自己的锁文件
+  mcp-service:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/cmaster-mcp
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: services/cmaster-mcp/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Audit dependencies
+        run: npm audit --omit=dev --audit-level=high

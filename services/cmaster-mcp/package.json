@@ -1,0 +1,38 @@
+{
+  "name": "@cmaster/mcp-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/express": "2.0.2",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.5.0",
+    "express": "5.3.0",
+    "jose": "6.3.1",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "@electric-sql/pglite-socket": "0.3.3",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@types/express": "5.0.6",
+    "@types/node": "22.20.8",
+    "@types/pg": "8.23.1",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vitest": "4.1.9"
+  },
+  "description": "CMASTER MCP 服务：MCP 端点（2025-11-25）、MCP 授权服务器与审计（设计见 docs/design/v1.4.0-MCP能力开放与权限管控设计.md）",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "dev:token": "tsx scripts/devToken.ts"
+  }
+}

@@ -52,6 +52,8 @@ const ALLOWED_PROP_VALUES = new Set([
     'r.level', 'r.source', 'p.domain', 'targetType', 'state',
     'info.format', 'info.count', 'info.source', 'source', 'result', 'event.type',
     "'builtin'", "'import'", "'template'", "'pro'", "'business'",
+    // v1.4.0：只带动作、粒度与字段数，不带原因、能力名、对象 ID
+    'fieldCount', "'activate'", "'release'", 'k.target.scope', 'releasing.target.scope',
 ]);
 
 describe('埋点调用扫描', () => {

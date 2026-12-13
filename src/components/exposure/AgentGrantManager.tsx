@@ -2,6 +2,8 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Ban, CircleCheck, CircleX, LoaderCircle, RefreshCw, ShieldAlert, TriangleAlert, UsersRound } from 'lucide-react';
 import type { AdminAgentGrant, AgentActivity, AgentClient, AgentGrant, AgentGrantProvider, CapabilityExposureProvider, ClientRegistration } from '../../exposure/types';
 import { KillSwitchDialog } from './KillSwitchDialog';
+import type { IdeEventName, TelemetrySink } from '../../telemetry/types';
+import { useAdminTelemetry } from '../../telemetry/useTelemetry';
 import { AdminDialog } from './AdminDialog';
 import { Badge, Notice, buttonStyle, codeStyle, errorMessage, formatTime, inputStyle, isAbortError, labelStyle, useDelayedFlag } from './ui';
 import { OUTCOME_LABEL, REGISTRATION_LABEL, SCOPE_LABEL, daysLeft, isUnverifiedClient } from './grantModel';
@@ -17,6 +19,8 @@ export interface AgentGrantManagerProps {
      * 操作进入急停记录，可以在 MCP 急停页面查看与解除
      */
     capabilities?: CapabilityExposureProvider;
+    /** 可选：接入埋点（行内急停上报 `kill_switch_changed`，`ide` 记为 `admin`） */
+    telemetry?: TelemetrySink;
 }
 
 type Tab = 'mine' | 'clients';
@@ -25,7 +29,8 @@ type Tab = 'mine' | 'clients';
  * 智能体授权管理（v1.4.0，设计 4.5）：用户查看自己授权过的智能体、它们替自己做了什么，并可以撤销；
  * 管理员查看全部客户端并可以停用。独立组件：宿主挂在自己的管理页上。
  */
-export function AgentGrantManager({ provider, theme = 'dark', isAdmin = false, capabilities }: AgentGrantManagerProps) {
+export function AgentGrantManager({ provider, theme = 'dark', isAdmin = false, capabilities, telemetry }: AgentGrantManagerProps) {
+    const track = useAdminTelemetry(telemetry);
     const showClients = isAdmin && typeof provider.listClients === 'function';
     const [tab, setTab] = useState<Tab>('mine');
     return (
@@ -55,7 +60,7 @@ export function AgentGrantManager({ provider, theme = 'dark', isAdmin = false, c
                     ))}
                 </div>
             )}
-            {tab === 'mine' || !showClients ? <MyGrants provider={provider} theme={theme} /> : <AllClients provider={provider} theme={theme} capabilities={capabilities} />}
+            {tab === 'mine' || !showClients ? <MyGrants provider={provider} theme={theme} /> : <AllClients provider={provider} theme={theme} capabilities={capabilities} track={track} />}
         </div>
     );
 }
@@ -244,7 +249,12 @@ function OutcomeBadge({ outcome }: { outcome: AgentActivity['outcome'] }) {
     return <Badge tone="failed" icon={CircleX}>{OUTCOME_LABEL.failed}</Badge>;
 }
 
-function AllClients({ provider, theme, capabilities }: { provider: AgentGrantProvider; theme: 'dark' | 'light'; capabilities?: CapabilityExposureProvider }) {
+function AllClients({ provider, theme, capabilities, track }: {
+    provider: AgentGrantProvider;
+    theme: 'dark' | 'light';
+    capabilities?: CapabilityExposureProvider;
+    track: (name: IdeEventName, props?: Record<string, unknown>) => void;
+}) {
     const [clients, setClients] = useState<AgentClient[] | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [nonce, setNonce] = useState(0);
@@ -397,6 +407,7 @@ function AllClients({ provider, theme, capabilities }: { provider: AgentGrantPro
                     targetName={stopping.name}
                     onClose={() => setStopping(null)}
                     onDone={(k) => {
+                        track('kill_switch_changed', { action: 'activate', scope: k.target.scope });
                         setStopping(null);
                         setNotice(`已急停「${stopping.name}」${k.effect?.revokedGrants ? `，吊销了 ${k.effect.revokedGrants} 个授权` : ''}。在 MCP 急停页面查看记录。`);
                         setNonce((n) => n + 1);

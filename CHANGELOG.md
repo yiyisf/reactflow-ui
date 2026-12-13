@@ -4,6 +4,48 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 
 ---
 
+## [1.4.0-beta.1] - 2026-12-13
+
+> 主题：补齐 beta.0 发布前检查时发现、设计里有而界面没做的三项：能力的副作用与回滚、急停、管理员查看授权明细；另加能力开放的埋点。发布在 npm 的 `beta` 标签。实施计划与编号见 `docs/v1.4.0-beta.1-release-plan.md`，宿主接法见 `docs/integration-guide.md` 4.8。
+
+### Added · 契约（批次 1，均为可选字段与可选方法）
+- **C5 副作用声明 `CapabilitySideEffects`**：内容为读 / 写 / 删除、是否可逆、回滚能力 ID、说明。`CapabilityExposureDraft`、`CapabilityExposure`、`OpenListEntry` 都新增可选的 `sideEffects`。
+- **C6 急停**：`CapabilityExposureProvider` 新增 `listKillSwitches` / `activateKillSwitch` / `releaseKillSwitch`。`KillSwitchTarget` 覆盖四个粒度：
+  - 全局，可选是否保留只读；
+  - 客户端；
+  - 能力，可选是否终止运行中的实例；
+  - 用户。
+- **C7 授权明细**：`AgentGrantProvider` 新增 `listGrants`（结果带授权人，类型 `AdminAgentGrant`）与 `revokeGrantAsAdmin`。
+- **C8 模拟实现**：两个模拟实现共用授权数据（`createMockGrantState`）。急停的客户端、用户粒度会同步改动授权；删除且不可逆的能力判为 L3。
+- 新增契约兼容测试：只实现 beta.0 方法的 provider 仍满足契约。
+
+### Added · 界面（批次 2、3）
+- **U5 登记面板「副作用与回滚」**：选择只读 / 会修改 / 会删除；修改或删除时选择是否可逆，可逆时可选回滚能力，并可补充说明。删除且不可逆时提示「将判为 L3」并禁止提交。
+- **U6 开放清单「副作用」列**：显示只读 / 会修改 · 可逆 / 会删除 · 不可逆，不可逆用警告色；没声明的显示「未声明」。
+- **U7「全部客户端」授权明细**：展开客户端可以看到授权人、范围、最近使用、到期；管理员撤销需填原因。新增「按用户查找授权」。
+- **U8 急停面板 `McpKillSwitchPanel`**：独立组件，包括：
+  - 当前状态（正常 / 生效中，含原因与生效结果）、四个粒度的启用、解除（需原因）、历史记录；
+  - 全局急停默认保留只读查询，需输入「停止」确认；
+  - 能力急停默认不终止运行中的实例；
+  - 已在急停中的对象不能重复启用；
+  - 非管理员只读。
+- **U9 行内急停**：开放清单每行加急停入口，已急停的标「已急停」。`AgentGrantManager` 新增可选属性 `capabilities`：传入时，「全部客户端」用「急停」代替「停用客户端」。
+- **U10 IDE 内提示**：全局急停或当前能力被急停时，登记面板显示提示。
+- 演示站 `admin.html` 新增「MCP 急停」页签。
+
+### Added · 埋点（批次 4）
+- **T1 新增事件**：`capability_submitted`、`capability_withdrawn`、`open_list_changed`（`fieldCount`）、`kill_switch_changed`（`action`、`scope`）。只带动作、粒度与字段数，不带原因、能力名或对象 ID。
+- 三个管理组件新增可选属性 `telemetry`，事件的 `ide` 记为新增取值 `admin`。
+
+### Fixed
+- 全局急停在确认框里按回车完成后，同一次按键不再重新打开对话框（焦点回到打开按钮时会被再次点击）。
+
+### 兼容性
+- 契约只新增可选字段与可选方法，beta.0 的宿主实现不改也能编译、能运行；宿主没实现新方法时，对应入口不出现。
+- **`IdeEvent.ide` 新增取值 `admin`**：只有给管理组件传了 `telemetry` 才会出现。如果你的 `TelemetrySink` 按 `ide` 做了穷举判断，需要补上这个取值。
+
+---
+
 ## [1.4.0-beta.0] - 2026-12-11
 
 > 主题：v1.4.0「AI 能力开放」的 SDK 侧预览版，发布在 npm 的 `beta` 标签（`latest` 仍为 1.3.3）。SDK 只交付契约、界面与演示站的模拟实现，不依赖服务端进度。设计见 `docs/design/v1.4.0-MCP能力开放与权限管控设计.md`，实施计划与编号见 `docs/v1.4.0-beta-release-plan.md`，宿主接法见 `docs/integration-guide.md` 4.8。

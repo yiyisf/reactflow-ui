@@ -21,7 +21,7 @@ export function sanitizeProps(props: Record<string, unknown> | undefined | null)
 }
 
 export interface TrackerOptions {
-    ide: 'workflow' | 'ai';
+    ide: 'workflow' | 'ai' | 'admin';
     /** 返回当前流程名；每次 track 时调用 */
     getWorkflowName: () => string | undefined;
     /** 事件发往的缓冲；返回 undefined 表示没有 sink */

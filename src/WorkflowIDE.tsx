@@ -603,6 +603,10 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
                     <CapabilityExposureEntry
                         provider={resolvedProviders.capabilities}
                         disabled={readOnly || !!workflowExecution}
+                        onChanged={(e) => {
+                            if (e.type === 'submitted') track('capability_submitted');
+                            else track('capability_withdrawn');
+                        }}
                     />
                 )}
 

@@ -143,14 +143,22 @@ describe('吊销检查', () => {
 });
 
 describe('配置', () => {
-  const base = { CMASTER_MCP_PUBLIC_URL: 'https://cmaster-mcp.example.internal', GOVERNANCE_BASE_URL: 'http://gov:8080', AUDIT_DATABASE_URL: 'postgres://x' };
+  const base = {
+    CMASTER_MCP_PUBLIC_URL: 'https://cmaster-mcp.example.internal',
+    GOVERNANCE_BASE_URL: 'http://gov:8080',
+    AUDIT_DATABASE_URL: 'postgres://x',
+    OAUTH_DATABASE_URL: 'postgres://y',
+    CMASTER_MCP_SIGNING_JWKS: '{"keys":[]}',
+    CMASTER_MCP_COOKIE_KEYS: 'k'.repeat(32),
+    AUTH_HANDOFF_ENTRY_URL: 'https://login.example.internal/mcp-handoff',
+    AUTH_HANDOFF_REDEEM_URL: 'http://auth:8080/internal/mcp-handoff/redeem',
+  };
 
   it('生产配置：派生 resource、issuer、JWKS 与 Host 白名单', () => {
     const c = loadConfig(base);
     expect(c).toMatchObject({
       resourceUrl: 'https://cmaster-mcp.example.internal/mcp',
       issuer: 'https://cmaster-mcp.example.internal/oauth',
-      jwks: { url: 'https://cmaster-mcp.example.internal/oauth/jwks' },
       allowedHosts: ['cmaster-mcp.example.internal'],
       rateLimit: { userReadPerMinute: 60, userWritePerMinute: 10, clientPerMinute: 600 },
     });
@@ -161,13 +169,18 @@ describe('配置', () => {
     expect(() => loadConfig({ ...base, AUDIT_STORE: 'memory' })).toThrow(/AUDIT_STORE=memory/);
     expect(() => loadConfig({ ...base, CMASTER_MCP_PUBLIC_URL: 'http://x.internal' })).toThrow(/HTTPS/);
     expect(() => loadConfig({ ...base, NODE_ENV: 'production', CMASTER_MCP_DEV: '1' })).toThrow(/production/);
-    expect(() => loadConfig({ CMASTER_MCP_PUBLIC_URL: 'https://x' })).toThrow(/GOVERNANCE_BASE_URL[\s\S]*AUDIT_DATABASE_URL/);
+    expect(() => loadConfig({ CMASTER_MCP_PUBLIC_URL: 'https://x' })).toThrow(/GOVERNANCE_BASE_URL[\s\S]*AUDIT_DATABASE_URL[\s\S]*OAUTH_DATABASE_URL[\s\S]*AUTH_HANDOFF_ENTRY_URL[\s\S]*签名密钥[\s\S]*COOKIE_KEYS/);
+    expect(() => loadConfig({ ...base, OAUTH_STORE: 'memory' })).toThrow(/OAUTH_STORE=memory/);
+    expect(() => loadConfig({ ...base, AUTH_HANDOFF_MODE: 'dev' })).toThrow(/AUTH_HANDOFF_MODE=dev/);
+    expect(() => loadConfig({ ...base, CMASTER_MCP_COOKIE_KEYS: 'short' })).toThrow(/COOKIE_KEYS/);
+    expect(() => loadConfig({ ...base, DCR_ALLOWED_SCOPES: 'openid' })).toThrow(/DCR_ALLOWED_SCOPES/);
   });
 
   it('开发模式可以全用模拟实现', () => {
-    const c = loadConfig({ CMASTER_MCP_DEV: '1', CMASTER_MCP_PUBLIC_URL: 'http://localhost:8080', GOVERNANCE_MODE: 'mock', AUDIT_STORE: 'memory', CMASTER_MCP_JWKS_FILE: '.dev/jwks.json' });
+    const c = loadConfig({ CMASTER_MCP_DEV: '1', CMASTER_MCP_PUBLIC_URL: 'http://localhost:8080', GOVERNANCE_MODE: 'mock', AUDIT_STORE: 'memory', OAUTH_STORE: 'memory', AUTH_HANDOFF_MODE: 'dev' });
     expect(c.dev).toBe(true);
-    expect(c.jwks).toEqual({ file: '.dev/jwks.json' });
+    expect(c.signingJwks).toEqual({ devFile: '.dev/signing-jwks.json' });
+    expect(c.cookieKeys).toBe('dev-random');
   });
 });
 

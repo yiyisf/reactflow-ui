@@ -35,10 +35,33 @@ const EnvSchema = z.object({
   /** 网关在前面时设为 1，按 X-Forwarded-* 识别协议 */
   CMASTER_MCP_TRUST_PROXY: bool,
   CMASTER_MCP_INSTANCE_ID: z.string().optional(),
-  /** 访问令牌公钥：JWKS 地址（批次 2 起默认是本服务的 /oauth/jwks） */
-  CMASTER_MCP_JWKS_URL: z.url().optional(),
-  /** 开发模式：用本地文件里的 JWKS 公钥 */
-  CMASTER_MCP_JWKS_FILE: z.string().optional(),
+  /** 访问令牌签名私钥（JWKS JSON，来自公司密钥管理服务）；或 _FILE 指向文件 */
+  CMASTER_MCP_SIGNING_JWKS: z.string().optional(),
+  CMASTER_MCP_SIGNING_JWKS_FILE: z.string().optional(),
+  /** 授权服务器 Cookie 签名密钥，逗号分隔，每个至少 32 个字符；轮换时把新密钥放最前 */
+  CMASTER_MCP_COOKIE_KEYS: z.string().optional(),
+
+  OAUTH_STORE: z.enum(['pg', 'memory']).default('pg'),
+  /** 授权数据库（cmaster_mcp schema）连接串，与审计的只追加账号分开 */
+  OAUTH_DATABASE_URL: z.string().optional(),
+  /** 客户端没带 resource 参数时默认取 /mcp（兼容性开关，默认关闭） */
+  OAUTH_DEFAULT_RESOURCE: bool,
+  /** 受保护资源元数据的 scopes_supported（空格分隔），默认只读 + 运行；见 src/auth/scopes.ts 的说明 */
+  PRM_SCOPES_SUPPORTED: z.string().default('cmaster.capability.read cmaster.run'),
+  DCR_ENABLED: z.enum(['0', '1', 'true', 'false']).default('1').transform((v) => v === '1' || v === 'true'),
+  DCR_MAX_CLIENTS: intFrom(500),
+  DCR_MAX_PER_USER: intFrom(20),
+  DCR_ALLOWED_SCOPES: z.string().default('cmaster.capability.read cmaster.run'),
+  /** CIMD 可信域名（逗号分隔的主机名）；不配置则不启用 CIMD */
+  CIMD_ALLOWED_HOSTS: z.string().optional(),
+
+  /** 登录交接：http = 认证服务；dev = 本服务模拟（只在开发模式） */
+  AUTH_HANDOFF_MODE: z.enum(['http', 'dev']).default('http'),
+  /** 认证服务的交接入口（经网关，浏览器访问），例如 https://login.example.internal/mcp-handoff */
+  AUTH_HANDOFF_ENTRY_URL: z.url().optional(),
+  /** 认证后端的兑换接口（内网），例如 http://auth-backend:8080/internal/mcp-handoff/redeem */
+  AUTH_HANDOFF_REDEEM_URL: z.url().optional(),
+  AUTH_TIMEOUT_MS: intFrom(5_000),
 
   GOVERNANCE_MODE: z.enum(['http', 'mock']).default('http'),
   GOVERNANCE_BASE_URL: z.url().optional(),
@@ -70,7 +93,17 @@ export interface Config {
   allowedHosts: string[];
   trustProxy: boolean;
   instanceId: string;
-  jwks: { url: string } | { file: string };
+  signingJwks: { json: string } | { file: string } | { devFile: string };
+  cookieKeys: string[] | 'dev-random';
+  scopesSupported: string[];
+  oauth: {
+    store: 'pg' | 'memory';
+    databaseUrl?: string;
+    defaultResource: boolean;
+    dcr: { enabled: boolean; maxClients: number; maxPerUser: number; allowedScopes: string[] };
+    cimdAllowedHosts: string[];
+  };
+  handoff: { mode: 'http' | 'dev'; entryUrl?: string; redeemUrl?: string; timeoutMs: number };
   governance: { mode: 'http' | 'mock'; baseUrl?: string; userHeader: string; timeoutMs: number; killSwitchIntervalMs: number; killSwitchStaleMs: number };
   audit: { store: 'pg' | 'memory'; databaseUrl?: string };
   rateLimit: { userReadPerMinute: number; userWritePerMinute: number; clientPerMinute: number };
@@ -102,10 +135,28 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (e.GOVERNANCE_MODE === 'http' && !e.GOVERNANCE_BASE_URL) problems.push('缺少 GOVERNANCE_BASE_URL');
   if (e.AUDIT_STORE === 'memory' && !e.CMASTER_MCP_DEV) problems.push('AUDIT_STORE=memory 只能在开发模式使用');
   if (e.AUDIT_STORE === 'pg' && !e.AUDIT_DATABASE_URL) problems.push('缺少 AUDIT_DATABASE_URL');
-  if (e.CMASTER_MCP_JWKS_FILE && !e.CMASTER_MCP_DEV) problems.push('CMASTER_MCP_JWKS_FILE 只能在开发模式使用');
+  if (e.OAUTH_STORE === 'memory' && !e.CMASTER_MCP_DEV) problems.push('OAUTH_STORE=memory 只能在开发模式使用');
+  if (e.OAUTH_STORE === 'pg' && !e.OAUTH_DATABASE_URL) problems.push('缺少 OAUTH_DATABASE_URL');
+  if (e.AUTH_HANDOFF_MODE === 'dev' && !e.CMASTER_MCP_DEV) problems.push('AUTH_HANDOFF_MODE=dev 只能在开发模式使用');
+  if (e.AUTH_HANDOFF_MODE === 'http' && (!e.AUTH_HANDOFF_ENTRY_URL || !e.AUTH_HANDOFF_REDEEM_URL)) {
+    problems.push('缺少 AUTH_HANDOFF_ENTRY_URL 或 AUTH_HANDOFF_REDEEM_URL');
+  }
+  if (!e.CMASTER_MCP_DEV && !e.CMASTER_MCP_SIGNING_JWKS && !e.CMASTER_MCP_SIGNING_JWKS_FILE) problems.push('缺少访问令牌签名密钥 CMASTER_MCP_SIGNING_JWKS（或 _FILE）');
+  const cookieKeys = (e.CMASTER_MCP_COOKIE_KEYS ?? '').split(',').map((k) => k.trim()).filter(Boolean);
+  if (!e.CMASTER_MCP_DEV && (!cookieKeys.length || cookieKeys.some((k) => k.length < 32))) problems.push('CMASTER_MCP_COOKIE_KEYS 至少一个、每个不少于 32 个字符');
+  const dcrScopes = e.DCR_ALLOWED_SCOPES.split(/\s+/).filter(Boolean);
+  const knownScopes = ['cmaster.capability.read', 'cmaster.run', 'cmaster.draft.write'];
+  if (dcrScopes.some((s) => !knownScopes.includes(s))) problems.push('DCR_ALLOWED_SCOPES 只能包含 cmaster.* 的三个 scope');
+
+  const prmScopes = e.PRM_SCOPES_SUPPORTED.split(/\s+/).filter(Boolean);
+  if (!prmScopes.length || prmScopes.some((s) => !knownScopes.includes(s))) problems.push('PRM_SCOPES_SUPPORTED 只能包含 cmaster.* 的三个 scope');
 
   const issuer = `${publicUrl}/oauth`;
-  const jwks = e.CMASTER_MCP_JWKS_FILE ? { file: e.CMASTER_MCP_JWKS_FILE } : { url: e.CMASTER_MCP_JWKS_URL ?? `${issuer}/jwks` };
+  const signingJwks = e.CMASTER_MCP_SIGNING_JWKS
+    ? { json: e.CMASTER_MCP_SIGNING_JWKS }
+    : e.CMASTER_MCP_SIGNING_JWKS_FILE
+      ? { file: e.CMASTER_MCP_SIGNING_JWKS_FILE }
+      : { devFile: '.dev/signing-jwks.json' };
 
   if (problems.length) throw new ConfigError(problems);
 
@@ -124,7 +175,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowedHosts,
     trustProxy: e.CMASTER_MCP_TRUST_PROXY,
     instanceId: e.CMASTER_MCP_INSTANCE_ID ?? hostname(),
-    jwks,
+    signingJwks,
+    cookieKeys: cookieKeys.length ? cookieKeys : 'dev-random',
+    scopesSupported: prmScopes,
+    oauth: {
+      store: e.OAUTH_STORE,
+      databaseUrl: e.OAUTH_DATABASE_URL,
+      defaultResource: e.OAUTH_DEFAULT_RESOURCE,
+      dcr: { enabled: e.DCR_ENABLED, maxClients: e.DCR_MAX_CLIENTS, maxPerUser: e.DCR_MAX_PER_USER, allowedScopes: dcrScopes },
+      cimdAllowedHosts: (e.CIMD_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean),
+    },
+    handoff: { mode: e.AUTH_HANDOFF_MODE, entryUrl: e.AUTH_HANDOFF_ENTRY_URL, redeemUrl: e.AUTH_HANDOFF_REDEEM_URL, timeoutMs: e.AUTH_TIMEOUT_MS },
     governance: {
       mode: e.GOVERNANCE_MODE,
       baseUrl: e.GOVERNANCE_BASE_URL,

@@ -25,6 +25,8 @@ export interface AppDeps {
   /** MCP 端点的规范 URI */
   resourceUrl: string;
   issuer: string;
+  /** 受保护资源元数据里的 scopes_supported（客户端首次授权时申请的范围），默认只读 + 运行 */
+  scopesSupported?: readonly string[];
   /** Host 头白名单；空数组表示不校验（只用于测试） */
   allowedHosts: string[];
   trustProxy: boolean;
@@ -68,7 +70,7 @@ export function createApp(deps: AppDeps): Express {
   const prm = {
     resource: deps.resourceUrl,
     authorization_servers: [deps.issuer],
-    scopes_supported: SCOPES_ADVERTISED,
+    scopes_supported: deps.scopesSupported ?? SCOPES_ADVERTISED,
     bearer_methods_supported: ['header'],
     resource_name: 'CMASTER',
   };

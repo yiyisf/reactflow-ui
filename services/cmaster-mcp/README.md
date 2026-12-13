@@ -10,8 +10,9 @@ v1.4.0「AI 能力开放」的协议层服务（方案 B）：对外提供远程
 
 ## 当前进度
 
-批次 1 已实现：`/mcp` 与七个工具、访问令牌校验、scope 按需升级（403）、吊销检查、急停、频率限制、治理服务 HTTP 客户端与模拟实现、PG 审计（哈希链）。
-授权服务器 `/oauth/*`、登录交接与确认页在批次 2；在此之前用 `npm run dev:token` 签发本地调试令牌。
+- 批次 1：`/mcp` 与七个工具、访问令牌校验、scope 按需升级（403）、吊销检查、急停、频率限制、治理服务 HTTP 客户端与模拟实现、PG 审计（哈希链）。
+- 批次 2：授权服务器 `/oauth/*`（oidc-provider：授权码 + PKCE + resource、ES256 JWT 访问令牌 5 分钟、刷新令牌轮换与重放吊销、吊销端点、预注册 / CIMD / 受限 DCR、客户端密钥只存摘要）、登录交接（认证服务一次性交接码）、授权确认页 `/consent/*`。
+- 批次 3（未做）：吊销接口 `/internal/grants/revoke-by-user`、授权管理接口、急停联动。
 
 ## 本地运行
 
@@ -19,16 +20,23 @@ v1.4.0「AI 能力开放」的协议层服务（方案 B）：对外提供远程
 cd services/cmaster-mcp
 npm ci
 
-export CMASTER_MCP_DEV=1 CMASTER_MCP_PUBLIC_URL=http://localhost:8080 \
-  GOVERNANCE_MODE=mock AUDIT_STORE=memory CMASTER_MCP_JWKS_FILE=.dev/jwks.json \
-  CMASTER_MCP_ALLOWED_HOSTS=localhost,127.0.0.1
-TOKEN=$(npm run -s dev:token -- --sub u123 --scope "cmaster.capability.read cmaster.run")
+export CMASTER_MCP_DEV=1 CMASTER_MCP_PUBLIC_URL=http://localhost:8080 CMASTER_MCP_ALLOWED_HOSTS=localhost,127.0.0.1 \
+  GOVERNANCE_MODE=mock AUDIT_STORE=memory OAUTH_STORE=memory AUTH_HANDOFF_MODE=dev
 npm run dev
 ```
 
-然后用任意 MCP 客户端连 `http://localhost:8080/mcp`，请求头带 `Authorization: Bearer $TOKEN`。`dev:token` 的其他参数：`--shared`（共享客户端）、`--reg dcr|cimd|registered`、`--client <id>`、`--grant <id>`、`--ttl 1h`。
+然后用任意 MCP 客户端（例如 mcporter）连 `http://localhost:8080/mcp`。客户端会自动发现授权服务器、经受限 DCR 注册、打开浏览器；浏览器里先出现「开发模式的模拟登录」（代替认证服务），填一个用户 ID 后进入授权确认页。签名密钥在开发模式下自动生成到 `.dev/signing-jwks.json`。
 
-开发模式只用于本机：`NODE_ENV=production` 时不能开启，模拟治理服务、内存审计、本地 JWKS 都只在开发模式可用。
+开发模式只用于本机：`NODE_ENV=production` 时不能开启；模拟治理服务、内存存储、模拟登录都只在开发模式可用。
+
+预注册客户端（服务端平台、团队数字人、固定 client_id 的本地工具）：
+
+```bash
+OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智能体平台" --kind confidential \
+  --redirect https://agent.example.internal/oauth/callback [--shared --owner u123:张三 --platform 数字人平台]
+```
+
+机密客户端的密钥只显示一次，库里只存摘要，90 天后过期。
 
 ## 配置（环境变量）
 
@@ -39,7 +47,17 @@ npm run dev
 | `CMASTER_MCP_ALLOWED_HOSTS` | 对外地址的主机名 | `Host` 头白名单，逗号分隔 |
 | `CMASTER_MCP_TRUST_PROXY` | `0` | 网关在前面时设为 `1` |
 | `CMASTER_MCP_INSTANCE_ID` | 主机名 | 审计子链名 `cmaster-mcp:<实例 ID>`，每个实例必须不同 |
-| `CMASTER_MCP_JWKS_URL` | `<对外地址>/oauth/jwks` | 访问令牌公钥 |
+| `CMASTER_MCP_SIGNING_JWKS` / `_FILE` | 必填 | 访问令牌签名私钥（ES256 JWKS，来自密钥管理服务）；轮换时新密钥先放末尾，全部实例重载后再移到最前 |
+| `CMASTER_MCP_COOKIE_KEYS` | 必填 | 授权服务器 Cookie 签名密钥，逗号分隔，每个不少于 32 个字符 |
+| `OAUTH_DATABASE_URL` | 必填 | 授权数据库（`cmaster_mcp` schema）连接串 |
+| `AUTH_HANDOFF_ENTRY_URL` | 必填 | 认证服务的交接入口（浏览器访问） |
+| `AUTH_HANDOFF_REDEEM_URL` | 必填 | 认证后端的兑换接口（内网） |
+| `AUTH_TIMEOUT_MS` | `5000` | 兑换接口超时 |
+| `PRM_SCOPES_SUPPORTED` | `cmaster.capability.read cmaster.run` | 受保护资源元数据的 `scopes_supported`，客户端首次授权时申请的范围（见 `src/auth/scopes.ts` 的说明） |
+| `DCR_ENABLED` / `DCR_MAX_CLIENTS` / `DCR_MAX_PER_USER` | `1` / `500` / `20` | 受限 DCR 开关、全局与每用户上限 |
+| `DCR_ALLOWED_SCOPES` | `cmaster.capability.read cmaster.run` | DCR 与 CIMD 客户端的允许范围 |
+| `CIMD_ALLOWED_HOSTS` | 空（不启用 CIMD） | CIMD 可信域名，逗号分隔 |
+| `OAUTH_DEFAULT_RESOURCE` | `0` | 客户端不带 `resource` 时默认取 `/mcp`（兼容性开关） |
 | `GOVERNANCE_BASE_URL` | 必填 | 治理服务内部地址 |
 | `GOVERNANCE_USER_HEADER` | `X-User-Id` | 现有的用户身份请求头名 |
 | `GOVERNANCE_TIMEOUT_MS` | `10000` | 调用治理服务的超时 |
@@ -51,7 +69,8 @@ npm run dev
 
 ## 数据库
 
-`migrations/001_audit.sql`：`cmaster_audit.audit_event`（按月分区、default 兜底分区、只追加触发器、账号授权模板）。运维每月执行 `SELECT cmaster_audit.ensure_partitions(3);`。
+- `migrations/001_audit.sql`：`cmaster_audit.audit_event`（按月分区、default 兜底分区、只追加触发器、账号授权模板）。运维每月执行 `SELECT cmaster_audit.ensure_partitions(3);`。
+- `migrations/002_oauth.sql`：`cmaster_mcp`（oidc-provider 载荷、客户端停用、用户吊销）。令牌类记录只存 SHA-256 摘要。运维每小时执行 `SELECT cmaster_mcp.purge_expired();`。
 
 ## 测试
 
@@ -61,4 +80,6 @@ npm test
 ```
 
 - `test/e2e.test.ts`：用 TS SDK 1.32.2 客户端（首批服务端平台用的版本）连真实的 `/mcp`，覆盖完整流程、令牌校验、scope 升级、开放清单、共享客户端、吊销、急停、失败时关闭与频率限制。
-- `test/pg.test.ts`：审计库集成测试。默认用 PGlite（WASM 版 PostgreSQL）跑，不需要 Docker；设置 `AUDIT_TEST_DATABASE_URL` 时改连真实实例。
+- `test/oauth.test.ts`：授权服务器端到端，客户端用 TS SDK 1.32.2 自带的 OAuth 实现（与 mcporter 等工具同一路径），浏览器部分用最小的 Cookie + 重定向模拟。
+- `test/consent.test.ts`：确认页的设计规范检查（无表情符号与原始颜色、转义、图标与 lucide 一致）。
+- `test/pg.test.ts`：审计库与授权库的集成测试。默认用 PGlite（WASM 版 PostgreSQL）跑，不需要 Docker；设置 `AUDIT_TEST_DATABASE_URL` 时改连真实实例。

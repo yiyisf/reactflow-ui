@@ -5,6 +5,8 @@
  * Source of truth:  design/tokens.json   (same file the CMASTER design system publishes)
  * Outputs:          src/styles/cmaster-tokens.css   CSS custom properties, prefixed --cm-*
  *                   src/styles/cmasterTokens.ts     the same values as a typed object
+ *                   services/cmaster-mcp/public/    the same CSS plus the logo marks, for the MCP service's
+ *                                                   server-rendered pages (consent page); that package can't import src/
  *
  * Usage:
  *   node scripts/tokens/build.mjs           write the outputs
@@ -12,7 +14,7 @@
  *
  * Do not edit the outputs by hand. Change design/tokens.json and rebuild.
  */
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,6 +22,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SRC = resolve(ROOT, 'design/tokens.json');
 const OUT_CSS = resolve(ROOT, 'src/styles/cmaster-tokens.css');
 const OUT_TS = resolve(ROOT, 'src/styles/cmasterTokens.ts');
+const SERVICE_PUBLIC = resolve(ROOT, 'services/cmaster-mcp/public');
 const PREFIX = 'cm';
 
 const tokens = JSON.parse(readFileSync(SRC, 'utf8'));
@@ -143,6 +146,11 @@ const ts =
 const outputs = [
   [OUT_CSS, css],
   [OUT_TS, ts],
+  [resolve(SERVICE_PUBLIC, 'cmaster-tokens.css'), css],
+  ...['cmaster-mark-dark.svg', 'cmaster-mark-light.svg'].map((f) => [
+    resolve(SERVICE_PUBLIC, f),
+    readFileSync(resolve(ROOT, 'design/assets', f), 'utf8'),
+  ]),
 ];
 
 if (process.argv.includes('--check')) {
@@ -156,6 +164,9 @@ if (process.argv.includes('--check')) {
   }
   console.log('Design tokens are up to date.');
 } else {
-  for (const [file, text] of outputs) writeFileSync(file, text);
+  for (const [file, text] of outputs) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  }
   console.log(`Wrote ${outputs.map(([f]) => f.replace(ROOT + '/', '')).join(', ')}`);
 }

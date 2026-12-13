@@ -1,2 +1,4 @@
 .dev/
 dist/
+sbom.cdx.json
+__pycache__/

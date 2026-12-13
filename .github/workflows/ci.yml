@@ -74,3 +74,43 @@ jobs:
 
       - name: Audit dependencies
         run: npm audit --omit=dev --audit-level=high
+
+      - name: SBOM (CycloneDX)
+        run: npm run -s sbom > sbom.cdx.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cmaster-mcp-sbom
+          path: services/cmaster-mcp/sbom.cdx.json
+
+  # Python 参考客户端（mcp==1.26.0）对真实授权服务器的端到端测试
+  mcp-python-client:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/cmaster-mcp
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: services/cmaster-mcp/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          python -m pip install --target "$RUNNER_TEMP/pymcp" -r examples/python-platform-client/requirements.txt
+
+      - name: Python reference client
+        run: npx vitest run test/python-client.test.ts
+        env:
+          PY_MCP_PATH: ${{ runner.temp }}/pymcp
+          PYTHON: python
+          REQUIRE_PY_CLIENT: '1'

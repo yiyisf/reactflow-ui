@@ -16,6 +16,7 @@ import {
   GovernanceError,
   GovernanceUnavailableError,
 } from './types.js';
+import { injectTraceHeaders } from '../telemetry.js';
 
 export interface HttpGovernanceClientOptions {
   /** 治理服务内部地址，例如 http://governance.internal:8080 */
@@ -101,7 +102,9 @@ export class HttpGovernanceClient implements GovernanceClient {
     h['x-cmaster-scope'] = ctx.scopes.join(' ');
     h['x-cmaster-token-jti'] = ctx.tokenJti;
     h['x-request-id'] = ctx.requestId;
-    if (ctx.traceparent) h.traceparent = ctx.traceparent;
+    // 有 OpenTelemetry 时写入当前链路；没有时透传入站的 traceparent
+    injectTraceHeaders(h);
+    if (!h.traceparent && ctx.traceparent) h.traceparent = ctx.traceparent;
     return h;
   }
 

@@ -14,6 +14,7 @@ import {
 } from './clients.js';
 import type { OidcStore } from './store.js';
 import { renderErrorPage } from '../consent/render.js';
+import { grantsRevoked, tokensIssued } from '../telemetry.js';
 
 export interface AuthorizationServerOptions {
   /** https://cmaster-mcp.<内网域名>/oauth */
@@ -287,6 +288,7 @@ function installAuditAndLimits(provider: Provider, o: AuthorizationServerOptions
       };
       try {
         await o.audit.writeSync(event);
+        tokensIssued.add(1, { grant_type: grantType, registration: String((event.detail as { registration?: string }).registration) });
       } catch (err) {
         o.logger.error('token_audit_failed', { error: String(err) });
         ctx.status = 503;
@@ -298,6 +300,7 @@ function installAuditAndLimits(provider: Provider, o: AuthorizationServerOptions
   const enqueue = (e: AuditEvent) => o.audit.enqueue(e);
   provider.on('grant.revoked', (ctx: KoaContextWithOIDC, grantId: string) => {
     o.onGrantRevoked?.(grantId);
+    grantsRevoked.add(1, { reason: ctx.oidc?.route === 'token' ? 'token_replay' : String(ctx.oidc?.route ?? 'other') });
     enqueue({
       category: 'auth',
       eventType: 'grant_revoked',

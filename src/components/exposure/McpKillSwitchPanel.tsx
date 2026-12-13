@@ -4,7 +4,7 @@ import type { AgentClient, AgentGrantProvider, CapabilityExposureProvider, Capab
 import { AdminDialog } from './AdminDialog';
 import { KillSwitchDialog } from './KillSwitchDialog';
 import { Badge, Notice, buttonStyle, errorMessage, formatTime, inputStyle, isAbortError, labelStyle, useDelayedFlag } from './ui';
-import { SCOPE_LABEL, describeTarget, effectText, releaseNote } from './killSwitchModel';
+import { SCOPE_LABEL, activeFor, activeGlobal, describeTarget, effectText, releaseNote } from './killSwitchModel';
 
 export interface McpKillSwitchPanelProps {
     /** 急停由治理服务执行（listKillSwitches / activateKillSwitch / releaseKillSwitch） */
@@ -82,6 +82,11 @@ export function McpKillSwitchPanel({ capabilities, agentGrants, theme = 'dark' }
     };
     const targetMissing =
         (scope === 'capability' && !capabilityId) || (scope === 'client' && !clientId) || (scope === 'user' && !userId.trim());
+    // 对象已经在急停中：不重复启用，提示到「当前状态」里查看或解除
+    const alreadyStopped =
+        (scope === 'global' && !!activeGlobal(switches)) ||
+        (scope === 'capability' && !!capabilityId && !!activeFor(switches, 'capability', capabilityId)) ||
+        (scope === 'client' && !!clientId && !!activeFor(switches, 'client', clientId));
 
     const release = useCallback(async () => {
         if (!releasing || !capabilities.releaseKillSwitch) return;
@@ -206,16 +211,18 @@ export function McpKillSwitchPanel({ capabilities, agentGrants, theme = 'dark' }
                             <input id="cm-ks-user" style={{ ...inputStyle, maxWidth: 360 }} value={userId} onChange={(e) => setUserId(e.target.value)} placeholder="例如 u-zhangsan" />
                         </div>
                     )}
-                    <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                         <button
                             type="button"
-                            style={buttonStyle('danger', { disabled: targetMissing })}
-                            disabled={targetMissing}
+                            style={buttonStyle('danger', { disabled: targetMissing || alreadyStopped })}
+                            disabled={targetMissing || alreadyStopped}
+                            title={alreadyStopped ? '已经在急停中，在「当前状态」里查看或解除' : undefined}
                             onClick={openConfirm}
                         >
                             <OctagonAlert size={14} strokeWidth={1.75} aria-hidden="true" />
                             {scope === 'global' ? '停止全部 MCP 调用…' : '急停…'}
                         </button>
+                        {alreadyStopped && <span style={{ fontSize: 12, color: 'var(--cm-text-secondary)' }}>已经在急停中，在「当前状态」里查看或解除。</span>}
                     </div>
                 </section>
             )}

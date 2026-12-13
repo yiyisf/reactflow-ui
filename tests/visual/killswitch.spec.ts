@@ -44,6 +44,9 @@ for (const theme of THEMES) {
         await globalDialog.getByLabel('输入「停止」确认').press('Enter');
         await expect(globalDialog).toHaveCount(0);
         await expect(status.getByText('生效中')).toHaveCount(2);
+        // 已全局急停：不能重复启用
+        await expect(page.getByRole('button', { name: '停止全部 MCP 调用…' })).toBeDisabled();
+        await expect(page.getByText('已经在急停中，在「当前状态」里查看或解除。')).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`killswitch-${theme}-active.png`);
 

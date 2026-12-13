@@ -6,16 +6,16 @@ import { createOnceGuard, type OnceGuard } from './once';
 import { subscribeSandboxRun, subscribeStepAdded } from '../store/sandboxRunObserver';
 import type { IdeEventName, TelemetrySink } from './types';
 
-/**
- * IDE 内部使用：按解析后的 sink 维护一个缓冲，返回稳定的 `track(name, props?)`。
- * - `at` / `ide` / `workflowName`（取当前画布流程名）自动补齐；
- * - `props` 只保留 string / number / boolean；
- * - sink 变化时先把旧缓冲 flush 给旧 sink；卸载时 flush；
- * - 没有 sink 时 track 为空操作。
- */
-export function useTelemetry(
-    ide: 'workflow' | 'ai',
+/** 当前画布的流程名（模块级，引用稳定） */
+const workflowNameFromStore = () => useWorkflowStore.getState().workflowDef?.name || undefined;
+/** 管理组件不在 IDE 里，没有流程名 */
+const noWorkflowName = () => undefined;
+
+/** 按 sink 维护一个缓冲，返回稳定的 track；两个公开 hook 共用 */
+function useBufferedTracker(
+    ide: 'workflow' | 'ai' | 'admin',
     sink: TelemetrySink | undefined,
+    getWorkflowName: () => string | undefined,
 ): (name: IdeEventName, props?: Record<string, unknown>) => void {
     const bufferRef = useRef<TelemetryBuffer | null>(null);
 
@@ -31,11 +31,32 @@ export function useTelemetry(
     return useMemo(
         () => createTracker({
             ide,
-            getWorkflowName: () => useWorkflowStore.getState().workflowDef?.name || undefined,
+            getWorkflowName,
             push: (e) => bufferRef.current?.push(e),
         }),
-        [ide],
+        [ide, getWorkflowName],
     );
+}
+
+/**
+ * IDE 内部使用：按解析后的 sink 维护一个缓冲，返回稳定的 `track(name, props?)`。
+ * - `at` / `ide` / `workflowName`（取当前画布流程名）自动补齐；
+ * - `props` 只保留 string / number / boolean；
+ * - sink 变化时先把旧缓冲 flush 给旧 sink；卸载时 flush；
+ * - 没有 sink 时 track 为空操作。
+ */
+export function useTelemetry(
+    ide: 'workflow' | 'ai',
+    sink: TelemetrySink | undefined,
+): (name: IdeEventName, props?: Record<string, unknown>) => void {
+    return useBufferedTracker(ide, sink, workflowNameFromStore);
+}
+
+/**
+ * 独立管理组件（开放清单、授权管理、急停）用：`ide` 记为 `admin`，不带流程名。没有 sink 时为空操作。
+ */
+export function useAdminTelemetry(sink: TelemetrySink | undefined): (name: IdeEventName, props?: Record<string, unknown>) => void {
+    return useBufferedTracker('admin', sink, noWorkflowName);
 }
 
 type Track = (name: IdeEventName, props?: Record<string, unknown>) => void;

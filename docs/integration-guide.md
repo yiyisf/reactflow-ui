@@ -260,7 +260,7 @@ const telemetrySink: TelemetrySink = {
 };
 ```
 
-每条事件都带 `name`、`at`（毫秒时间戳）、`ide`（`workflow` / `ai`）和可选的 `workflowName`；下表是各事件的 `props` 与上报它的 IDE：
+每条事件都带 `name`、`at`（毫秒时间戳）、`ide`（`workflow` / `ai`；v1.4.0 的独立管理组件为 `admin`）和可选的 `workflowName`。下表是各事件的 `props` 与上报它的 IDE；管理组件的事件要给组件传 `telemetry`：`<CapabilityOpenListManager telemetry={sink} />`。
 
 | 事件 | 触发时机 | `props` | `WorkflowIDE` | `AiWorkflowIDE` |
 |---|---|---|---|---|
@@ -274,6 +274,10 @@ const telemetrySink: TelemetrySink = {
 | `promotion_requested` | 提交上线申请 | `targetType`：`custom` / `std` | 是 | 是 |
 | `promotion_state` | 上线申请状态变化 | `state`：`SUBMITTED` / `REVIEWING` / `APPROVED` / `REJECTED` / `SYNCED` | 是 | 是 |
 | `ai_event` | 透传 `onAiEvent` 的事件类型 | `type`：AI 事件类型 | 否 | 是 |
+| `capability_submitted` | 「登记为 AI 能力」提交评审（v1.4.0） | 无 | 是 | 是 |
+| `capability_withdrawn` | 「登记为 AI 能力」撤回登记（v1.4.0） | 无 | 是 | 是 |
+| `open_list_changed` | 管理员保存开放清单的修改（v1.4.0，`CapabilityOpenListManager`） | `fieldCount`：改了几个字段 | 否 | 否（`ide: admin`） |
+| `kill_switch_changed` | 启用或解除急停（v1.4.0，`McpKillSwitchPanel` 与开放清单、授权管理的行内入口） | `action`：`activate` / `release`；`scope`：`global` / `client` / `capability` / `user` | 否 | 否（`ide: admin`） |
 
 - 以上事件都不含人员姓名与自由文本。`ai_event` 只有 `props.type`，没有提示词与回复内容。
 - 同一次试跑只会上报一条 `sandbox_run`：三个入口（业务卡片 / 模板中心 / 专业模式）互不重叠；同一页面同时挂载 `WorkflowIDE` 与 `AiWorkflowIDE` 时，专业模式的 `sandbox_run` / `step_added` 只交给最近挂载的那个 IDE 上报。
@@ -393,6 +397,16 @@ import { WorkflowIdeProvider, WorkflowIDE } from '@yiyi_zhang/reactflow-ui';
 - `analyze(name, version)` 由服务端按**已发布版本**检查开放条件（设计 6.3），`blockers` 非空时面板禁止提交。
 - 开放清单的读写（`listOpenList` / `updateOpenListEntry` / `listOpenListChanges`）是可选方法；`updateOpenListEntry` 必须带修改原因。风险级别只能调高；配额不是正整数、客户端类型为空时应拒绝。
 - 「开放给谁」不在开放清单里，沿用 CMASTER 按组织开放流程的权限。
+- **beta.1 新增（均为可选，beta.0 的实现不改也能用）**：
+  - **副作用**：登记、能力、开放清单都可以带 `sideEffects`（读 / 写 / 删除、是否可逆、回滚能力 ID）；删除且不可逆应判为 L3，v1.5.0 之前拒绝开放。
+  - **急停**：`listKillSwitches` / `activateKillSwitch` / `releaseKillSwitch`，四个粒度：
+    - 全局（`keepReadOnly`）；
+    - 客户端；
+    - 能力（`terminateRunning`）；
+    - 用户。
+
+    急停由治理服务执行，客户端、用户粒度转给 MCP 服务停用客户端、吊销授权。启用与解除都必须带原因；同一目标已有生效中的急停时返回它。
+  - **授权明细**：`AgentGrantProvider.listGrants({ clientId?, userId? })` 返回带授权人的授权；`revokeGrantAsAdmin(grantId, reason)`。
 
 #### 四个界面
 
@@ -401,6 +415,7 @@ import { WorkflowIdeProvider, WorkflowIDE } from '@yiyi_zhang/reactflow-ui';
 | 「登记为 AI 能力」（`CapabilityExposurePanel`） | IDE 工具栏，接了 `capabilities` 时自动出现 | 风险级别与依据、开放条件、给模型看的说明、输出披露、是否允许团队数字人调用、提交评审与撤回 |
 | 开放清单管理（`CapabilityOpenListManager`） | 宿主的管理后台 | 独立组件：`<CapabilityOpenListManager provider={capabilities} theme="dark" />` |
 | 智能体授权管理（`AgentGrantManager`） | 宿主的个人中心或管理后台 | 独立组件：`<AgentGrantManager provider={agentGrants} theme="dark" isAdmin={isAdmin} />`；`isAdmin` 为真且实现了 `listClients` 时显示「全部客户端」 |
+| MCP 急停（`McpKillSwitchPanel`，beta.1） | 宿主的管理后台 | 独立组件：`<McpKillSwitchPanel capabilities={capabilities} agentGrants={agentGrants} theme="dark" />`；当前状态、四个粒度的启用与解除、历史记录。开放清单每行与授权管理的客户端行（给 `AgentGrantManager` 传 `capabilities`）也有急停入口 |
 | 运行视图调用链（`RunCallerChip`） | IDE 运行视图，自动显示 | 「张三 · 通过 opencode」「运维数字人 代 张三」；流程被 `TERMINATE` 结束时显示原因 |
 
 两个独立组件的根节点带 `data-mode`，主题由 `theme` 传入，不依赖 IDE。演示见演示站的 `admin.html`。

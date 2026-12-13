@@ -19,6 +19,11 @@ export const IDE_EVENT_NAMES = [
     'promotion_requested',
     'promotion_state',
     'ai_event',
+    // v1.4.0 AI 能力开放（beta.1）
+    'capability_submitted',
+    'capability_withdrawn',
+    'open_list_changed',
+    'kill_switch_changed',
 ] as const;
 
 export type IdeEventName = typeof IDE_EVENT_NAMES[number];
@@ -27,7 +32,8 @@ export interface IdeEvent {
     name: IdeEventName;
     /** epoch ms */
     at: number;
-    ide: 'workflow' | 'ai';
+    /** 上报来源：两个 IDE，或 v1.4.0 的独立管理组件（开放清单、授权管理、急停） */
+    ide: 'workflow' | 'ai' | 'admin';
     /** 不含任何参数值 */
     workflowName?: string;
     props?: Record<string, string | number | boolean>;

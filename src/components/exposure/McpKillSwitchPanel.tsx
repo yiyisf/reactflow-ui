@@ -3,6 +3,8 @@ import { CircleCheck, LoaderCircle, OctagonAlert, RefreshCw, Undo2 } from 'lucid
 import type { AgentClient, AgentGrantProvider, CapabilityExposureProvider, CapabilityViewer, KillSwitch, KillSwitchTarget, OpenListEntry } from '../../exposure/types';
 import { AdminDialog } from './AdminDialog';
 import { KillSwitchDialog } from './KillSwitchDialog';
+import type { TelemetrySink } from '../../telemetry/types';
+import { useAdminTelemetry } from '../../telemetry/useTelemetry';
 import { Badge, Notice, buttonStyle, errorMessage, formatTime, inputStyle, isAbortError, labelStyle, useDelayedFlag } from './ui';
 import { SCOPE_LABEL, activeFor, activeGlobal, describeTarget, effectText, releaseNote } from './killSwitchModel';
 
@@ -13,6 +15,8 @@ export interface McpKillSwitchPanelProps {
     agentGrants?: AgentGrantProvider;
     /** 宿主管理页的主题；组件根节点带 data-mode */
     theme?: 'dark' | 'light';
+    /** 可选：接入埋点（启用 / 解除上报 `kill_switch_changed`，只带动作与粒度，`ide` 记为 `admin`） */
+    telemetry?: TelemetrySink;
 }
 
 type Scope = KillSwitchTarget['scope'];
@@ -21,7 +25,8 @@ type Scope = KillSwitchTarget['scope'];
  * MCP 急停（v1.4.0-beta.1，设计 7.4）：全局、客户端、能力、用户四个粒度。
  * 只有 CMASTER 管理员可以启用与解除，必须填原因并写审计；非管理员只读。独立组件：宿主挂在管理后台。
  */
-export function McpKillSwitchPanel({ capabilities, agentGrants, theme = 'dark' }: McpKillSwitchPanelProps) {
+export function McpKillSwitchPanel({ capabilities, agentGrants, theme = 'dark', telemetry }: McpKillSwitchPanelProps) {
+    const track = useAdminTelemetry(telemetry);
     const supported = typeof capabilities.listKillSwitches === 'function';
     const [viewer, setViewer] = useState<CapabilityViewer | null>(null);
     const [switches, setSwitches] = useState<KillSwitch[] | null>(null);
@@ -94,6 +99,7 @@ export function McpKillSwitchPanel({ capabilities, agentGrants, theme = 'dark' }
         setReleaseError(null);
         try {
             await capabilities.releaseKillSwitch(releasing.id, releaseReason.trim());
+            track('kill_switch_changed', { action: 'release', scope: releasing.target.scope });
             setNotice(`已解除「${describeTarget(releasing)}」的急停。`);
             setReleasing(null);
             setReleaseReason('');
@@ -103,7 +109,7 @@ export function McpKillSwitchPanel({ capabilities, agentGrants, theme = 'dark' }
         } finally {
             setBusy(false);
         }
-    }, [releasing, releaseReason, capabilities]);
+    }, [releasing, releaseReason, capabilities, track]);
 
     return (
         <div data-mode={theme} data-brand="orange" className="cm-exposure-root" style={{ background: 'var(--cm-canvas)', color: 'var(--cm-text-primary)', padding: 24, fontSize: 13, colorScheme: theme, minHeight: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -258,6 +264,7 @@ export function McpKillSwitchPanel({ capabilities, agentGrants, theme = 'dark' }
                     targetName={confirming.name}
                     onClose={() => setConfirming(null)}
                     onDone={(k) => {
+                        track('kill_switch_changed', { action: 'activate', scope: k.target.scope });
                         setConfirming(null);
                         setNotice(`已启用急停：${SCOPE_LABEL[k.target.scope]} · ${describeTarget(k)}${effectText(k) ? `（${effectText(k)}）` : ''}。`);
                         setNonce((n) => n + 1);

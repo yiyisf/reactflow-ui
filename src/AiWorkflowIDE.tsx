@@ -914,6 +914,10 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
                     <CapabilityExposureEntry
                         provider={resolvedProviders.capabilities}
                         disabled={!!aiStore.pendingProposal}
+                        onChanged={(e) => {
+                            if (e.type === 'submitted') track('capability_submitted');
+                            else track('capability_withdrawn');
+                        }}
                     />
                     <div className="biz-view-toggle">
                         <button

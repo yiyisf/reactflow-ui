@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { CircleCheck, CircleMinus, Eye, History, LoaderCircle, OctagonAlert, RefreshCw, RotateCcw, TriangleAlert, UsersRound } from 'lucide-react';
 import type { CapabilityExposureProvider, CapabilityViewer, KillSwitch, OpenListChange, OpenListEntry } from '../../exposure/types';
+import type { TelemetrySink } from '../../telemetry/types';
+import { useAdminTelemetry } from '../../telemetry/useTelemetry';
 import { KillSwitchDialog } from './KillSwitchDialog';
 import { activeFor } from './killSwitchModel';
 import { AdminDialog } from './AdminDialog';
@@ -16,6 +18,8 @@ export interface CapabilityOpenListManagerProps {
     provider: CapabilityExposureProvider;
     /** 宿主管理页的主题；组件根节点带 data-mode */
     theme?: 'dark' | 'light';
+    /** 可选：接入埋点（`open_list_changed`、`kill_switch_changed`，`ide` 记为 `admin`） */
+    telemetry?: TelemetrySink;
 }
 
 /**
@@ -23,7 +27,8 @@ export interface CapabilityOpenListManagerProps {
  * 只有 CMASTER 管理员可以修改，每次修改必须填原因并留下记录。开放给谁沿用 CMASTER 按组织开放流程的权限，这里不配置。
  * 独立组件：宿主挂在自己的管理页上。
  */
-export function CapabilityOpenListManager({ provider, theme = 'dark' }: CapabilityOpenListManagerProps) {
+export function CapabilityOpenListManager({ provider, theme = 'dark', telemetry }: CapabilityOpenListManagerProps) {
+    const track = useAdminTelemetry(telemetry);
     const [viewer, setViewer] = useState<CapabilityViewer | null>(null);
     const [entries, setEntries] = useState<OpenListEntry[] | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -91,7 +96,10 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
         setBusy(true);
         setSaveError(null);
         try {
-            const next = await provider.updateOpenListEntry(saving.capabilityId, patchOf(saving, d), reason.trim());
+            const patch = patchOf(saving, d);
+            const next = await provider.updateOpenListEntry(saving.capabilityId, patch, reason.trim());
+            const fieldCount = Object.keys(patch).length;
+            track('open_list_changed', { fieldCount });
             setEntries((list) => list?.map((e) => (e.capabilityId === next.capabilityId ? next : e)) ?? null);
             setDrafts((ds) => ({ ...ds, [next.capabilityId]: draftOf(next) }));
             setNotice(`已保存「${next.displayName}」的修改，下一次调用即生效。`);
@@ -106,7 +114,7 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
         } finally {
             setBusy(false);
         }
-    }, [saving, provider, drafts, reason, historyFor]);
+    }, [saving, provider, drafts, reason, historyFor, track]);
 
     const pendingChanges = useMemo(() => {
         if (!saving) return [];
@@ -342,6 +350,7 @@ export function CapabilityOpenListManager({ provider, theme = 'dark' }: Capabili
                     targetName={stopping.displayName}
                     onClose={() => setStopping(null)}
                     onDone={(k) => {
+                        track('kill_switch_changed', { action: 'activate', scope: k.target.scope });
                         setStopping(null);
                         setSwitches((list) => [k, ...list.filter((x) => x.id !== k.id)]);
                         setNotice(`已急停「${stopping.displayName}」。在 MCP 急停页面解除。`);

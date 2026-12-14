@@ -30,14 +30,14 @@ describe('协议与发现', () => {
     expect(byName.apply_plan!.inputSchema.required).toEqual(expect.arrayContaining(['planId', 'planDigest', 'idempotencyKey']));
   });
 
-  it('受保护资源元数据（RFC 9728）在规范位置与根地址都可取，scopes_supported 只列只读', async () => {
+  it('受保护资源元数据（RFC 9728）在规范位置与根地址都可取，scopes_supported 默认只读 + 运行', async () => {
     for (const path of ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource']) {
       const res = await fetch(h.url + path);
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({
         resource: RESOURCE,
         authorization_servers: [ISSUER],
-        scopes_supported: ['cmaster.capability.read'],
+        scopes_supported: ['cmaster.capability.read', 'cmaster.run'],
       });
     }
   });

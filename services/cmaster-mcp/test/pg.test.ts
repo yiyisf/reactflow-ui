@@ -10,6 +10,9 @@ import pg from 'pg';
 import { PgAuditStore } from '../src/audit/pgStore.js';
 import { AuditWriter } from '../src/audit/writer.js';
 import { verifyChain } from '../src/audit/chain.js';
+import { PgOidcStore } from '../src/oauth/pgStore.js';
+import { AlreadyConsumedError } from '../src/oauth/store.js';
+import { createAdapterFactory } from '../src/oauth/adapter.js';
 
 let pool: pg.Pool;
 let stop: () => Promise<void> = async () => {};
@@ -31,6 +34,7 @@ beforeAll(async () => {
   // PGlite 的 socket 服务一次只服务一个连接
   pool = new pg.Pool({ connectionString: url, max: 1 });
   await pool.query(readFileSync(new URL('../migrations/001_audit.sql', import.meta.url), 'utf8'));
+  await pool.query(readFileSync(new URL('../migrations/002_oauth.sql', import.meta.url), 'utf8'));
 }, 60_000);
 
 afterAll(async () => {
@@ -98,5 +102,60 @@ describe('cmaster_audit（PostgreSQL）', () => {
     await expect(store.append([good, bad])).rejects.toThrow();
     const after = (await pool.query(`SELECT count(*)::int AS n FROM cmaster_audit.audit_event`)).rows[0].n as number;
     expect(after).toBe(before + 1);
+  });
+});
+
+describe('cmaster_mcp 授权数据（PostgreSQL）', () => {
+  const now = () => Math.floor(Date.now() / 1000);
+
+  it('适配器：令牌只按摘要存储，读回时补回 jti；按授权记录吊销', async () => {
+    const store = new PgOidcStore(pool);
+    const adapter = createAdapterFactory(store);
+    const rt = adapter('RefreshToken');
+    const token = 'refresh-token-plaintext-abcdefghijklmnopqrstuvwxyz';
+    await rt.upsert(token, { jti: token, grantId: 'g-pg-1', accountId: 'u1', clientId: 'c1', kind: 'RefreshToken' } as never, 3600);
+    const raw = await pool.query(`SELECT id, payload::text AS p FROM cmaster_mcp.oidc_payload WHERE model = 'RefreshToken'`);
+    expect(raw.rows[0].id).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(raw.rows[0].p).not.toContain(token);
+    expect(await rt.find(token)).toMatchObject({ jti: token, grantId: 'g-pg-1' });
+
+    await rt.consume(token);
+    expect((await rt.find(token))?.consumed).toBeTypeOf('number');
+    await expect(rt.consume(token)).rejects.toBeInstanceOf(AlreadyConsumedError);
+
+    const grant = adapter('Grant');
+    await grant.upsert('g-pg-1', { jti: 'g-pg-1', accountId: 'u1', clientId: 'c1', kind: 'Grant' } as never, 3600);
+    expect((await store.listGrantsByAccount('u1')).map((g) => g.grantId)).toEqual(['g-pg-1']);
+    expect(await store.listGrantIdsByClient('c1')).toEqual(['g-pg-1']);
+    await rt.revokeByGrantId('g-pg-1');
+    expect(await rt.find(token)).toBeUndefined();
+    expect(await grant.find('g-pg-1')).toBeDefined();
+  });
+
+  it('过期记录读不到；Session 可按 uid 查', async () => {
+    const store = new PgOidcStore(pool);
+    const adapter = createAdapterFactory(store);
+    await adapter('Session').upsert('s1', { jti: 's1', uid: 'uid-1', kind: 'Session' } as never, 600);
+    expect(await adapter('Session').findByUid('uid-1')).toMatchObject({ jti: 's1', uid: 'uid-1' });
+    await store.upsert('Interaction', 'old', { x: 1 }, now() - 10, {});
+    expect(await store.find('Interaction', 'old')).toBeUndefined();
+  });
+
+  it('DCR 计数、客户端停用、用户吊销', async () => {
+    const store = new PgOidcStore(pool);
+    await store.upsert('Client', 'dcr-a', { client_id: 'dcr-a', cmaster_registration: 'dcr' }, null, { clientId: 'dcr-a' });
+    await store.upsert('Client', 'reg-a', { client_id: 'reg-a', cmaster_registration: 'registered' }, null, { clientId: 'reg-a' });
+    expect(await store.count('Client', { registration: 'dcr' })).toBe(1);
+    expect(await store.count('Client')).toBe(2);
+
+    await store.setClientDisabled('reg-a', { by: 'admin', reason: '测试' });
+    expect(await store.getClientDisabled('reg-a')).toMatchObject({ reason: '测试' });
+    await store.setClientDisabled('reg-a', null);
+    expect(await store.getClientDisabled('reg-a')).toBeNull();
+
+    await store.setUserRevokedAt('u-left', now(), '离职');
+    await store.setUserRevokedAt('u-left', now() - 1000, '较早的通知');
+    // 只会推后不会提前
+    expect(await store.getUserRevokedAt('u-left')).toBeGreaterThanOrEqual(now() - 2);
   });
 });

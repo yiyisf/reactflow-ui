@@ -1,11 +1,19 @@
 import { readFileSync } from 'node:fs';
-import { createLocalJWKSet, createRemoteJWKSet, type JSONWebKeySet } from 'jose';
+import { randomBytes } from 'node:crypto';
+import { createLocalJWKSet } from 'jose';
 import pg from 'pg';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createLogger } from './log.js';
 import { createTokenVerifier } from './auth/tokenVerifier.js';
-import { MemoryRevocationStore, RevocationChecker } from './auth/revocation.js';
+import { RevocationChecker } from './auth/revocation.js';
+import { DevHandoffBackend, HttpHandoffBackend, type HandoffBackend } from './auth/handoff.js';
+import { createAuthorizationServer } from './oauth/provider.js';
+import { mountAuthorizationServer } from './oauth/mount.js';
+import { loadOrCreateDevSigningJwks, parseSigningJwks, publicJwks } from './oauth/keys.js';
+import { MemoryOidcStore, type OidcStore } from './oauth/store.js';
+import { PgOidcStore } from './oauth/pgStore.js';
+import { OidcRevocationStore } from './oauth/revocationStore.js';
 import { HttpGovernanceClient } from './governance/client.js';
 import { MockGovernanceClient } from './governance/mock.js';
 import { KillSwitchCache } from './governance/killSwitch.js';
@@ -23,11 +31,14 @@ async function main() {
   const logger = createLogger({ level: config.logLevel });
   if (config.dev) logger.warn('dev_mode', { note: '开发模式：允许模拟治理服务、内存审计与本地 JWKS，禁止用于生产' });
 
-  const getKey =
-    'file' in config.jwks
-      ? createLocalJWKSet(JSON.parse(readFileSync(config.jwks.file, 'utf8')) as JSONWebKeySet)
-      : createRemoteJWKSet(new URL(config.jwks.url), { cacheMaxAge: 10 * 60 * 1000, cooldownDuration: 30_000 });
-  const verifier = createTokenVerifier({ issuer: config.issuer, audience: config.resourceUrl, getKey });
+  const signingJwks =
+    'json' in config.signingJwks
+      ? parseSigningJwks(config.signingJwks.json)
+      : 'file' in config.signingJwks
+        ? parseSigningJwks(readFileSync(config.signingJwks.file, 'utf8'))
+        : await loadOrCreateDevSigningJwks(config.signingJwks.devFile);
+  // 授权服务器与 MCP 端点同进程：直接用签名密钥的公钥验签，不经 HTTP 取 JWKS
+  const verifier = createTokenVerifier({ issuer: config.issuer, audience: config.resourceUrl, getKey: createLocalJWKSet(publicJwks(signingJwks)) });
 
   const governance: GovernanceClient =
     config.governance.mode === 'mock'
@@ -54,13 +65,41 @@ async function main() {
   });
   killSwitches.start();
 
-  // 批次 2 改为授权服务器的 PG 存储
-  const revocation = new RevocationChecker(new MemoryRevocationStore(), { readCacheMs: config.revocationReadCacheMs });
+  let oauthPool: pg.Pool | undefined;
+  let oidcStore: OidcStore;
+  if (config.oauth.store === 'pg') {
+    oauthPool = new pg.Pool({ connectionString: config.oauth.databaseUrl, max: 10, application_name: `cmaster-mcp-oauth:${config.instanceId}` });
+    oauthPool.on('error', (err) => logger.error('pg_pool_error', { pool: 'oauth', error: String(err) }));
+    oidcStore = new PgOidcStore(oauthPool);
+  } else {
+    oidcStore = new MemoryOidcStore();
+  }
+  const revocation = new RevocationChecker(new OidcRevocationStore(oidcStore), { readCacheMs: config.revocationReadCacheMs });
+
+  const devHandoff = config.handoff.mode === 'dev' ? new DevHandoffBackend(config.publicUrl) : undefined;
+  const handoff: HandoffBackend =
+    devHandoff ?? new HttpHandoffBackend({ entryUrl: config.handoff.entryUrl!, redeemUrl: config.handoff.redeemUrl!, timeoutMs: config.handoff.timeoutMs });
+
+  const provider = createAuthorizationServer({
+    issuer: config.issuer,
+    resourceUrl: config.resourceUrl,
+    store: oidcStore,
+    signingJwks,
+    cookieKeys: config.cookieKeys === 'dev-random' ? [randomBytes(32).toString('base64url')] : config.cookieKeys,
+    dcr: config.oauth.dcr,
+    cimdAllowedHosts: config.oauth.cimdAllowedHosts,
+    defaultResource: config.oauth.defaultResource,
+    trustProxy: config.trustProxy,
+    audit,
+    logger,
+    onGrantRevoked: (grantId) => revocation.forget((x) => x.grantId === grantId),
+  });
 
   const app = createApp({
     version: VERSION,
     resourceUrl: config.resourceUrl,
     issuer: config.issuer,
+    scopesSupported: config.scopesSupported,
     allowedHosts: config.allowedHosts,
     trustProxy: config.trustProxy,
     verifier,
@@ -70,6 +109,17 @@ async function main() {
     rateLimiter: new RateLimiter(config.rateLimit),
     audit,
     logger,
+    mount: (a) =>
+      mountAuthorizationServer(a, provider, config.issuer, {
+        store: oidcStore,
+        handoff,
+        devHandoff,
+        audit,
+        logger,
+        publicUrl: config.publicUrl,
+        resourceUrl: config.resourceUrl,
+        maxDcrGrantsPerUser: config.oauth.dcr.maxPerUser,
+      }),
   });
 
   const server = app.listen(config.port, config.host, () => {
@@ -85,6 +135,7 @@ async function main() {
     server.close();
     await audit.stop();
     await pool?.end();
+    await oauthPool?.end();
     process.exit(0);
   };
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

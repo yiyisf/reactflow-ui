@@ -159,3 +159,40 @@ describe('cmaster_mcp 授权数据（PostgreSQL）', () => {
     expect(await store.getUserRevokedAt('u-left')).toBeGreaterThanOrEqual(now() - 2);
   });
 });
+
+describe('管理查询（PostgreSQL）', () => {
+  it('客户端列表、授权分页、按客户端计数、停用列表', async () => {
+    const { PgOidcStore: Store } = await import('../src/oauth/pgStore.js');
+    const store = new Store(pool);
+    for (let i = 0; i < 5; i++) {
+      await store.upsert('Grant', `pg-g-${i}`, { accountId: `pu${i % 2}`, clientId: 'pg-c1' }, null, { accountId: `pu${i % 2}`, clientId: 'pg-c1' });
+    }
+    const counts = await store.countGrantsByClient();
+    expect(counts.get('pg-c1')).toBe(5);
+    const p1 = await store.listGrants({ clientId: 'pg-c1' }, { limit: 3 });
+    expect(p1.items).toHaveLength(3);
+    const p2 = await store.listGrants({ clientId: 'pg-c1' }, { limit: 3, cursor: p1.nextCursor });
+    expect(p2.items).toHaveLength(2);
+    expect(p2.nextCursor).toBeUndefined();
+    expect(new Set([...p1.items, ...p2.items].map((g) => g.key)).size).toBe(5);
+    expect((await store.listGrants({ clientId: 'pg-c1', accountId: 'pu1' }, { limit: 10 })).items).toHaveLength(2);
+    expect((await store.listModel('Client')).map((c) => c.key)).toEqual(expect.arrayContaining(['dcr-a', 'reg-a']));
+    await store.setClientDisabled('pg-c1', { by: 'admin', reason: 'x' });
+    expect((await store.listDisabledClients()).get('pg-c1')).toMatchObject({ reason: 'x' });
+  });
+
+  it('审计查询：按授权记录倒序分页，最近使用时间', async () => {
+    const { PgAuditReader } = await import('../src/audit/reader.js');
+    const store = new PgAuditStore(pool);
+    const w = new AuditWriter(store, { writer: 'cmaster-mcp:reader' });
+    for (let i = 0; i < 3; i++) await w.writeSync({ category: 'mcp_call', eventType: 'tool_call', grantId: 'rg-1', clientId: 'rc-1', toolOrAction: `t${i}`, outcome: 'success' });
+    await w.writeSync({ category: 'mcp_call', eventType: 'tool_call_started', grantId: 'rg-1', toolOrAction: 'ignored' });
+    const reader = new PgAuditReader(pool);
+    const p1 = await reader.activityByGrant('rg-1', { limit: 2 });
+    expect(p1.items.map((i) => i.tool)).toEqual(['t2', 't1']);
+    const p2 = await reader.activityByGrant('rg-1', { limit: 2, cursor: p1.nextCursor });
+    expect(p2.items.map((i) => i.tool)).toEqual(['t0']);
+    expect((await reader.lastUsedByGrants(['rg-1', 'none'])).has('rg-1')).toBe(true);
+    expect((await reader.lastUsedByClients(['rc-1'])).get('rc-1')).toBeTruthy();
+  });
+});

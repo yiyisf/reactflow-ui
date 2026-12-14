@@ -12,7 +12,7 @@ v1.4.0「AI 能力开放」的协议层服务（方案 B）：对外提供远程
 
 - 批次 1：`/mcp` 与七个工具、访问令牌校验、scope 按需升级（403）、吊销检查、急停、频率限制、治理服务 HTTP 客户端与模拟实现、PG 审计（哈希链）。
 - 批次 2：授权服务器 `/oauth/*`（oidc-provider：授权码 + PKCE + resource、ES256 JWT 访问令牌 5 分钟、刷新令牌轮换与重放吊销、吊销端点、预注册 / CIMD / 受限 DCR、客户端密钥只存摘要）、登录交接（认证服务一次性交接码）、授权确认页 `/consent/*`。
-- 批次 3（未做）：吊销接口 `/internal/grants/revoke-by-user`、授权管理接口、急停联动。
+- 批次 3：内部接口（单独端口）：离职 / 调岗清理 `/internal/grants/revoke-by-user`、我的授权与调用记录、管理员的客户端与授权管理（停用即吊销）；审计磁盘缓冲、链头外送与巡检脚本。
 
 ## 本地运行
 
@@ -65,11 +65,36 @@ OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智�
 | `AUDIT_DATABASE_URL` | 必填 | 审计库连接串（写入账号只有 INSERT 与读链头所需的 SELECT） |
 | `RATE_USER_READ_PER_MIN` / `RATE_USER_WRITE_PER_MIN` / `RATE_CLIENT_PER_MIN` | `60` / `10` / `600` | 调用频率上限（按实例统计） |
 | `REVOCATION_READ_CACHE_MS` | `60000` | 只读调用的吊销状态缓存 |
+| `CMASTER_MCP_INTERNAL_HOST` / `CMASTER_MCP_INTERNAL_PORT` | `0.0.0.0` / `8081` | 内部接口单独监听；只在内网可达，网关不转发，网络策略只放行治理服务与清理机制 |
+| `CMASTER_ADMIN_ROLE` | `cmaster_admin` | 治理服务返回的管理员角色名 |
+| `MASS_REVOCATION_THRESHOLD` | `200` | 10 分钟内经清理接口吊销的授权数超过它时记 `mass_revocation_alert` |
+| `AUDIT_READ_DATABASE_URL` | 必填 | 审计只读账号（最好指向只读副本），调用记录与最近使用时间从这里读 |
+| `AUDIT_SPOOL_DIR` / `AUDIT_SPILL_AT` | 空 / `5000` | 审计磁盘缓冲目录（持久卷，只有服务账号可读写）与落盘阈值 |
+| `AUDIT_CHAIN_HEAD_INTERVAL_MS` / `AUDIT_CHAIN_HEAD_WEBHOOK` | `3600000` / 空 | 链头外送间隔；webhook 可选，结构化日志 `audit_chain_head` 总会输出 |
 | `LOG_LEVEL` | `info` | 结构化日志级别；日志不含令牌与凭据 |
+
+## 内部接口（端口 8081）
+
+只在内网可达，网关不转发；对外端口上没有 `/internal/*`。初版沿用内网互信：用户身份在请求头（与调用治理服务的身份头相同，默认 `X-User-Id`），第二阶段改为服务请求签名（设计 3.4.5）。返回的字段与 SDK 的 `AgentGrantProvider` 契约一致，宿主经治理服务转发即可。
+
+| 接口 | 调用方 | 说明 |
+| --- | --- | --- |
+| `POST /internal/grants/revoke-by-user` `{ userId, reason, requestId? }` | 离职 / 调岗清理机制；治理服务（用户粒度急停，`reason: kill_switch`） | 吊销该用户全部授权，记录吊销时刻（之前签发的访问令牌立即失效）；幂等；返回 `{ revokedGrants }`。建议带 `X-CMaster-Caller-Service` 头标明调用方 |
+| `GET /internal/grants/mine` | 用户 | `AgentGrant[]` |
+| `POST /internal/grants/:grantId/revoke` | 用户 | 只能撤销自己的 |
+| `GET /internal/grants/:grantId/activity?cursor=` | 用户（本人）、管理员 | `{ items: AgentActivity[], nextCursor? }` |
+| `GET /internal/admin/clients` | 管理员 | `AgentClient[]`，含 CIMD 客户端（有授权或被停用过的） |
+| `POST /internal/admin/clients/:clientId/disable` `{ reason }` | 管理员；治理服务（客户端粒度急停） | 停用并吊销其名下全部授权，返回 `{ revokedGrants }` |
+| `POST /internal/admin/clients/:clientId/enable` `{ reason }` | 管理员 | 重新启用；已吊销的授权不恢复 |
+| `GET /internal/admin/grants?clientId=&userId=&cursor=` | 管理员 | `{ items: AdminAgentGrant[], nextCursor? }`，每页 50 条 |
+| `POST /internal/admin/grants/:grantId/revoke` `{ reason }` | 管理员 | |
+
+管理员角色经治理服务 `GET /internal/mcp/users/{userId}/admin-roles` 判断；治理服务不可用时管理接口返回 503。CIMD 客户端的 `clientId` 是 URL，放进路径时要 `encodeURIComponent`。
 
 ## 数据库
 
 - `migrations/001_audit.sql`：`cmaster_audit.audit_event`（按月分区、default 兜底分区、只追加触发器、账号授权模板）。运维每月执行 `SELECT cmaster_audit.ensure_partitions(3);`。
+- 审计巡检：`AUDIT_READ_DATABASE_URL=… npm run audit:verify -- [--writer cmaster-mcp:pod-1] [--expect cmaster-mcp:pod-1=<seq>:<hash>]`，重算每条哈希链、与 SIEM 里的链头比对、检查 default 兜底分区；有问题时退出码为 1。建议每天跑一次。
 - `migrations/002_oauth.sql`：`cmaster_mcp`（oidc-provider 载荷、客户端停用、用户吊销）。令牌类记录只存 SHA-256 摘要。运维每小时执行 `SELECT cmaster_mcp.purge_expired();`。
 
 ## 测试
@@ -82,4 +107,5 @@ npm test
 - `test/e2e.test.ts`：用 TS SDK 1.32.2 客户端（首批服务端平台用的版本）连真实的 `/mcp`，覆盖完整流程、令牌校验、scope 升级、开放清单、共享客户端、吊销、急停、失败时关闭与频率限制。
 - `test/oauth.test.ts`：授权服务器端到端，客户端用 TS SDK 1.32.2 自带的 OAuth 实现（与 mcporter 等工具同一路径），浏览器部分用最小的 Cookie + 重定向模拟。
 - `test/consent.test.ts`：确认页的设计规范检查（无表情符号与原始颜色、转义、图标与 lucide 一致）。
+- `test/internal.test.ts`：内部接口端到端（我的授权、调用记录、离职清理、客户端停用、授权明细与分页、只在内部端口）。
 - `test/pg.test.ts`：审计库与授权库的集成测试。默认用 PGlite（WASM 版 PostgreSQL）跑，不需要 Docker；设置 `AUDIT_TEST_DATABASE_URL` 时改连真实实例。

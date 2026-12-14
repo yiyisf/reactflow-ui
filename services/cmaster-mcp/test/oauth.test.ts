@@ -3,11 +3,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { decodeJwt, decodeProtectedHeader } from 'jose';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
-import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { verifyChain } from '../src/audit/chain.js';
 import { registerClient } from '../src/oauth/clients.js';
-import { Browser, type OAuthHarness, authorizeInBrowser, startOAuthHarness } from './oauthHarness.js';
+import { Browser, type OAuthHarness, TOOL_CALLBACK, ToolOAuthProvider, authorizeInBrowser, connectTool, startOAuthHarness } from './oauthHarness.js';
 
 let h: OAuthHarness;
 beforeEach(async () => {
@@ -17,57 +16,9 @@ afterEach(async () => {
   await h.close();
 });
 
-const CALLBACK = 'http://127.0.0.1:33418/callback';
-
-/** 模拟本地 agent 工具（mcporter、opencode 一类）：用 TS SDK 1.32.2 自带的 OAuth 客户端 */
-class ToolOAuthProvider implements OAuthClientProvider {
-  info?: OAuthClientInformationMixed;
-  saved?: OAuthTokens;
-  verifier = '';
-  lastAuthorizationUrl?: URL;
-  constructor(private readonly meta: Partial<OAuthClientMetadata> = {}) {}
-  get redirectUrl() {
-    return CALLBACK;
-  }
-  get clientMetadata(): OAuthClientMetadata {
-    return { client_name: 'mcporter', redirect_uris: [CALLBACK], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', ...this.meta };
-  }
-  clientInformation() {
-    return this.info;
-  }
-  saveClientInformation(i: OAuthClientInformationMixed) {
-    this.info = i;
-  }
-  tokens() {
-    return this.saved;
-  }
-  saveTokens(t: OAuthTokens) {
-    this.saved = t;
-  }
-  redirectToAuthorization(url: URL) {
-    this.lastAuthorizationUrl = url;
-  }
-  saveCodeVerifier(v: string) {
-    this.verifier = v;
-  }
-  codeVerifier() {
-    return this.verifier;
-  }
-}
-
-async function connectWithOAuth(provider: ToolOAuthProvider, browserOpts: Parameters<typeof authorizeInBrowser>[3] = {}, browser = new Browser(h.url)) {
-  const mcpUrl = new URL(h.resource);
-  const first = new StreamableHTTPClientTransport(mcpUrl, { authProvider: provider });
-  const c1 = new Client({ name: 'mcporter', version: '0.7.3' });
-  await expect(c1.connect(first)).rejects.toBeInstanceOf(UnauthorizedError);
-  const callback = await authorizeInBrowser(h, browser, provider.lastAuthorizationUrl!.toString(), browserOpts);
-  expect(callback.origin + callback.pathname).toBe(CALLBACK);
-  expect(callback.searchParams.get('iss')).toBe(h.issuer);
-  await first.finishAuth(callback.searchParams.get('code')!);
-  const client = new Client({ name: 'mcporter', version: '0.7.3' });
-  await client.connect(new StreamableHTTPClientTransport(mcpUrl, { authProvider: provider }));
-  return { client, callback };
-}
+const CALLBACK = TOOL_CALLBACK;
+const connectWithOAuth = (provider: ToolOAuthProvider, browserOpts: Parameters<typeof authorizeInBrowser>[3] = {}, browser?: Browser) =>
+  connectTool(h, provider, browserOpts, browser);
 
 describe('本地工具经 DCR 走完整授权（TS SDK 1.32.2 自带 OAuth 客户端）', () => {
   it('发现 → 受限 DCR → 授权码 + PKCE + resource → 交接登录 → 确认 → 令牌 → 调用 /mcp', async () => {

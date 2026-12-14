@@ -37,6 +37,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "icons:build": "tsx scripts/buildIcons.ts",
-    "client:register": "tsx scripts/registerClient.ts"
+    "client:register": "tsx scripts/registerClient.ts",
+    "audit:verify": "tsx scripts/verifyAudit.ts"
   }
 }

@@ -22,6 +22,10 @@ import { AuditWriter } from './audit/writer.js';
 import { MemoryAuditStore } from './audit/memoryStore.js';
 import { PgAuditStore } from './audit/pgStore.js';
 import type { AuditStore } from './audit/types.js';
+import { type AuditReader, MemoryAuditReader, PgAuditReader } from './audit/reader.js';
+import { startChainHeadExport } from './audit/export.js';
+import { GrantService } from './internal/grants.js';
+import { createInternalApp } from './internal/app.js';
 import type { GovernanceClient } from './governance/types.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version as string;
@@ -46,17 +50,27 @@ async function main() {
       : new HttpGovernanceClient({ baseUrl: config.governance.baseUrl!, userHeader: config.governance.userHeader, timeoutMs: config.governance.timeoutMs });
 
   let pool: pg.Pool | undefined;
+  let readPool: pg.Pool | undefined;
   let auditStore: AuditStore;
+  let auditReader: AuditReader;
   if (config.audit.store === 'pg') {
     pool = new pg.Pool({ connectionString: config.audit.databaseUrl, max: 10, application_name: `cmaster-mcp:${config.instanceId}` });
     pool.on('error', (err) => logger.error('pg_pool_error', { error: String(err) }));
     auditStore = new PgAuditStore(pool);
+    readPool = new pg.Pool({ connectionString: config.audit.readDatabaseUrl, max: 5, application_name: `cmaster-mcp-audit-read:${config.instanceId}` });
+    readPool.on('error', (err) => logger.error('pg_pool_error', { pool: 'audit_read', error: String(err) }));
+    auditReader = new PgAuditReader(readPool);
   } else {
-    auditStore = new MemoryAuditStore();
+    const memory = new MemoryAuditStore();
+    auditStore = memory;
+    auditReader = new MemoryAuditReader(memory);
   }
-  const audit = new AuditWriter(auditStore, { writer: `cmaster-mcp:${config.instanceId}`, logger });
+  const audit = new AuditWriter(auditStore, { writer: `cmaster-mcp:${config.instanceId}`, logger, spool: config.audit.spool });
   await audit.init().catch((err) => logger.error('audit_init_failed', { error: String(err) }));
+  // 上次停机或 PG 不可用时落盘的事件先补写
+  await audit.replaySpool().catch(() => {});
   audit.start();
+  const stopChainHeadExport = startChainHeadExport(audit, { intervalMs: config.audit.chainHead.intervalMs, webhookUrl: config.audit.chainHead.webhookUrl, logger });
 
   const killSwitches = new KillSwitchCache(governance, {
     intervalMs: config.governance.killSwitchIntervalMs,
@@ -129,13 +143,36 @@ async function main() {
   server.requestTimeout = 130_000;
   server.headersTimeout = 15_000;
 
+  const grantService = new GrantService({
+    store: oidcStore,
+    reader: auditReader,
+    audit,
+    revocation,
+    resourceUrl: config.resourceUrl,
+    logger,
+    massRevocation: { windowMs: 10 * 60_000, threshold: config.internal.massRevocationThreshold },
+  });
+  const internalApp = createInternalApp({
+    grants: grantService,
+    governance,
+    userHeader: config.governance.userHeader,
+    adminRole: config.internal.adminRole,
+    logger,
+  });
+  const internalServer = internalApp.listen(config.internal.port, config.internal.host, () => {
+    logger.info('internal_listening', { host: config.internal.host, port: config.internal.port });
+  });
+
   const shutdown = async (signal: string) => {
     logger.info('shutdown', { signal });
     killSwitches.stop();
+    stopChainHeadExport();
     server.close();
+    internalServer.close();
     await audit.stop();
     await pool?.end();
     await oauthPool?.end();
+    await readPool?.end();
     process.exit(0);
   };
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

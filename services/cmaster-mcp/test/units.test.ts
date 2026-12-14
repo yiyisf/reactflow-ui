@@ -147,6 +147,7 @@ describe('配置', () => {
     CMASTER_MCP_PUBLIC_URL: 'https://cmaster-mcp.example.internal',
     GOVERNANCE_BASE_URL: 'http://gov:8080',
     AUDIT_DATABASE_URL: 'postgres://x',
+    AUDIT_READ_DATABASE_URL: 'postgres://x-read',
     OAUTH_DATABASE_URL: 'postgres://y',
     CMASTER_MCP_SIGNING_JWKS: '{"keys":[]}',
     CMASTER_MCP_COOKIE_KEYS: 'k'.repeat(32),
@@ -174,6 +175,8 @@ describe('配置', () => {
     expect(() => loadConfig({ ...base, AUTH_HANDOFF_MODE: 'dev' })).toThrow(/AUTH_HANDOFF_MODE=dev/);
     expect(() => loadConfig({ ...base, CMASTER_MCP_COOKIE_KEYS: 'short' })).toThrow(/COOKIE_KEYS/);
     expect(() => loadConfig({ ...base, DCR_ALLOWED_SCOPES: 'openid' })).toThrow(/DCR_ALLOWED_SCOPES/);
+    expect(() => loadConfig({ ...base, AUDIT_READ_DATABASE_URL: undefined })).toThrow(/AUDIT_READ_DATABASE_URL/);
+    expect(() => loadConfig({ ...base, CMASTER_MCP_INTERNAL_PORT: '8080' })).toThrow(/INTERNAL_PORT/);
   });
 
   it('开发模式可以全用模拟实现', () => {

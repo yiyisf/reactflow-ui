@@ -19,6 +19,35 @@ export interface UpsertIndexes {
   clientId?: string;
 }
 
+export interface ListedRecord {
+  key: string;
+  payload: Record<string, unknown>;
+  expiresAt: number | null;
+  /** 秒级 epoch */
+  createdAt: number;
+}
+
+export interface Page<T> {
+  items: T[];
+  nextCursor?: string;
+}
+
+/** 游标：按（创建时间, ID）排序的键集分页 */
+export function encodeCursor(createdAt: number, key: string): string {
+  return Buffer.from(JSON.stringify([createdAt, key])).toString('base64url');
+}
+
+export function decodeCursor(cursor: string | undefined): [number, string] | undefined {
+  if (!cursor) return undefined;
+  try {
+    const v = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
+    if (Array.isArray(v) && typeof v[0] === 'number' && typeof v[1] === 'string') return [v[0], v[1]];
+  } catch {
+    /* 无效游标按第一页处理 */
+  }
+  return undefined;
+}
+
 export class AlreadyConsumedError extends Error {
   constructor() {
     super('already consumed');
@@ -42,6 +71,15 @@ export interface OidcStore {
   /** 某个模型的记录数（未过期），用于 DCR 全局上限 */
   count(model: string, filter?: { registration?: string }): Promise<number>;
 
+  /** 某个模型的全部记录（未过期），用于管理员的客户端列表 */
+  listModel(model: string): Promise<ListedRecord[]>;
+  /** 授权记录分页查询（管理员视图），按创建时间升序 */
+  listGrants(filter: { clientId?: string; accountId?: string }, page: { cursor?: string; limit: number }): Promise<Page<ListedRecord>>;
+  /** 每个客户端名下的有效授权数 */
+  countGrantsByClient(): Promise<Map<string, number>>;
+  /** 全部停用的客户端 */
+  listDisabledClients(): Promise<Map<string, { at: number; reason: string }>>;
+
   /** 客户端停用（急停 / 管理员停用）；对预注册、CIMD、DCR 客户端都适用 */
   getClientDisabled(clientId: string): Promise<{ at: number; reason: string } | null>;
   setClientDisabled(clientId: string, disabled: { by: string; reason: string } | null): Promise<void>;
@@ -54,10 +92,12 @@ const now = () => Math.floor(Date.now() / 1000);
 
 /** 内存实现：开发与测试用 */
 export class MemoryOidcStore implements OidcStore {
-  private rows = new Map<string, StoredRecord & { idx: UpsertIndexes; model: string; key: string }>();
+  private rows = new Map<string, StoredRecord & { idx: UpsertIndexes; model: string; key: string; createdAt: number }>();
   private disabled = new Map<string, { at: number; reason: string }>();
   private userRevoked = new Map<string, number>();
   unavailable = false;
+  /** 测试可替换时钟，便于构造不同的创建时间 */
+  clock: () => number = now;
 
   private k(model: string, key: string) {
     return `${model}\u0000${key}`;
@@ -79,7 +119,7 @@ export class MemoryOidcStore implements OidcStore {
   async upsert(model: string, key: string, payload: Record<string, unknown>, expiresAt: number | null, idx: UpsertIndexes) {
     this.check();
     const prev = this.rows.get(this.k(model, key));
-    this.rows.set(this.k(model, key), { model, key, payload: structuredClone(payload), expiresAt, consumedAt: prev?.consumedAt ?? null, idx });
+    this.rows.set(this.k(model, key), { model, key, payload: structuredClone(payload), expiresAt, consumedAt: prev?.consumedAt ?? null, idx, createdAt: prev?.createdAt ?? this.clock() });
   }
 
   async find(model: string, key: string) {
@@ -133,6 +173,41 @@ export class MemoryOidcStore implements OidcStore {
     return [...this.rows.values()].filter(
       (r) => r.model === model && this.live(r) && (!filter?.registration || r.payload.cmaster_registration === filter.registration),
     ).length;
+  }
+
+  async listModel(model: string) {
+    this.check();
+    return [...this.rows.values()]
+      .filter((r) => r.model === model && this.live(r))
+      .sort((a, b) => a.createdAt - b.createdAt || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+      .map((r) => ({ key: r.key, payload: structuredClone(r.payload), expiresAt: r.expiresAt, createdAt: r.createdAt }));
+  }
+
+  async listGrants(filter: { clientId?: string; accountId?: string }, page: { cursor?: string; limit: number }) {
+    const after = decodeCursor(page.cursor);
+    const all = (await this.listModel('Grant')).filter(
+      (g) =>
+        (!filter.clientId || g.payload.clientId === filter.clientId) &&
+        (!filter.accountId || g.payload.accountId === filter.accountId) &&
+        (!after || g.createdAt > after[0] || (g.createdAt === after[0] && g.key > after[1])),
+    );
+    const items = all.slice(0, page.limit);
+    const last = items[items.length - 1];
+    return { items, nextCursor: all.length > page.limit && last ? encodeCursor(last.createdAt, last.key) : undefined };
+  }
+
+  async countGrantsByClient() {
+    const m = new Map<string, number>();
+    for (const g of await this.listModel('Grant')) {
+      const c = String(g.payload.clientId);
+      m.set(c, (m.get(c) ?? 0) + 1);
+    }
+    return m;
+  }
+
+  async listDisabledClients() {
+    this.check();
+    return new Map(this.disabled);
   }
 
   async getClientDisabled(clientId: string) {

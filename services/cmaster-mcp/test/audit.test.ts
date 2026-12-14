@@ -96,3 +96,88 @@ describe('审计哈希链与写入', () => {
     expect(w.dropped).toBe(1);
   });
 });
+
+describe('审计磁盘缓冲（设计 11.5）', () => {
+  const ev = (n: number) => ({ category: 'mcp_call' as const, eventType: 'tool_call', toolOrAction: `t${n}` });
+
+  async function tmpDir() {
+    const { mkdtempSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    return mkdtempSync(join(tmpdir(), 'cmaster-spool-'));
+  }
+
+  it('PG 不可用且积压超过阈值时落盘；恢复后按顺序补写，链连续，文件删除', async () => {
+    const dir = await tmpDir();
+    const store = new MemoryAuditStore();
+    const w = new AuditWriter(store, { writer: 'cmaster-mcp:spool', batchSize: 2, spool: { dir, spillAt: 3 } });
+    await w.writeSync(ev(0));
+    store.failing = true;
+    for (let i = 1; i <= 4; i++) w.enqueue(ev(i));
+    await w.flush().catch(() => {});
+    expect(w.pending).toBe(0);
+    expect(w.spoolFiles()).toHaveLength(1);
+
+    // 重启后的新实例也能补写
+    store.failing = false;
+    const w2 = new AuditWriter(store, { writer: 'cmaster-mcp:spool', batchSize: 2, spool: { dir, spillAt: 3 } });
+    await w2.tick();
+    expect(w2.spoolFiles()).toHaveLength(0);
+    expect(store.rows.map((r) => r.toolOrAction)).toEqual(['t0', 't1', 't2', 't3', 't4']);
+    expect(verifyChain(store.rows)).toEqual([]);
+  });
+
+  it('补写到一半失败：已写的不重复，剩下的留在文件里', async () => {
+    const dir = await tmpDir();
+    const store = new MemoryAuditStore();
+    const w = new AuditWriter(store, { writer: 'w', batchSize: 2, spool: { dir, spillAt: 1 } });
+    store.failing = true;
+    for (let i = 1; i <= 4; i++) w.enqueue(ev(i));
+    await w.flush().catch(() => {});
+    store.failing = false;
+    let calls = 0;
+    const orig = store.append.bind(store);
+    store.append = async (rows) => {
+      if (++calls === 2) throw new Error('second batch fails');
+      return orig(rows);
+    };
+    await expect(w.replaySpool()).rejects.toThrow();
+    expect(store.rows.map((r) => r.toolOrAction)).toEqual(['t1', 't2']);
+    store.append = orig;
+    await w.replaySpool();
+    expect(store.rows.map((r) => r.toolOrAction)).toEqual(['t1', 't2', 't3', 't4']);
+    expect(verifyChain(store.rows)).toEqual([]);
+  });
+
+  it('超过内存上限时有磁盘缓冲就落盘而不是丢弃', async () => {
+    const dir = await tmpDir();
+    const w = new AuditWriter(new MemoryAuditStore(), { writer: 'w', batchSize: 100, maxBuffered: 2, spool: { dir, spillAt: 1000 } });
+    for (let i = 0; i < 3; i++) w.enqueue(ev(i));
+    expect(w.dropped).toBe(0);
+    expect(w.spoolFiles()).toHaveLength(1);
+  });
+});
+
+describe('链头外送（设计 11.4）', () => {
+  it('写结构化日志，并 POST 到 SIEM webhook', async () => {
+    const { exportChainHead } = await import('../src/audit/export.js');
+    const { createLogger } = await import('../src/log.js');
+    const store = new MemoryAuditStore();
+    const w = new AuditWriter(store, { writer: 'cmaster-mcp:x' });
+    await w.writeSync({ category: 'admin', eventType: 'x' });
+    const lines: string[] = [];
+    const posted: unknown[] = [];
+    await exportChainHead(w, {
+      intervalMs: 1000,
+      logger: createLogger({ write: (l) => lines.push(l) }),
+      webhookUrl: 'https://siem.example.internal/hook',
+      fetch: (async (_u: string, init: RequestInit) => {
+        posted.push(JSON.parse(init.body as string));
+        return new Response(null, { status: 204 });
+      }) as unknown as typeof fetch,
+    });
+    const head = store.rows[0]!;
+    expect(JSON.parse(lines[0]!)).toMatchObject({ event: 'audit_chain_head', writer: 'cmaster-mcp:x', writerSeq: 1, hash: head.hash });
+    expect(posted[0]).toMatchObject({ writer: 'cmaster-mcp:x', writerSeq: 1, hash: head.hash });
+  });
+});

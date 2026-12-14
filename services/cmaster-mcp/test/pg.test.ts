@@ -1,0 +1,102 @@
+/**
+ * 审计库的 PostgreSQL 集成测试：迁移脚本、PgAuditStore 写入与读回、哈希链重算、只追加触发器。
+ *
+ * 默认用 PGlite（编译成 WASM 的 PostgreSQL）经 pg 协议的 socket 服务运行，不依赖 Docker；
+ * 设置 AUDIT_TEST_DATABASE_URL 时改连真实实例（会在其中建 cmaster_audit schema）。
+ */
+import { readFileSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import pg from 'pg';
+import { PgAuditStore } from '../src/audit/pgStore.js';
+import { AuditWriter } from '../src/audit/writer.js';
+import { verifyChain } from '../src/audit/chain.js';
+
+let pool: pg.Pool;
+let stop: () => Promise<void> = async () => {};
+
+beforeAll(async () => {
+  let url = process.env.AUDIT_TEST_DATABASE_URL;
+  if (!url) {
+    const { PGlite } = await import('@electric-sql/pglite');
+    const { PGLiteSocketServer } = await import('@electric-sql/pglite-socket');
+    const db = await PGlite.create();
+    const server = new PGLiteSocketServer({ db, port: 0, host: '127.0.0.1' });
+    await server.start();
+    url = `postgres://postgres@${server.getServerConn()}/postgres`;
+    stop = async () => {
+      await server.stop();
+      await db.close();
+    };
+  }
+  // PGlite 的 socket 服务一次只服务一个连接
+  pool = new pg.Pool({ connectionString: url, max: 1 });
+  await pool.query(readFileSync(new URL('../migrations/001_audit.sql', import.meta.url), 'utf8'));
+}, 60_000);
+
+afterAll(async () => {
+  await pool?.end();
+  await stop();
+});
+
+describe('cmaster_audit（PostgreSQL）', () => {
+  it('迁移脚本可重复执行，并建好本月与之后 3 个月的分区', async () => {
+    await pool.query(readFileSync(new URL('../migrations/001_audit.sql', import.meta.url), 'utf8'));
+    const res = await pool.query(
+      `SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_class p ON p.oid = i.inhparent
+       WHERE p.relname = 'audit_event' ORDER BY c.relname`,
+    );
+    const names = res.rows.map((r) => r.relname as string);
+    expect(names).toContain('audit_event_default');
+    expect(names.filter((n) => /^audit_event_\d{6}$/.test(n)).length).toBe(4);
+  });
+
+  it('写入、读回、重算哈希链一致；重启后接着写', async () => {
+    const store = new PgAuditStore(pool);
+    const w1 = new AuditWriter(store, { writer: 'cmaster-mcp:pg-test' });
+    await w1.writeSync({ category: 'mcp_call', eventType: 'tool_call_started', principalId: 'u1', toolOrAction: 'apply_plan', paramsDigest: 'ab'.repeat(32), detail: { shared: true, untrusted: { requester: '李四' } } });
+    w1.enqueue({ category: 'mcp_call', eventType: 'tool_call', principalId: 'u1', capabilityId: 'app-ops.restart-service', capabilityVer: 3, latencyMs: 12, decision: 'allow', resources: [{ app: 'order-service' }] });
+    await w1.flush();
+    const w2 = new AuditWriter(store, { writer: 'cmaster-mcp:pg-test' });
+    await w2.writeSync({ category: 'auth', eventType: 'challenge_401', decision: 'deny', reasonCode: 'invalid_token' });
+
+    const rows = await store.readChain('cmaster-mcp:pg-test');
+    expect(rows.map((r) => r.writerSeq)).toEqual([1, 2, 3]);
+    expect(rows[0]!.detail).toEqual({ shared: true, untrusted: { requester: '李四' } });
+    expect(verifyChain(rows)).toEqual([]);
+  });
+
+  it('只追加：UPDATE、DELETE、TRUNCATE 都被拒绝', async () => {
+    // 每条语句用新连接：PGlite 的 socket 服务在语句出错后会断开连接（真实 PostgreSQL 不会）
+    const attempt = async (sql: string) => {
+      const c = await pool.connect();
+      try {
+        await c.query(sql);
+      } finally {
+        c.release(true);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    };
+    await expect(attempt(`UPDATE cmaster_audit.audit_event SET principal_id = 'x'`)).rejects.toThrow(/只允许追加/);
+    await expect(attempt(`DELETE FROM cmaster_audit.audit_event`)).rejects.toThrow(/只允许追加/);
+    await expect(attempt(`TRUNCATE cmaster_audit.audit_event`)).rejects.toThrow(/TRUNCATE/);
+  });
+
+  it('同一条链的 writer_seq 不能重复', async () => {
+    const store = new PgAuditStore(pool);
+    const [row] = await store.readChain('cmaster-mcp:pg-test', 1, 1);
+    await expect(store.append([row!])).rejects.toThrow();
+  });
+
+  it('批量写入在一个事务里：一行失败整批回滚', async () => {
+    const store = new PgAuditStore(pool);
+    const before = (await pool.query(`SELECT count(*)::int AS n FROM cmaster_audit.audit_event`)).rows[0].n as number;
+    const w = new AuditWriter(store, { writer: 'cmaster-mcp:batch' });
+    await w.writeSync({ category: 'admin', eventType: 'x' });
+    const [first] = await store.readChain('cmaster-mcp:batch');
+    const bad = { ...first!, category: 'not-a-category' as never, writerSeq: 2 };
+    const good = { ...first!, writerSeq: 3 };
+    await expect(store.append([good, bad])).rejects.toThrow();
+    const after = (await pool.query(`SELECT count(*)::int AS n FROM cmaster_audit.audit_event`)).rows[0].n as number;
+    expect(after).toBe(before + 1);
+  });
+});

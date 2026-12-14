@@ -9,6 +9,7 @@ import { digestOf } from '../audit/canonical.js';
 import type { Logger } from '../log.js';
 import { SCOPE_READ, SCOPE_RUN, WRITE_TOOLS } from '../auth/scopes.js';
 import { ToolError, toToolError, toolErrorResult } from './errors.js';
+import { activeTraceId, toolCalls, toolLatency, withSpan } from '../telemetry.js';
 
 export interface ToolDeps {
   governance: GovernanceClient;
@@ -86,12 +87,14 @@ export function registerTools(server: McpServer, caller: CallerContext, deps: To
     opts: { capabilityId?: string } = {},
   ): Promise<CallToolResult> {
     const write = WRITE_TOOLS.has(tool);
+    return withSpan(`mcp.tool_call ${tool}`, { 'mcp.tool': tool, 'cmaster.write': write, 'cmaster.client.registration': caller.registration }, async (span) => {
     const started = Date.now();
     const base: AuditEvent = {
       category: 'mcp_call',
       eventType: 'tool_call',
       requestId: caller.requestId,
-      traceId: traceIdOf(caller.traceparent),
+      // 有活动链路时用它（与治理服务的审计串起来，设计 11.6），否则用入站的 traceparent
+      traceId: activeTraceId() ?? traceIdOf(caller.traceparent),
       principalId: caller.userId,
       clientId: caller.clientId,
       grantId: caller.grantId,
@@ -150,7 +153,12 @@ export function registerTools(server: McpServer, caller: CallerContext, deps: To
     } else {
       deps.audit.enqueue(event);
     }
+    const code = outcome.result.isError ? String(event.reasonCode ?? 'error') : 'success';
+    span.setAttribute('cmaster.outcome', code);
+    toolCalls.add(1, { tool, outcome: code });
+    toolLatency.record(event.latencyMs ?? 0, { tool });
     return outcome.result;
+    });
   }
 
   const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;

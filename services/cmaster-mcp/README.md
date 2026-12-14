@@ -4,6 +4,8 @@ v1.4.0「AI 能力开放」的协议层服务（方案 B）：对外提供远程
 
 - 设计：`docs/design/v1.4.0-MCP能力开放与权限管控设计.md`
 - 实施计划与进度：`docs/v1.4.0-server-m1-plan.md`
+- 部署：`docs/deploy.md`；客户端兼容性：`docs/v1.4.0-mcp-compatibility-matrix.md`（仓库根目录的 docs/）
+- 服务端平台接入：`examples/ts-platform-client/`、`examples/python-platform-client/`
 - 治理服务内部接口约定：`src/governance/types.ts`
 
 这是独立的 Node 包，有自己的锁文件，不参与 SDK 的构建与发布。
@@ -12,6 +14,7 @@ v1.4.0「AI 能力开放」的协议层服务（方案 B）：对外提供远程
 
 - 批次 1：`/mcp` 与七个工具、访问令牌校验、scope 按需升级（403）、吊销检查、急停、频率限制、治理服务 HTTP 客户端与模拟实现、PG 审计（哈希链）。
 - 批次 2：授权服务器 `/oauth/*`（oidc-provider：授权码 + PKCE + resource、ES256 JWT 访问令牌 5 分钟、刷新令牌轮换与重放吊销、吊销端点、预注册 / CIMD / 受限 DCR、客户端密钥只存摘要）、登录交接（认证服务一次性交接码）、授权确认页 `/consent/*`。
+- 批次 4：Dockerfile 与部署说明（`docs/deploy.md`）、OpenTelemetry（链路、指标、审计 `trace_id`）、TypeScript 与 Python 参考客户端（`examples/`）、兼容性矩阵（`docs/v1.4.0-mcp-compatibility-matrix.md`）、CI 里的 SBOM 与 Python 客户端测试。
 - 批次 3：内部接口（单独端口）：离职 / 调岗清理 `/internal/grants/revoke-by-user`、我的授权与调用记录、管理员的客户端与授权管理（停用即吊销）；审计磁盘缓冲、链头外送与巡检脚本。
 
 ## 本地运行
@@ -72,6 +75,7 @@ OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智�
 | `AUDIT_SPOOL_DIR` / `AUDIT_SPILL_AT` | 空 / `5000` | 审计磁盘缓冲目录（持久卷，只有服务账号可读写）与落盘阈值 |
 | `AUDIT_CHAIN_HEAD_INTERVAL_MS` / `AUDIT_CHAIN_HEAD_WEBHOOK` | `3600000` / 空 | 链头外送间隔；webhook 可选，结构化日志 `audit_chain_head` 总会输出 |
 | `LOG_LEVEL` | `info` | 结构化日志级别；日志不含令牌与凭据 |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` 等 `OTEL_*` | 空（不启用） | OpenTelemetry；启动命令须带 `--import ./dist/otel.js`（镜像已带），见 `docs/deploy.md`「可观测」 |
 
 ## 内部接口（端口 8081）
 
@@ -102,10 +106,14 @@ OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智�
 ```bash
 npm run typecheck
 npm test
+npm run sbom > sbom.cdx.json   # CycloneDX SBOM（CI 里作为构建产物上传）
 ```
 
 - `test/e2e.test.ts`：用 TS SDK 1.32.2 客户端（首批服务端平台用的版本）连真实的 `/mcp`，覆盖完整流程、令牌校验、scope 升级、开放清单、共享客户端、吊销、急停、失败时关闭与频率限制。
 - `test/oauth.test.ts`：授权服务器端到端，客户端用 TS SDK 1.32.2 自带的 OAuth 实现（与 mcporter 等工具同一路径），浏览器部分用最小的 Cookie + 重定向模拟。
 - `test/consent.test.ts`：确认页的设计规范检查（无表情符号与原始颜色、转义、图标与 lucide 一致）。
 - `test/internal.test.ts`：内部接口端到端（我的授权、调用记录、离职清理、客户端停用、授权明细与分页、只在内部端口）。
+- `test/examples.test.ts`：TypeScript 参考客户端端到端。
+- `test/python-client.test.ts`：Python 参考客户端端到端（需要 `PY_MCP_PATH` 指向装了 `mcp==1.26.0` 的目录，例如 `pip install --target /tmp/pymcp -r examples/python-platform-client/requirements.txt`；没有时跳过）。
+- `test/telemetry.test.ts`：OpenTelemetry 的 span、审计 `trace_id` 与 `traceparent` 传递。
 - `test/pg.test.ts`：审计库与授权库的集成测试。默认用 PGlite（WASM 版 PostgreSQL）跑，不需要 Docker；设置 `AUDIT_TEST_DATABASE_URL` 时改连真实实例。

@@ -5,6 +5,7 @@ import type { RevocationChecker } from '../auth/revocation.js';
 import type { Logger } from '../log.js';
 import { type CmasterClientMeta, isClientIdUrl, registrationOf } from '../oauth/clients.js';
 import type { ListedRecord, OidcStore } from '../oauth/store.js';
+import { grantsRevoked } from '../telemetry.js';
 
 /**
  * 授权管理（设计 4.5、7.4、12.3）。返回的字段与 SDK 的 AgentGrantProvider 契约一致（src/exposure/types.ts），
@@ -238,6 +239,7 @@ export class GrantService {
     await this.o.store.revokeByGrantId(grantId);
     await this.o.store.destroy('Grant', grantId);
     this.o.revocation.forget((s) => s.grantId === grantId);
+    grantsRevoked.add(1, { reason: 'management' });
   }
 
   private async destroyGrant(grantId: string, e: { actor: string; principalId: string; clientId: string; eventType: string; reason: string }) {

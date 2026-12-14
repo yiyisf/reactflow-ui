@@ -26,6 +26,7 @@ import { type AuditReader, MemoryAuditReader, PgAuditReader } from './audit/read
 import { startChainHeadExport } from './audit/export.js';
 import { GrantService } from './internal/grants.js';
 import { createInternalApp } from './internal/app.js';
+import { observeGauges } from './telemetry.js';
 import type { GovernanceClient } from './governance/types.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version as string;
@@ -33,7 +34,7 @@ const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.u
 async function main() {
   const config = loadConfig();
   const logger = createLogger({ level: config.logLevel });
-  if (config.dev) logger.warn('dev_mode', { note: '开发模式：允许模拟治理服务、内存审计与本地 JWKS，禁止用于生产' });
+  if (config.dev) logger.warn('dev_mode', { note: '开发模式：允许模拟治理服务、内存存储与模拟登录，禁止用于生产' });
 
   const signingJwks =
     'json' in config.signingJwks
@@ -142,6 +143,8 @@ async function main() {
   // 工具调用最长 120 秒（与网关读超时一致，设计 3.5.2）
   server.requestTimeout = 130_000;
   server.headersTimeout = 15_000;
+
+  observeGauges(() => ({ auditPending: audit.pending, auditSpoolFiles: audit.spoolFiles().length, killSwitchFresh: killSwitches.fresh }));
 
   const grantService = new GrantService({
     store: oidcStore,

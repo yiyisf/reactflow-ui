@@ -231,6 +231,22 @@ describe('计划绑定与幂等（设计 7.1，在 MCP 服务内实现）', () =
     expect(structured(res2).error.code).toBe('invalid_params');
   });
 
+  it('流程的 inputSchema 没写 additionalProperties 时，顶层参数按封闭集合校验；作者明确写 true 时放开', async () => {
+    const cap = h.governance.capabilities.get('app-ops.restart-service')!;
+    delete cap.inputSchema.additionalProperties;
+    const client = await h.connect(await signToken(h.keys));
+    // env 拼错：不能被静默忽略后落回默认环境
+    const typo = await client.callTool({ name: 'plan_capability_run', arguments: { capabilityId: 'app-ops.restart-service', params: { appId: 'order-service', env: 'TEST', evn: 'PROD' } } });
+    expect(structured(typo).error).toMatchObject({ code: 'invalid_params', message: expect.stringContaining('不允许的字段 evn') });
+    const hidden = await client.callTool({ name: 'plan_capability_run', arguments: { capabilityId: 'app-ops.restart-service', params: { appId: 'order-service', env: 'TEST', targetHost: '10.0.0.8' } } });
+    expect(structured(hidden).error.message).toContain('不允许的字段 targetHost');
+
+    cap.inputSchema.additionalProperties = true;
+    cap.version += 1;
+    const open = await client.callTool({ name: 'plan_capability_run', arguments: { capabilityId: 'app-ops.restart-service', params: { appId: 'order-service', env: 'TEST', extra: 1 } } });
+    expect(open.isError).toBeFalsy();
+  });
+
   it('计划超过 30 分钟失效；已执行的计划换幂等键再执行被拒；同一幂等键用于另一个计划被拒', async () => {
     const client = await h.connect(await signToken(h.keys));
     h.now.ms = Date.now();

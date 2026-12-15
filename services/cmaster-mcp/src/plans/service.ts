@@ -306,7 +306,7 @@ export class PlanService {
     let validate = this.validators.get(cacheKey);
     if (!validate) {
       try {
-        validate = this.ajv.compile(cap.inputSchema);
+        validate = this.ajv.compile(closedSchema(cap.inputSchema));
       } catch (err) {
         this.o.logger.error('input_schema_invalid', { capabilityId: cap.capabilityId, version: cap.version, error: String(err) });
         throw new ToolError('unavailable', `能力 ${cap.capabilityId} 的输入定义无效，暂时不能运行。`, '联系能力负责人修正 inputSchema。没有执行任何变更。');
@@ -323,6 +323,18 @@ export class PlanService {
       return `${where} ${e.message ?? '不符合要求'}`;
     });
   }
+}
+
+/**
+ * 顶层参数集合默认封闭：没写 additionalProperties 时按 false 处理，只允许 properties 里声明过的参数名。
+ * 流程定义（Conductor SchemaDef.data）不用改；SDK 生成的 inputSchema 不带这个 JSON Schema 关键字。
+ * 防两类问题：参数名写错被静默忽略、Conductor 改用 inputTemplate 的默认值（例如 evn 写错，env 落回默认环境）；
+ * 用没声明、没评审过的参数影响流程（Conductor 不检查任务引用的 ${workflow.input.x} 是否声明过）。
+ * 作者明确写了 additionalProperties（true 或子 Schema）时尊重作者的写法。
+ */
+export function closedSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  if (Object.hasOwn(schema, 'additionalProperties')) return schema;
+  return { ...schema, additionalProperties: false };
 }
 
 /** correlationId 只由（用户、客户端、幂等键）决定；不含明文，避免在 Conductor 里暴露幂等键 */

@@ -8,6 +8,8 @@ import { createApp } from '../src/app.js';
 import { createTokenVerifier } from '../src/auth/tokenVerifier.js';
 import { MemoryRevocationStore, RevocationChecker } from '../src/auth/revocation.js';
 import { MockGovernanceClient } from '../src/governance/mock.js';
+import { PlanService } from '../src/plans/service.js';
+import { MemoryPlanStore } from '../src/plans/store.js';
 import { KillSwitchCache } from '../src/governance/killSwitch.js';
 import { RateLimiter, type RateLimitOptions } from '../src/policy/rateLimit.js';
 import { AuditWriter } from '../src/audit/writer.js';
@@ -38,6 +40,8 @@ export interface TokenOptions {
   reg?: 'registered' | 'cimd' | 'dcr';
   shared?: boolean;
   clientName?: string;
+  buId?: string | number;
+  structId?: string | number;
   iss?: string;
   aud?: string;
   typ?: string;
@@ -51,7 +55,7 @@ export async function signToken(keys: Keys, o: TokenOptions = {}): Promise<strin
     client_id: o.clientId ?? 'client-a',
     scope: o.scope ?? 'cmaster.capability.read cmaster.run',
     grant_id: o.grantId ?? 'grant-1',
-    cmaster: { reg: o.reg ?? 'registered', shared: o.shared ?? false, client_name: o.clientName ?? 'opencode' },
+    cmaster: { reg: o.reg ?? 'registered', shared: o.shared ?? false, client_name: o.clientName ?? 'opencode', bu_id: o.buId ?? 'BU01', struct_id: o.structId ?? 'S100' },
   };
   for (const k of o.omit ?? []) delete claims[k];
   let jwt = new SignJWT(claims)
@@ -69,6 +73,8 @@ export interface Harness {
   url: string;
   keys: Keys;
   governance: MockGovernanceClient;
+  planStore: MemoryPlanStore;
+  now: { ms: number };
   auditStore: MemoryAuditStore;
   audit: AuditWriter;
   revocationStore: MemoryRevocationStore;
@@ -80,6 +86,9 @@ export interface Harness {
 export async function startHarness(opts: { rateLimit?: Partial<RateLimitOptions> } = {}): Promise<Harness> {
   const keys = await makeKeys();
   const governance = new MockGovernanceClient();
+  const planStore = new MemoryPlanStore();
+  // 计划服务的时钟可调（测试计划过期与启动重试）；0 表示用真实时间
+  const now = { ms: 0 };
   const auditStore = new MemoryAuditStore();
   const audit = new AuditWriter(auditStore, { writer: 'cmaster-mcp:test', logger: silentLogger });
   const revocationStore = new MemoryRevocationStore();
@@ -94,6 +103,17 @@ export async function startHarness(opts: { rateLimit?: Partial<RateLimitOptions>
     verifier: createTokenVerifier({ issuer: ISSUER, audience: RESOURCE, getKey: createLocalJWKSet(keys.jwks) }),
     revocation: new RevocationChecker(revocationStore, { readCacheMs: 60_000 }),
     governance,
+    plans: new PlanService({
+      governance,
+      store: planStore,
+      logger: silentLogger,
+      staleStartMs: 15_000,
+      now: () => now.ms || Date.now(),
+      isCapabilityFrozen: (ctx, id) => {
+        const v = killSwitches.check(ctx, true, id);
+        return !v.allowed && v.reason === 'capability';
+      },
+    }),
     killSwitches,
     rateLimiter: new RateLimiter({ userReadPerMinute: 1000, userWritePerMinute: 1000, clientPerMinute: 10_000, ...opts.rateLimit }),
     audit,
@@ -108,6 +128,8 @@ export async function startHarness(opts: { rateLimit?: Partial<RateLimitOptions>
     url,
     keys,
     governance,
+    planStore,
+    now,
     auditStore,
     audit,
     revocationStore,

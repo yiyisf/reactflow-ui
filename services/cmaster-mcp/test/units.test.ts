@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { HttpGovernanceClient } from '../src/governance/client.js';
+import { HttpGovernanceClient, parseUserInfoHeader, userInfoHeader } from '../src/governance/client.js';
+import { HandoffRejectedError, HandoffUnavailableError, HttpHandoffBackend } from '../src/auth/handoff.js';
 import { GovernanceError, GovernanceUnavailableError, type CallerContext } from '../src/governance/types.js';
 import { KillSwitchCache } from '../src/governance/killSwitch.js';
 import { MockGovernanceClient } from '../src/governance/mock.js';
@@ -10,6 +11,8 @@ import { createLogger } from '../src/log.js';
 
 const caller: CallerContext = {
   userId: 'u123',
+  buId: 'BU01',
+  structId: 'S100',
   clientId: 'client-a',
   clientName: '运维数字人',
   registration: 'registered',
@@ -30,16 +33,18 @@ function fakeFetch(respond: (url: string, init: RequestInit) => Response | Promi
   return { f, calls };
 }
 
+const gov = (f: typeof fetch, timeoutMs = 1000) => new HttpGovernanceClient({ baseUrl: 'http://gov/', userHeader: 'X-User-Info', gatewayType: 'mcp', timeoutMs, fetch: f });
+const WF = { workflowId: 'wf-1', workflowName: 'app_ops_restart_service', workflowVersion: 1, correlationId: 'mcp-abc', status: 'RUNNING', startTime: 1_700_000_000_000, endTime: 0, output: {} };
+
 describe('治理服务 HTTP 客户端', () => {
-  it('身份请求头只来自调用上下文，不转发访问令牌', async () => {
+  it('X-User-Info 是 JSON（loginName、buId、gatewayType=mcp、structId），其余身份头来自调用上下文，不转发访问令牌', async () => {
     const { f, calls } = fakeFetch(() => Response.json({ items: [] }));
-    const c = new HttpGovernanceClient({ baseUrl: 'http://gov/', userHeader: 'X-User-Id', timeoutMs: 1000, fetch: f });
-    await c.searchCapabilities(caller, { query: '重启' });
+    await gov(f).searchCapabilities(caller, { query: '重启' });
     const { url, init } = calls[0]!;
     expect(url).toBe('http://gov/internal/mcp/capabilities/search');
     const h = init.headers as Record<string, string>;
+    expect(JSON.parse(h['x-user-info']!)).toEqual({ loginName: 'u123', buId: 'BU01', gatewayType: 'mcp', structId: 'S100' });
     expect(h).toMatchObject({
-      'x-user-id': 'u123',
       'x-cmaster-client-id': 'client-a',
       'x-cmaster-client-name': encodeURIComponent('运维数字人'),
       'x-cmaster-client-registration': 'registered',
@@ -50,44 +55,90 @@ describe('治理服务 HTTP 客户端', () => {
       'x-request-id': 'req-1',
       traceparent: caller.traceparent,
     });
-    expect(Object.keys(h).some((k) => k.toLowerCase() === 'authorization')).toBe(false);
+    expect(Object.keys(h).some((k) => k.toLowerCase() === 'authorization' || k.toLowerCase() === 'x-user-id')).toBe(false);
     expect(JSON.parse(init.body as string)).toEqual({ query: '重启' });
   });
 
-  it('路径参数编码，防止路径穿越', async () => {
-    const { f, calls } = fakeFetch(() => Response.json({ runId: 'x' }));
-    const c = new HttpGovernanceClient({ baseUrl: 'http://gov', userHeader: 'X-User-Id', timeoutMs: 1000, fetch: f });
-    await c.getRun(caller, '../admin');
-    expect(calls[0]!.url).toBe('http://gov/internal/mcp/runs/..%2Fadmin');
+  it('X-User-Info 只含 ASCII（非 ASCII 转义），数字型组织 ID 原样保留；内部接口能解析回来', () => {
+    const v = userInfoHeader({ userId: 'zhang.san', buId: 12, structId: '研发部' }, 'mcp');
+    expect(/^[\x20-\x7e]+$/.test(v)).toBe(true);
+    expect(JSON.parse(v)).toEqual({ loginName: 'zhang.san', buId: 12, gatewayType: 'mcp', structId: '研发部' });
+    expect(parseUserInfoHeader(v)?.loginName).toBe('zhang.san');
+    expect(parseUserInfoHeader('u123')).toBeUndefined();
+    expect(parseUserInfoHeader('{"buId":1}')).toBeUndefined();
   });
 
-  it('4xx 带已知错误码时抛 GovernanceError，其他情况一律视为不可用', async () => {
-    const mk = (r: Response) => new HttpGovernanceClient({ baseUrl: 'http://gov', userHeader: 'X-User-Id', timeoutMs: 1000, fetch: fakeFetch(() => r).f });
-    await expect(mk(Response.json({ code: 'plan_stale', message: '计划已失效', nextStep: '重新生成' }, { status: 409 })).getRun(caller, 'r')).rejects.toMatchObject({
+  it('启动运行：Conductor 原生 POST /api/workflow，返回纯文本 workflowId；平台自报信息只放在单独的请求头', async () => {
+    const { f, calls } = fakeFetch(() => new Response('wf-1', { headers: { 'content-type': 'text/plain' } }));
+    const id = await gov(f).startWorkflow(
+      caller,
+      { name: 'app_ops_restart_service', version: 1, input: { appId: 'a' }, correlationId: 'mcp-abc' },
+      { planId: 'plan_1', untrusted: { requester: '李四' } },
+    );
+    expect(id).toBe('wf-1');
+    expect(calls[0]!.url).toBe('http://gov/api/workflow');
+    expect(calls[0]!.init.method).toBe('POST');
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ name: 'app_ops_restart_service', version: 1, input: { appId: 'a' }, correlationId: 'mcp-abc' });
+    const sent = calls[0]!.init.headers as Record<string, string>;
+    expect(sent['x-cmaster-plan-id']).toBe('plan_1');
+    expect(JSON.parse(decodeURIComponent(sent['x-cmaster-untrusted']!))).toEqual({ requester: '李四' });
+    await expect(gov(fakeFetch(() => new Response('<html>', { status: 200 })).f).startWorkflow(caller, { name: 'n', version: 1, input: {}, correlationId: 'c' }, { planId: 'p' })).rejects.toBeInstanceOf(
+      GovernanceUnavailableError,
+    );
+  });
+
+  it('查询、按 correlationId 查询、终止：Conductor 原生路径；路径参数编码', async () => {
+    const { f, calls } = fakeFetch((url, init) => (init.method === 'DELETE' ? new Response(null, { status: 200 }) : url.includes('/correlated/') ? Response.json([WF]) : Response.json(WF)));
+    const c = gov(f);
+    expect(await c.getWorkflow(caller, '../admin')).toMatchObject({ workflowId: 'wf-1', status: 'RUNNING', startTime: 1_700_000_000_000, endTime: undefined });
+    expect(await c.findByCorrelationId(caller, 'app_ops_restart_service', 'mcp-abc')).toHaveLength(1);
+    await c.terminateWorkflow(caller, 'wf-1', '取消 & 原因');
+    expect(calls.map((x) => `${x.init.method} ${x.url}`)).toEqual([
+      'GET http://gov/api/workflow/..%2Fadmin?includeTasks=false',
+      'GET http://gov/api/workflow/app_ops_restart_service/correlated/mcp-abc?includeClosed=true&includeTasks=false',
+      `DELETE http://gov/api/workflow/wf-1?reason=${encodeURIComponent('取消 & 原因')}`,
+    ]);
+  });
+
+  it('4xx 带已知错误码时抛 GovernanceError；Conductor 的 404 视为 not_found；其他情况一律视为不可用', async () => {
+    const mk = (r: Response) => gov(fakeFetch(() => r).f);
+    await expect(mk(Response.json({ code: 'frozen', message: '已急停', nextStep: '等解除' }, { status: 423 })).getWorkflow(caller, 'r')).rejects.toMatchObject({
       name: 'GovernanceError',
-      code: 'plan_stale',
-      nextStep: '重新生成',
+      code: 'frozen',
+      nextStep: '等解除',
     });
-    await expect(mk(Response.json({ code: 'weird', message: 'x' }, { status: 400 })).getRun(caller, 'r')).rejects.toBeInstanceOf(GovernanceUnavailableError);
-    await expect(mk(new Response('oops', { status: 502 })).getRun(caller, 'r')).rejects.toBeInstanceOf(GovernanceUnavailableError);
-    await expect(mk(new Response('not json', { status: 200 })).getRun(caller, 'r')).rejects.toBeInstanceOf(GovernanceUnavailableError);
-    const err = await mk(Response.json({ code: 'forbidden', message: '没有开放' }, { status: 403 })).getRun(caller, 'r').catch((e) => e);
+    await expect(mk(Response.json({ status: 404, message: 'Workflow not found' }, { status: 404 })).getWorkflow(caller, 'r')).rejects.toMatchObject({ code: 'not_found' });
+    await expect(mk(Response.json({ code: 'plan_stale', message: 'x' }, { status: 409 })).getWorkflow(caller, 'r')).rejects.toBeInstanceOf(GovernanceUnavailableError);
+    await expect(mk(Response.json({ code: 'weird', message: 'x' }, { status: 400 })).getWorkflow(caller, 'r')).rejects.toBeInstanceOf(GovernanceUnavailableError);
+    await expect(mk(new Response('oops', { status: 502 })).getWorkflow(caller, 'r')).rejects.toBeInstanceOf(GovernanceUnavailableError);
+    await expect(mk(new Response('not json', { status: 200 })).getWorkflow(caller, 'r')).rejects.toBeInstanceOf(GovernanceUnavailableError);
+    await expect(mk(Response.json({ workflowId: 'w', status: 'WEIRD' })).getWorkflow(caller, 'r')).rejects.toBeInstanceOf(GovernanceUnavailableError);
+    await expect(mk(Response.json({ capabilityId: 'x', version: 1 })).getCapability(caller, 'x')).rejects.toBeInstanceOf(GovernanceUnavailableError);
+    const err = await mk(Response.json({ code: 'forbidden', message: '没有开放' }, { status: 403 })).getWorkflow(caller, 'r').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(GovernanceError);
   });
 
   it('网络错误与超时视为不可用', async () => {
-    const c1 = new HttpGovernanceClient({ baseUrl: 'http://gov', userHeader: 'X-User-Id', timeoutMs: 1000, fetch: fakeFetch(() => Promise.reject(new TypeError('fetch failed'))).f });
-    await expect(c1.getKillSwitches()).rejects.toBeInstanceOf(GovernanceUnavailableError);
+    await expect(gov(fakeFetch(() => Promise.reject(new TypeError('fetch failed'))).f).getKillSwitches()).rejects.toBeInstanceOf(GovernanceUnavailableError);
     const slow = (async (_u: string, init: RequestInit) =>
       new Promise((_r, rej) => init.signal!.addEventListener('abort', () => rej(init.signal!.reason)))) as unknown as typeof fetch;
-    const c2 = new HttpGovernanceClient({ baseUrl: 'http://gov', userHeader: 'X-User-Id', timeoutMs: 20, fetch: slow });
-    await expect(c2.getKillSwitches()).rejects.toBeInstanceOf(GovernanceUnavailableError);
+    await expect(gov(slow, 20).getKillSwitches()).rejects.toBeInstanceOf(GovernanceUnavailableError);
   });
 
   it('服务级调用（急停状态）不带用户身份头', async () => {
     const { f, calls } = fakeFetch(() => Response.json({ version: 1, global: { active: false, keepReadOnly: true }, clientIds: [], userIds: [], capabilityIds: [] }));
-    await new HttpGovernanceClient({ baseUrl: 'http://gov', userHeader: 'X-User-Id', timeoutMs: 1000, fetch: f }).getKillSwitches();
+    await gov(f).getKillSwitches();
     expect(Object.keys(calls[0]!.init.headers as object)).toEqual(['accept']);
+  });
+});
+
+describe('登录交接兑换', () => {
+  const backend = (r: Response) => new HttpHandoffBackend({ entryUrl: 'https://login/mcp-handoff', redeemUrl: 'http://auth/redeem', timeoutMs: 1000, fetch: fakeFetch(() => r).f });
+  it('兑换结果必须带 buId 与 structId（写入 X-User-Info）', async () => {
+    const ok = await backend(Response.json({ userId: 'u1', buId: 'BU01', structId: 300, authTime: 1, amr: ['pwd'] })).redeem('c', 'i');
+    expect(ok).toMatchObject({ userId: 'u1', buId: 'BU01', structId: 300 });
+    await expect(backend(Response.json({ userId: 'u1', authTime: 1 })).redeem('c', 'i')).rejects.toBeInstanceOf(HandoffUnavailableError);
+    await expect(backend(Response.json({ reason: 'expired' }, { status: 400 })).redeem('c', 'i')).rejects.toBeInstanceOf(HandoffRejectedError);
   });
 });
 
@@ -162,6 +213,7 @@ describe('配置', () => {
       issuer: 'https://cmaster-mcp.example.internal/oauth',
       allowedHosts: ['cmaster-mcp.example.internal'],
       rateLimit: { userReadPerMinute: 60, userWritePerMinute: 10, clientPerMinute: 600 },
+      governance: { userHeader: 'X-User-Info', gatewayType: 'mcp' },
     });
   });
 

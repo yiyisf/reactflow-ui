@@ -38,7 +38,7 @@
 | 审计只读 | `cmaster_audit` 只读（最好连只读副本） | `AUDIT_READ_DATABASE_URL` |
 | 授权数据 | `cmaster_mcp` 读写 | `OAUTH_DATABASE_URL` |
 
-上线前由 DBA 用运维账号执行 `migrations/001_audit.sql`、`migrations/002_oauth.sql`（可重复执行），账号授权模板在脚本末尾。
+上线前由 DBA 用运维账号执行 `migrations/001_audit.sql`、`migrations/002_oauth.sql`、`migrations/003_plans.sql`（按顺序，可重复执行），账号授权模板在脚本末尾。
 
 ## 定时任务
 

@@ -16,7 +16,7 @@ async function api(method: 'GET' | 'POST', path: string, opts: { user?: string; 
   const res = await fetch((opts.base ?? h.internalUrl) + path, {
     method,
     headers: {
-      ...(opts.user ? { 'x-user-id': opts.user } : {}),
+      ...(opts.user ? { 'x-user-info': JSON.stringify({ loginName: opts.user, buId: 'BU01', gatewayType: 'web', structId: 'S100' }) } : {}),
       ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}),
       ...opts.headers,
     },
@@ -60,7 +60,7 @@ describe('内部接口只在内部端口', () => {
   it('缺少用户身份头时 401', async () => {
     const r = await api('GET', '/internal/grants/mine');
     expect(r.status).toBe(401);
-    expect(r.body.message).toContain('X-User-Id');
+    expect(r.body.message).toContain('X-User-Info');
   });
 });
 

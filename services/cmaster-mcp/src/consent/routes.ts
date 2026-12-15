@@ -7,7 +7,7 @@ import { type DevHandoffBackend, HANDOFF_CODE, type HandoffBackend, type Handoff
 import type { AuditWriter } from '../audit/writer.js';
 import type { Logger } from '../log.js';
 import { type CmasterClientMeta, registrationOf } from '../oauth/clients.js';
-import { TTL } from '../oauth/provider.js';
+import { TTL, USER_ORG_MODEL } from '../oauth/provider.js';
 import type { OidcStore } from '../oauth/store.js';
 import { type ScopeOption, SCOPE_TEXT, renderAutoSubmit, renderConsentPage, renderDevLogin, renderErrorPage } from './render.js';
 
@@ -116,6 +116,8 @@ export function createConsentRouter(d: ConsentDeps): Router {
         return void errorPage(res, 400, '登录交接失败', '登录结果与这次授权不匹配，或已经用过。请回到智能体客户端重新发起授权。');
       }
       if (identity.userName) await d.store.upsert(USER_DISPLAY, identity.userId, { name: identity.userName }, Math.floor(Date.now() / 1000) + 3600, {});
+      // 组织信息保存到授权记录的最长期限：刷新令牌换发的访问令牌也要带上（调岗时由清理接口吊销）
+      await d.store.upsert(USER_ORG_MODEL, identity.userId, { buId: identity.buId, structId: identity.structId }, Math.floor(Date.now() / 1000) + TTL.grant, { accountId: identity.userId });
       await d.audit.writeSync({
         category: 'auth',
         eventType: 'login_handoff',
@@ -283,7 +285,12 @@ export function createConsentRouter(d: ConsentDeps): Router {
       if (callback !== callbackUrl || !UID.test(interactionId) || !/^[A-Za-z0-9._-]{1,64}$/.test(userId)) {
         return void errorPage(res, 400, '登录信息不完整', '请填写用户 ID 后重试。');
       }
-      const code = dev.issue(interactionId, { userId, userName: String(req.body?.user_name ?? '') || undefined });
+      const code = dev.issue(interactionId, {
+        userId,
+        userName: String(req.body?.user_name ?? '') || undefined,
+        ...(req.body?.bu_id ? { buId: String(req.body.bu_id).slice(0, 64) } : {}),
+        ...(req.body?.struct_id ? { structId: String(req.body.struct_id).slice(0, 64) } : {}),
+      });
       page(res, 200, renderAutoSubmit({ action: callback, fields: { code, interaction_id: interactionId } }));
     });
   }

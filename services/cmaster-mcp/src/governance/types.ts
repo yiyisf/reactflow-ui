@@ -1,18 +1,29 @@
 /**
- * 治理服务内部接口 /internal/mcp/* 的约定（设计 3.3）。
+ * MCP 服务与治理服务（Java）的接口约定。
  *
- * 这是 MCP 服务与治理服务（Java）对齐的唯一来源：字段改动要同步治理服务团队，
- * 并更新 docs/v1.4.0-server-m1-plan.md「治理服务内部接口约定」。
+ * 治理服务只负责流程规范治理与权限判断：
+ * - 能力检索与说明：/internal/mcp/capabilities/*（按开放清单过滤）；
+ * - 运行：沿用 Conductor OSS 的路径与报文（/api/workflow…），治理服务在同样的路径上做权限判断、写入 _cmaster 后转给 Conductor；
+ * - 急停状态、管理员角色。
+ * 计划、幂等与运行记录在 MCP 服务内（src/plans/），治理服务不需要知道。
  *
- * 治理服务不以 MCP 服务的判断为准：每个接口都要按请求头里的用户重新判断开放清单（设计 3.4.2 第 4 条）。
+ * 字段改动要同步治理服务团队，并更新 docs/design/v1.4.0-治理服务配合改造.md。
+ * 治理服务不以 MCP 服务的判断为准：每个接口都要按 X-User-Info 里的用户重新判断开放清单（设计 3.4.2 第 4 条）。
  */
 
 export type RiskLevel = 'L0' | 'L1' | 'L2' | 'L3';
 export type ClientRegistration = 'registered' | 'cimd' | 'dcr';
+/** 组织标识：按认证服务返回的原样传给治理服务（字符串或数字） */
+export type OrgId = string | number;
 
 /** MCP 服务从已校验的访问令牌里取出的调用上下文；只由 MCP 服务写入请求头 */
 export interface CallerContext {
+  /** 登录名（X-User-Info.loginName），也是访问令牌的 sub */
   userId: string;
+  /** 所属事业部（X-User-Info.buId），登录时由认证服务给出 */
+  buId: OrgId;
+  /** 所属组织（X-User-Info.structId），治理服务据此判断权限 */
+  structId: OrgId;
   clientId: string;
   clientName?: string;
   registration: ClientRegistration;
@@ -58,8 +69,11 @@ export interface CapabilityDetail extends CapabilitySummary {
   outputSchema?: Record<string, unknown>;
   /** 审批方式：首批流程内置变更前置审批（设计 7.2） */
   approval: 'in_workflow' | 'none';
-  /** 能否在计划之外直接查询的提示，例如「运行通常需要 5 分钟」 */
+  /** 给模型的补充说明，例如「运行通常需要 5 分钟」 */
   notes?: string[];
+  /** 能力对应的 Conductor 流程名与版本（启动运行时用） */
+  workflowName: string;
+  workflowVersion: number;
 }
 
 export interface SearchCapabilitiesRequest {
@@ -74,87 +88,37 @@ export interface SearchCapabilitiesResponse {
   nextCursor?: string;
 }
 
-export interface CreatePlanRequest {
-  capabilityId: string;
-  /** 不传时用开放清单允许的当前版本 */
-  version?: number;
-  params: Record<string, unknown>;
+/** Conductor 运行状态 */
+export type RunStatus = 'RUNNING' | 'COMPLETED' | 'FAILED' | 'TIMED_OUT' | 'TERMINATED' | 'PAUSED';
+
+export const TERMINAL_STATUSES: ReadonlySet<RunStatus> = new Set(['COMPLETED', 'FAILED', 'TIMED_OUT', 'TERMINATED']);
+
+/** Conductor 的 StartWorkflowRequest（只用到的字段）；input 里不含 _cmaster，由治理服务写入 */
+export interface StartWorkflowRequest {
+  name: string;
+  version: number;
+  input: Record<string, unknown>;
+  /** MCP 用它做幂等：同一调用人、客户端、幂等键得到同一个值 */
+  correlationId: string;
 }
 
-export type PlanResponse =
-  | {
-      status: 'ready';
-      planId: string;
-      /** RFC 8785 规范化后的 SHA-256（设计 3.4.4（5）） */
-      planDigest: string;
-      capabilityId: string;
-      version: number;
-      riskLevel: RiskLevel;
-      expiresAt: string;
-      /** 给人和模型看的计划摘要，例如「在 TEST 重启 order-service 的 2 个实例」 */
-      summary: string;
-      approval: 'in_workflow' | 'none';
-    }
-  | {
-      status: 'denied';
-      reasonCode: GovernanceErrorCode;
-      message: string;
-      nextStep?: string;
-    };
-
-/**
- * 执行计划。治理服务的处理顺序：
- * 1. 先按（用户、客户端、幂等键）查已有运行，有则直接返回（replayed: true），即使计划已被消耗；
- *    同一幂等键用于另一个计划时返回 invalid_params；
- * 2. 再校验计划存在、属于当前用户与客户端、未过期、planDigest 一致、开放清单仍允许，否则 plan_stale / not_found；
- * 3. 创建运行上下文、写入 _cmaster、启动 Conductor 运行，原子完成。
- */
-export interface ApplyPlanRequest {
-  idempotencyKey: string;
-  planDigest: string;
+export interface StartExtra {
+  planId: string;
   untrusted?: UntrustedInfo;
 }
 
-/** CMASTER 运行状态（与 SDK 的状态映射一致：运行中 / 成功 / 失败 / 已超时 / 已终止 / 等待中） */
-export type RunStatus = 'RUNNING' | 'COMPLETED' | 'FAILED' | 'TIMED_OUT' | 'TERMINATED' | 'PAUSED' | 'PENDING';
-
-export interface ApplyPlanResponse {
-  runId: string;
+/** Conductor 的 Workflow（只用到的字段，includeTasks=false） */
+export interface ConductorWorkflow {
   workflowId: string;
+  workflowName?: string;
+  workflowVersion?: number;
+  correlationId?: string;
   status: RunStatus;
-  startedAt: string;
-  /** 同一幂等键重复提交时为 true，返回的是第一次的运行 */
-  replayed: boolean;
-}
-
-export interface RunView {
-  runId: string;
-  workflowId: string;
-  capabilityId: string;
-  version: number;
-  status: RunStatus;
-  startedAt: string;
-  endedAt?: string;
-  /** 停在流程内的审批步骤（设计 7.2） */
-  waitingFor?: 'approval';
-  /** 按能力的输出披露规则过滤、打码后的输出 */
+  /** 毫秒 */
+  startTime?: number;
+  endTime?: number;
   output?: Record<string, unknown>;
-  /** 流程级失败原因，例如权限检查 TERMINATE 的原因，原样返回（设计 6.3） */
-  failureReason?: string;
-  /** 来自外部系统、未经核实的文本（工单内容、任务日志摘要等） */
-  untrusted?: Record<string, unknown>;
-}
-
-export interface CancelRunResponse {
-  runId: string;
-  status: RunStatus;
-}
-
-export interface WorkflowExplanation {
-  name: string;
-  version: number;
-  summary: string;
-  steps: Array<{ ref: string; type: string; description: string }>;
+  reasonForIncompletion?: string;
 }
 
 export interface KillSwitchState {
@@ -166,10 +130,9 @@ export interface KillSwitchState {
   capabilityIds: string[];
 }
 
-/** 设计第 8 节的错误码，加上 not_found、invalid_params */
+/** 治理服务的业务错误码（设计第 8 节的子集；plan_stale 由 MCP 服务自己判断） */
 export type GovernanceErrorCode =
   | 'forbidden'
-  | 'plan_stale'
   | 'quota_exceeded'
   | 'budget_exhausted'
   | 'frozen'
@@ -205,12 +168,16 @@ export class GovernanceUnavailableError extends Error {
 
 export interface GovernanceClient {
   searchCapabilities(ctx: CallerContext, req: SearchCapabilitiesRequest, signal?: AbortSignal): Promise<SearchCapabilitiesResponse>;
+  /** 能力没有开放给调用人或不存在时 not_found */
   getCapability(ctx: CallerContext, capabilityId: string, signal?: AbortSignal): Promise<CapabilityDetail>;
-  createPlan(ctx: CallerContext, req: CreatePlanRequest, signal?: AbortSignal): Promise<PlanResponse>;
-  applyPlan(ctx: CallerContext, planId: string, req: ApplyPlanRequest, signal?: AbortSignal): Promise<ApplyPlanResponse>;
-  getRun(ctx: CallerContext, runId: string, signal?: AbortSignal): Promise<RunView>;
-  cancelRun(ctx: CallerContext, runId: string, reason: string, signal?: AbortSignal): Promise<CancelRunResponse>;
-  explainWorkflow(ctx: CallerContext, name: string, signal?: AbortSignal): Promise<WorkflowExplanation>;
+  /** POST /api/workflow：返回 Conductor 的 workflowId。planId 写入 _cmaster 与审计；untrusted 只在共享客户端时传 */
+  startWorkflow(ctx: CallerContext, req: StartWorkflowRequest, extra: StartExtra, signal?: AbortSignal): Promise<string>;
+  /** GET /api/workflow/{workflowId}?includeTasks=false */
+  getWorkflow(ctx: CallerContext, workflowId: string, signal?: AbortSignal): Promise<ConductorWorkflow>;
+  /** GET /api/workflow/{name}/correlated/{correlationId}?includeClosed=true&includeTasks=false */
+  findByCorrelationId(ctx: CallerContext, workflowName: string, correlationId: string, signal?: AbortSignal): Promise<ConductorWorkflow[]>;
+  /** DELETE /api/workflow/{workflowId}?reason= */
+  terminateWorkflow(ctx: CallerContext, workflowId: string, reason: string, signal?: AbortSignal): Promise<void>;
   /** 服务级调用，不带用户上下文 */
   getKillSwitches(signal?: AbortSignal): Promise<KillSwitchState>;
   getAdminRoles(userId: string, signal?: AbortSignal): Promise<string[]>;

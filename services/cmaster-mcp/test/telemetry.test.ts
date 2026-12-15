@@ -46,7 +46,8 @@ describe('OpenTelemetry（设计 11.6）', () => {
     let seen: string | undefined;
     const gov = new HttpGovernanceClient({
       baseUrl: 'http://gov',
-      userHeader: 'X-User-Id',
+      userHeader: 'X-User-Info',
+      gatewayType: 'mcp',
       timeoutMs: 1000,
       fetch: (async (_u: string, init: RequestInit) => {
         seen = (init.headers as Record<string, string>).traceparent;
@@ -58,7 +59,7 @@ describe('OpenTelemetry（设计 11.6）', () => {
     await tracer.startActiveSpan('outer', async (span) => {
       traceId = span.spanContext().traceId;
       await gov.searchCapabilities(
-        { userId: 'u', clientId: 'c', registration: 'registered', shared: false, grantId: 'g', scopes: [], tokenJti: 'j', requestId: 'r', traceparent: '00-11111111111111111111111111111111-2222222222222222-01' },
+        { userId: 'u', buId: 'b', structId: 's', clientId: 'c', registration: 'registered', shared: false, grantId: 'g', scopes: [], tokenJti: 'j', requestId: 'r', traceparent: '00-11111111111111111111111111111111-2222222222222222-01' },
         {},
       );
       span.end();

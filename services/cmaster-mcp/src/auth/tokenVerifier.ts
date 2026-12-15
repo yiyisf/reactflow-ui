@@ -1,6 +1,6 @@
 import { type JWTPayload, type JWTVerifyGetKey, errors as joseErrors, jwtVerify } from 'jose';
 import { type AuthInfo, type OAuthTokenVerifier, OAuthError, OAuthErrorCode } from '@modelcontextprotocol/server';
-import type { ClientRegistration } from '../governance/types.js';
+import type { ClientRegistration, OrgId } from '../governance/types.js';
 
 /**
  * MCP 访问令牌校验（设计 3.4.4（2）、4.3）。
@@ -27,10 +27,15 @@ export interface CmasterTokenClaim {
   shared?: boolean;
   /** 客户端名称（展示用；DCR 客户端的名称由客户端自报） */
   client_name?: string;
+  /** 调用人所属事业部与组织（登录时由认证服务给出），写入治理服务的 X-User-Info */
+  bu_id?: OrgId;
+  struct_id?: OrgId;
 }
 
 export interface CmasterAuthExtra {
   userId: string;
+  buId: OrgId;
+  structId: OrgId;
   grantId: string;
   jti: string;
   /** 令牌签发时间（秒），用户维度的吊销按它判断 */
@@ -70,9 +75,12 @@ export function createTokenVerifier(options: TokenVerifierOptions): OAuthTokenVe
       const scopes = typeof payload.scope === 'string' ? payload.scope.split(' ').filter(Boolean) : [];
       const cm = (typeof payload.cmaster === 'object' && payload.cmaster !== null ? payload.cmaster : {}) as CmasterTokenClaim;
       const registration: ClientRegistration = cm.reg && REGISTRATIONS.has(cm.reg) ? cm.reg : 'registered';
+      if (!isOrgId(cm.bu_id) || !isOrgId(cm.struct_id)) throw new OAuthError(OAuthErrorCode.InvalidToken, '访问令牌缺少组织信息（buId、structId），请重新授权');
 
       const extra: CmasterAuthExtra = {
         userId: payload.sub,
+        buId: cm.bu_id,
+        structId: cm.struct_id,
         grantId,
         jti: payload.jti as string,
         issuedAt: payload.iat as number,
@@ -91,6 +99,10 @@ export function createTokenVerifier(options: TokenVerifierOptions): OAuthTokenVe
       };
     },
   };
+}
+
+function isOrgId(v: unknown): v is OrgId {
+  return (typeof v === 'string' && v.length > 0 && v.length <= 128) || (typeof v === 'number' && Number.isFinite(v));
 }
 
 function describeJoseError(err: unknown): string {

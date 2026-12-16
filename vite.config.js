@@ -14,7 +14,7 @@ export default defineConfig(({ mode }) => {
   const isAi = mode === 'ai'
   const isDev = mode === 'development'
 
-  // 开发服务器重写插件：将 /app 请求自动重定向到 /app.html，/v1-0、/v1-1、/v1-2、/v1-3、/v1-3-2 分别重定向到对应 html
+  // 开发服务器重写插件：将 /app 请求自动重定向到 /app.html，/v1-0、/v1-1、/v1-2、/v1-3、/v1-3-2、/v1-4-preview 分别重定向到对应 html
   const devAppRewritePlugin = {
     name: 'dev-app-rewrite',
     configureServer(server) {
@@ -31,6 +31,8 @@ export default defineConfig(({ mode }) => {
           req.url = '/v1-3.html'
         } else if (req.url === '/v1-3-2' || req.url === '/v1-3-2/') {
           req.url = '/v1-3-2.html'
+        } else if (req.url === '/v1-4-preview' || req.url === '/v1-4-preview/') {
+          req.url = '/v1-4-preview.html'
         }
         next()
       })
@@ -57,6 +59,7 @@ export default defineConfig(({ mode }) => {
             v12: path.resolve(__dirname, 'v1-2.html'),
             v13: path.resolve(__dirname, 'v1-3.html'),
             v132: path.resolve(__dirname, 'v1-3-2.html'),
+            v14preview: path.resolve(__dirname, 'v1-4-preview.html'),
             app: path.resolve(__dirname, 'app.html'),
             admin: path.resolve(__dirname, 'admin.html'),
           },

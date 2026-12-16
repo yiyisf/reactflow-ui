@@ -25,7 +25,9 @@ Design source of truth lives in `design/` (start at `design/README.md`).
 9. **Global link styles must not apply to buttons** (`a:not(.cm-btn)`). Two real regressions came from this.
 10. **Marketing only:** one campaign palette per image (`--cm-campaign-*`); the logo stays `#ff6a13` in every palette; outside Ember no other orange appears.
 11. Both themes must work: the IDE root carries `data-mode="dark" | "light"`. Check contrast in both.
-12. Do not show unreleased features or unverifiable numbers in any marketing asset.
+12. Do not show unreleased features or unverifiable numbers in any marketing asset. Only exception: beta preview pages
+    (`v1-<n>-preview.html`) under the conditions in `design/guidelines/marketing.md` (not-released notice above the fold, demos
+    labelled 模拟数据, no dates or numbers for the unreleased part, never replaces `index.html`).
 
 ## Verify before you say done
 

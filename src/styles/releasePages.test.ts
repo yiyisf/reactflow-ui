@@ -41,6 +41,14 @@ describe('release pages', () => {
         }
     });
 
+    // beta 预告页（design/guidelines/marketing.md「不要」的例外）：首屏写明未发布，演示标模拟数据，不写未发布部分的日期
+    it.each(entries.filter((e) => /-preview\.html$/.test(e.path)))('$path says it is a preview and labels its demo', ({ html }) => {
+        expect(html).toContain('正式版尚未发布');
+        expect(html).toContain('模拟数据');
+        const body = html.replace(/<style>[\s\S]*?<\/style>/, '').replace(/<script>[\s\S]*?<\/script>/, '');
+        expect(body.match(/20\d\d-\d\d-\d\d/g) ?? []).toEqual([]);
+    });
+
     it.each(entries)('$path has no emoji', ({ html }) => {
         const hits = html
             .split('\n')

@@ -14,6 +14,7 @@ import { authExtra } from './auth/tokenVerifier.js';
 import { type RevocationChecker, RevocationUnavailableError } from './auth/revocation.js';
 import { SCOPES_ADVERTISED, WRITE_TOOLS } from './auth/scopes.js';
 import type { GovernanceClient } from './governance/types.js';
+import type { PlanService } from './plans/service.js';
 import type { KillSwitchCache } from './governance/killSwitch.js';
 import type { RateLimiter } from './policy/rateLimit.js';
 import type { AuditWriter } from './audit/writer.js';
@@ -33,6 +34,7 @@ export interface AppDeps {
   verifier: OAuthTokenVerifier;
   revocation: RevocationChecker;
   governance: GovernanceClient;
+  plans: PlanService;
   killSwitches: KillSwitchCache;
   rateLimiter: RateLimiter;
   audit: AuditWriter;

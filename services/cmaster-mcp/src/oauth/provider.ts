@@ -37,6 +37,9 @@ export interface AuthorizationServerOptions {
   onGrantRevoked?: (grantId: string) => void;
 }
 
+/** 登录时认证服务给出的组织信息（buId、structId），签发访问令牌时写入 cmaster 声明；每次登录刷新 */
+export const USER_ORG_MODEL = 'CmasterUserOrg';
+
 export const TTL = {
   /** 访问令牌 5 分钟（设计 4.3） */
   accessToken: 5 * 60,
@@ -104,12 +107,17 @@ export function createAuthorizationServer(o: AuthorizationServerOptions): Provid
     async extraTokenClaims(ctx, token) {
       const client = ctx?.oidc?.client ?? (await ctx?.oidc?.provider.Client.find(token.clientId!));
       const m = clientMeta(client);
+      const accountId = 'accountId' in token ? (token.accountId as string | undefined) : undefined;
+      const org = accountId ? (await store.find(USER_ORG_MODEL, accountId))?.payload : undefined;
       return {
         grant_id: 'grantId' in token ? token.grantId : undefined,
         cmaster: {
           reg: registrationOf({ client_id: m.clientId, cmaster_registration: m.cmaster_registration }),
           shared: m.cmaster_shared === true,
           client_name: m.clientName ?? m.clientId,
+          // 缺少时 /mcp 拒绝这个令牌，客户端重新授权（重新登录会补上）
+          bu_id: org?.buId,
+          struct_id: org?.structId,
         },
       };
     },

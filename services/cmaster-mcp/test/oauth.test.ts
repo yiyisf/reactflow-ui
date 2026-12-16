@@ -40,7 +40,7 @@ describe('本地工具经 DCR 走完整授权（TS SDK 1.32.2 自带 OAuth 客�
     const at = provider.saved!.access_token;
     expect(decodeProtectedHeader(at)).toMatchObject({ alg: 'ES256', typ: 'at+jwt' });
     const claims = decodeJwt(at);
-    expect(claims).toMatchObject({ iss: h.issuer, aud: h.resource, sub: 'u123', client_id: provider.info!.client_id, cmaster: { reg: 'dcr', shared: false, client_name: 'mcporter' } });
+    expect(claims).toMatchObject({ iss: h.issuer, aud: h.resource, sub: 'u123', client_id: provider.info!.client_id, cmaster: { reg: 'dcr', shared: false, client_name: 'mcporter', bu_id: 'dev-bu', struct_id: 'dev-struct' } });
     expect(claims.scope).toBe('cmaster.capability.read cmaster.run');
     expect(typeof claims.grant_id).toBe('string');
     expect(claims.exp! - claims.iat!).toBe(300);
@@ -51,8 +51,9 @@ describe('本地工具经 DCR 走完整授权（TS SDK 1.32.2 自带 OAuth 客�
     expect(search.isError).toBeFalsy();
     const plan = await client.callTool({ name: 'plan_capability_run', arguments: { capabilityId: 'app-ops.restart-service', params: { appId: 'order-service', env: 'TEST' } } });
     expect(plan.isError).toBeFalsy();
-    const call = h.governance.calls.find((c) => c.op === 'createPlan')!;
-    expect(call.ctx).toMatchObject({ userId: 'u123', registration: 'dcr', clientName: 'mcporter', grantId: claims.grant_id });
+    // 组织信息来自登录交接，经访问令牌传给治理服务（X-User-Info）
+    const call = h.governance.calls.find((c) => c.op === 'getCapability')!;
+    expect(call.ctx).toMatchObject({ userId: 'u123', buId: 'dev-bu', structId: 'dev-struct', registration: 'dcr', clientName: 'mcporter', grantId: claims.grant_id });
 
     // 审计：登录交接、授权确认、令牌签发都在，哈希链连续
     await h.audit.flush();

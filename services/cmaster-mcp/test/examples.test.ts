@@ -83,7 +83,7 @@ describe('TypeScript 参考客户端（服务端平台，TS SDK 1.32.2）', () =
     const cb2 = await authorizeUser('alice');
     await platform.completeAuthorization({ code: cb2.searchParams.get('code'), state: cb2.searchParams.get('state'), iss: cb2.searchParams.get('iss') });
     const grant2 = decodeJwt(store.tokens.get('alice')!.access_token).grant_id as string;
-    const r = await fetch(`${h.internalUrl}/internal/grants/${grant2}/revoke`, { method: 'POST', headers: { 'x-user-id': 'alice' } });
+    const r = await fetch(`${h.internalUrl}/internal/grants/${grant2}/revoke`, { method: 'POST', headers: { 'x-user-info': JSON.stringify({ loginName: 'alice', buId: 'BU01', gatewayType: 'web', structId: 'S100' }) } });
     expect(r.status).toBe(204);
     await expect(platform.connect('alice')).rejects.toBeInstanceOf(AuthorizationRequiredError);
     expect(store.tokens.has('alice')).toBe(false);

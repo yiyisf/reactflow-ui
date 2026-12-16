@@ -2,6 +2,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { z } from 'zod';
 import type { GovernanceClient } from '../governance/types.js';
 import { GovernanceUnavailableError } from '../governance/types.js';
+import { parseUserInfoHeader } from '../governance/client.js';
 import type { Logger } from '../log.js';
 import { type GrantService, GrantServiceError, type RevokeReason } from './grants.js';
 
@@ -27,7 +28,7 @@ import { type GrantService, GrantServiceError, type RevokeReason } from './grant
 export interface InternalAppDeps {
   grants: GrantService;
   governance: GovernanceClient;
-  /** 现有的用户身份请求头（与调用治理服务时一致） */
+  /** 用户信息请求头（默认 X-User-Info，JSON，取 loginName；与调用治理服务时一致） */
   userHeader: string;
   /** 视为 CMASTER 管理员的角色名 */
   adminRole: string;
@@ -58,8 +59,8 @@ export function createInternalApp(d: InternalAppDeps): Express {
   app.use(express.json({ limit: '16kb' }));
 
   const userOf = (req: Request): string => {
-    const v = req.get(d.userHeader);
-    if (!v || !ID.test(v)) throw new HttpError(401, 'unauthenticated', `缺少或无效的用户身份请求头 ${d.userHeader}`);
+    const v = parseUserInfoHeader(req.get(d.userHeader))?.loginName;
+    if (!v || !ID.test(v)) throw new HttpError(401, 'unauthenticated', `缺少或无效的用户信息请求头 ${d.userHeader}（JSON，需要 loginName）`);
     return v;
   };
 

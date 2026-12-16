@@ -65,7 +65,10 @@ const EnvSchema = z.object({
 
   GOVERNANCE_MODE: z.enum(['http', 'mock']).default('http'),
   GOVERNANCE_BASE_URL: z.url().optional(),
-  GOVERNANCE_USER_HEADER: z.string().regex(/^[A-Za-z0-9-]+$/).default('X-User-Id'),
+  /** 用户信息请求头（JSON：loginName、buId、gatewayType、structId），与网关为 web、openAPI 写入的格式一致 */
+  GOVERNANCE_USER_HEADER: z.string().regex(/^[A-Za-z0-9-]+$/).default('X-User-Info'),
+  /** X-User-Info.gatewayType 的取值（现有 web、openAPI） */
+  GOVERNANCE_GATEWAY_TYPE: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/).default('mcp'),
   GOVERNANCE_TIMEOUT_MS: intFrom(10_000),
   KILL_SWITCH_INTERVAL_MS: intFrom(5_000),
   KILL_SWITCH_STALE_MS: intFrom(30_000),
@@ -120,7 +123,7 @@ export interface Config {
     cimdAllowedHosts: string[];
   };
   handoff: { mode: 'http' | 'dev'; entryUrl?: string; redeemUrl?: string; timeoutMs: number };
-  governance: { mode: 'http' | 'mock'; baseUrl?: string; userHeader: string; timeoutMs: number; killSwitchIntervalMs: number; killSwitchStaleMs: number };
+  governance: { mode: 'http' | 'mock'; baseUrl?: string; userHeader: string; gatewayType: string; timeoutMs: number; killSwitchIntervalMs: number; killSwitchStaleMs: number };
   audit: {
     store: 'pg' | 'memory';
     databaseUrl?: string;
@@ -215,6 +218,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       mode: e.GOVERNANCE_MODE,
       baseUrl: e.GOVERNANCE_BASE_URL,
       userHeader: e.GOVERNANCE_USER_HEADER,
+      gatewayType: e.GOVERNANCE_GATEWAY_TYPE,
       timeoutMs: e.GOVERNANCE_TIMEOUT_MS,
       killSwitchIntervalMs: e.KILL_SWITCH_INTERVAL_MS,
       killSwitchStaleMs: e.KILL_SWITCH_STALE_MS,

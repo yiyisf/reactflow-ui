@@ -1,4 +1,5 @@
 import { randomBytes, createHash } from 'node:crypto';
+import type { OrgId } from '../governance/types.js';
 
 /**
  * 登录交接（设计 3.4.4（1）、4.5、12.3.4）：认证服务只支持自家登录，用一次性交接码把「这个人是谁」交给 MCP 授权服务器。
@@ -7,10 +8,16 @@ import { randomBytes, createHash } from 'node:crypto';
  * 2. 用户按现有方式登录（已登录则跳过）；认证后端签发交接码（随机 256 位、绑定交互 ID、60 秒、一次性），
  *    用自动提交的表单 POST 到 callback，字段 code、interaction_id；
  * 3. MCP 服务调用认证后端 POST /internal/mcp-handoff/redeem { code, interactionId } 兑换并作废交接码，
- *    得到 { userId, authTime, amr, userName? }；交接码无效、已兑换、过期或交互 ID 不符时返回 400 { reason }。
+ *    得到 { userId, buId, structId, authTime, amr, userName? }；交接码无效、已兑换、过期或交互 ID 不符时返回 400 { reason }。
+ *    userId 是登录名（X-User-Info.loginName）；buId、structId 与网关写入 X-User-Info 的值一致，治理服务据此判断权限。
  */
 export interface HandoffIdentity {
+  /** 登录名 */
   userId: string;
+  /** 所属事业部 */
+  buId: OrgId;
+  /** 所属组织 */
+  structId: OrgId;
   /** 展示用 */
   userName?: string;
   /** 登录时间（秒） */
@@ -73,8 +80,13 @@ export class HttpHandoffBackend implements HandoffBackend {
     if (typeof body.userId !== 'string' || !body.userId || typeof body.authTime !== 'number') {
       throw new HandoffUnavailableError('认证服务的兑换结果缺少 userId 或 authTime');
     }
+    if (!isOrgId(body.buId) || !isOrgId(body.structId)) {
+      throw new HandoffUnavailableError('认证服务的兑换结果缺少 buId 或 structId');
+    }
     return {
       userId: body.userId,
+      buId: body.buId,
+      structId: body.structId,
       userName: typeof body.userName === 'string' ? body.userName : undefined,
       authTime: body.authTime,
       amr: Array.isArray(body.amr) ? body.amr.filter((x): x is string => typeof x === 'string') : [],
@@ -98,11 +110,11 @@ export class DevHandoffBackend implements HandoffBackend {
     return u.toString();
   }
 
-  issue(interactionId: string, identity: Omit<HandoffIdentity, 'authTime' | 'amr'> & Partial<HandoffIdentity>): string {
+  issue(interactionId: string, identity: Pick<HandoffIdentity, 'userId'> & Partial<HandoffIdentity>): string {
     const code = randomBytes(32).toString('base64url');
     this.codes.set(digest(code), {
       interactionId,
-      identity: { authTime: this.now(), amr: ['pwd'], ...identity },
+      identity: { authTime: this.now(), amr: ['pwd'], buId: 'dev-bu', structId: 'dev-struct', ...identity },
       exp: this.now() + 60,
     });
     return code;
@@ -117,6 +129,10 @@ export class DevHandoffBackend implements HandoffBackend {
     if (entry.interactionId !== interactionId) throw new HandoffRejectedError('interaction_mismatch');
     return entry.identity;
   }
+}
+
+export function isOrgId(v: unknown): v is OrgId {
+  return (typeof v === 'string' && v.length > 0 && v.length <= 128) || (typeof v === 'number' && Number.isFinite(v));
 }
 
 function digest(code: string) {

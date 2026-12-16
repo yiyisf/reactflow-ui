@@ -16,6 +16,9 @@ import { PgOidcStore } from './oauth/pgStore.js';
 import { OidcRevocationStore } from './oauth/revocationStore.js';
 import { HttpGovernanceClient } from './governance/client.js';
 import { MockGovernanceClient } from './governance/mock.js';
+import { PlanService } from './plans/service.js';
+import { MemoryPlanStore, type PlanStore } from './plans/store.js';
+import { PgPlanStore } from './plans/pgStore.js';
 import { KillSwitchCache } from './governance/killSwitch.js';
 import { RateLimiter } from './policy/rateLimit.js';
 import { AuditWriter } from './audit/writer.js';
@@ -48,7 +51,12 @@ async function main() {
   const governance: GovernanceClient =
     config.governance.mode === 'mock'
       ? new MockGovernanceClient()
-      : new HttpGovernanceClient({ baseUrl: config.governance.baseUrl!, userHeader: config.governance.userHeader, timeoutMs: config.governance.timeoutMs });
+      : new HttpGovernanceClient({
+          baseUrl: config.governance.baseUrl!,
+          userHeader: config.governance.userHeader,
+          gatewayType: config.governance.gatewayType,
+          timeoutMs: config.governance.timeoutMs,
+        });
 
   let pool: pg.Pool | undefined;
   let readPool: pg.Pool | undefined;
@@ -82,13 +90,28 @@ async function main() {
 
   let oauthPool: pg.Pool | undefined;
   let oidcStore: OidcStore;
+  let planStore: PlanStore;
   if (config.oauth.store === 'pg') {
     oauthPool = new pg.Pool({ connectionString: config.oauth.databaseUrl, max: 10, application_name: `cmaster-mcp-oauth:${config.instanceId}` });
     oauthPool.on('error', (err) => logger.error('pg_pool_error', { pool: 'oauth', error: String(err) }));
     oidcStore = new PgOidcStore(oauthPool);
+    // 计划与运行记录和授权数据在同一个 schema（cmaster_mcp，migrations/003_plans.sql）
+    planStore = new PgPlanStore(oauthPool);
   } else {
     oidcStore = new MemoryOidcStore();
+    planStore = new MemoryPlanStore();
   }
+  const plans = new PlanService({
+    governance,
+    store: planStore,
+    logger,
+    // 启动请求的结果不确定时，至少等到治理服务超时之后才允许用同一幂等键重新尝试
+    staleStartMs: config.governance.timeoutMs + 5_000,
+    isCapabilityFrozen: (ctx, capabilityId) => {
+      const v = killSwitches.check(ctx, true, capabilityId);
+      return !v.allowed && v.reason === 'capability';
+    },
+  });
   const revocation = new RevocationChecker(new OidcRevocationStore(oidcStore), { readCacheMs: config.revocationReadCacheMs });
 
   const devHandoff = config.handoff.mode === 'dev' ? new DevHandoffBackend(config.publicUrl) : undefined;
@@ -120,6 +143,7 @@ async function main() {
     verifier,
     revocation,
     governance,
+    plans,
     killSwitches,
     rateLimiter: new RateLimiter(config.rateLimit),
     audit,

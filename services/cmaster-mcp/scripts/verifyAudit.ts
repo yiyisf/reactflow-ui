@@ -29,7 +29,7 @@ let failed = false;
 try {
   const writers = all('writer').length
     ? all('writer')
-    : (await pool.query(`SELECT DISTINCT writer FROM cmaster_audit.audit_event ORDER BY writer`)).rows.map((r) => r.writer as string);
+    : (await pool.query(`SELECT DISTINCT writer FROM public.t_orch_mcp_audit_event ORDER BY writer`)).rows.map((r) => r.writer as string);
 
   for (const writer of writers) {
     let head: ChainHead | null = null;
@@ -57,9 +57,9 @@ try {
     if (problems.length) failed = true;
   }
 
-  const def = await pool.query(`SELECT count(*)::int AS n FROM cmaster_audit.audit_event_default`);
+  const def = await pool.query(`SELECT count(*)::int AS n FROM public.t_orch_mcp_audit_event_default`);
   if (def.rows[0].n > 0) {
-    console.error(`default 兜底分区里有 ${def.rows[0].n} 行：请执行 SELECT cmaster_audit.ensure_partitions(3); 补建月分区`);
+    console.error(`default 兜底分区里有 ${def.rows[0].n} 行：请执行 SELECT public.t_orch_mcp_audit_ensure_partitions(3); 补建月分区`);
     failed = true;
   }
 } finally {

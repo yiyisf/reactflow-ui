@@ -53,7 +53,7 @@ OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智�
 | `CMASTER_MCP_INSTANCE_ID` | 主机名 | 审计子链名 `cmaster-mcp:<实例 ID>`，每个实例必须不同 |
 | `CMASTER_MCP_SIGNING_JWKS` / `_FILE` | 必填 | 访问令牌签名私钥（ES256 JWKS，来自密钥管理服务）；轮换时新密钥先放末尾，全部实例重载后再移到最前 |
 | `CMASTER_MCP_COOKIE_KEYS` | 必填 | 授权服务器 Cookie 签名密钥，逗号分隔，每个不少于 32 个字符 |
-| `OAUTH_DATABASE_URL` | 必填 | 授权数据库（`cmaster_mcp` schema）连接串 |
+| `OAUTH_DATABASE_URL` | 必填 | 授权数据（`public.t_orch_mcp_*` 表）连接串 |
 | `AUTH_HANDOFF_ENTRY_URL` | 必填 | 认证服务的交接入口（浏览器访问） |
 | `AUTH_HANDOFF_REDEEM_URL` | 必填 | 认证后端的兑换接口（内网） |
 | `AUTH_TIMEOUT_MS` | `5000` | 兑换接口超时 |
@@ -99,10 +99,10 @@ OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智�
 
 ## 数据库
 
-- `migrations/001_audit.sql`：`cmaster_audit.audit_event`（按月分区、default 兜底分区、只追加触发器、账号授权模板）。运维每月执行 `SELECT cmaster_audit.ensure_partitions(3);`。
+- `migrations/001_audit.sql`：`public.t_orch_mcp_audit_event`（按月分区、default 兜底分区、只追加触发器、账号授权模板）。运维每月执行 `SELECT public.t_orch_mcp_audit_ensure_partitions(3);`。
 - 审计巡检：`AUDIT_READ_DATABASE_URL=… npm run audit:verify -- [--writer cmaster-mcp:pod-1] [--expect cmaster-mcp:pod-1=<seq>:<hash>]`，重算每条哈希链、与 SIEM 里的链头比对、检查 default 兜底分区；有问题时退出码为 1。建议每天跑一次。
-- `migrations/002_oauth.sql`：`cmaster_mcp`（oidc-provider 载荷、客户端停用、用户吊销）。令牌类记录只存 SHA-256 摘要。运维每小时执行 `SELECT cmaster_mcp.purge_expired();`。
-- `migrations/003_plans.sql`：`cmaster_mcp.plan`、`cmaster_mcp.run`（计划 30 分钟有效、执行时消耗；运行记录按（用户、客户端、幂等键）唯一，保留 90 天）。替换 `purge_expired()`，同时清理过期计划与旧运行记录。
+- `migrations/002_oauth.sql`：`t_orch_mcp_oidc_payload`、`t_orch_mcp_client_status`、`t_orch_mcp_user_revocation`（oidc-provider 载荷、客户端停用、用户吊销）。令牌类记录只存 SHA-256 摘要。运维每小时执行 `SELECT public.t_orch_mcp_purge_expired();`。
+- `migrations/003_plans.sql`：`t_orch_mcp_plan`、`t_orch_mcp_run`（计划 30 分钟有效、执行时消耗；运行记录按（用户、客户端、幂等键）唯一，保留 90 天）。替换 `t_orch_mcp_purge_expired()`，同时清理过期计划与旧运行记录。
 
 ## 测试
 

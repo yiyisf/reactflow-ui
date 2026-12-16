@@ -42,7 +42,7 @@ const EnvSchema = z.object({
   CMASTER_MCP_COOKIE_KEYS: z.string().optional(),
 
   OAUTH_STORE: z.enum(['pg', 'memory']).default('pg'),
-  /** 授权数据库（cmaster_mcp schema）连接串，与审计的只追加账号分开 */
+  /** 授权数据（public.t_orch_mcp_* 表）连接串，与审计的只追加账号分开 */
   OAUTH_DATABASE_URL: z.string().optional(),
   /** 客户端没带 resource 参数时默认取 /mcp（兼容性开关，默认关闭） */
   OAUTH_DEFAULT_RESOURCE: bool,

@@ -95,7 +95,7 @@ async function main() {
     oauthPool = new pg.Pool({ connectionString: config.oauth.databaseUrl, max: 10, application_name: `cmaster-mcp-oauth:${config.instanceId}` });
     oauthPool.on('error', (err) => logger.error('pg_pool_error', { pool: 'oauth', error: String(err) }));
     oidcStore = new PgOidcStore(oauthPool);
-    // 计划与运行记录和授权数据在同一个 schema（cmaster_mcp，migrations/003_plans.sql）
+    // 计划与运行记录和授权数据在同一个库（public.t_orch_mcp_plan / t_orch_mcp_run，migrations/003_plans.sql）
     planStore = new PgPlanStore(oauthPool);
   } else {
     oidcStore = new MemoryOidcStore();

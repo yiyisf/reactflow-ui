@@ -30,13 +30,13 @@
 
 ## 数据库
 
-同一个现有 PostgreSQL 实例，两个 schema、三个账号：
+同一个现有 PostgreSQL 实例的 `public` schema，表名都以 `t_orch_mcp_` 开头（内部命名规范），三个账号逐表授权：
 
 | 账号 | 权限 | 配置 |
 | --- | --- | --- |
-| 审计写入 | `cmaster_audit.audit_event` 只有 INSERT，与 `writer, writer_seq, hash` 三列的 SELECT | `AUDIT_DATABASE_URL` |
-| 审计只读 | `cmaster_audit` 只读（最好连只读副本） | `AUDIT_READ_DATABASE_URL` |
-| 授权数据 | `cmaster_mcp` 读写 | `OAUTH_DATABASE_URL` |
+| 审计写入 | `t_orch_mcp_audit_event` 只有 INSERT，与 `writer, writer_seq, hash` 三列的 SELECT | `AUDIT_DATABASE_URL` |
+| 审计只读 | `t_orch_mcp_audit_event` 只读（最好连只读副本） | `AUDIT_READ_DATABASE_URL` |
+| 授权数据 | `t_orch_mcp_oidc_payload`、`t_orch_mcp_client_status`、`t_orch_mcp_user_revocation`、`t_orch_mcp_plan`、`t_orch_mcp_run` 读写（不含审计表） | `OAUTH_DATABASE_URL` |
 
 上线前由 DBA 用运维账号执行 `migrations/001_audit.sql`、`migrations/002_oauth.sql`、`migrations/003_plans.sql`（按顺序，可重复执行），账号授权模板在脚本末尾。
 
@@ -44,8 +44,8 @@
 
 | 频率 | 任务 | 说明 |
 | --- | --- | --- |
-| 每月 | `SELECT cmaster_audit.ensure_partitions(3);` | 预建后 3 个月的分区。漏建时写进 default 兜底分区，巡检会告警 |
-| 每小时 | `SELECT cmaster_mcp.purge_expired();` | 清理过期的授权码、交互、会话、过期的授权记录 |
+| 每月 | `SELECT public.t_orch_mcp_audit_ensure_partitions(3);` | 预建后 3 个月的分区。漏建时写进 default 兜底分区，巡检会告警 |
+| 每小时 | `SELECT public.t_orch_mcp_purge_expired();` | 清理过期的授权码、交互、会话、过期的授权记录 |
 | 每天 | `npm run audit:verify -- [--expect <writer>=<seq>:<hash>]…` | 用审计只读账号重算全部哈希链，与 SIEM 里的链头比对；退出码 1 时告警 |
 | 到期 | 审计分区归档 | 保留期按公司审计制度（至少 180 天）：先导出分区与该月最后的链头，再由运维账号 DETACH / DROP |
 

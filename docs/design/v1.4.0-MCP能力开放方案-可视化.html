@@ -282,8 +282,8 @@
           <!-- PG -->
           <rect class="d-group" x="16" y="380" width="358" height="150" rx="12"/>
           <text class="d-glabel" x="30" y="400">PostgreSQL · 现有实例</text>
-          <rect class="d-box" x="32" y="420" width="158" height="64" rx="8"/><text class="d-t" x="46" y="446">cmaster_mcp</text><text class="d-s" x="46" y="464">授权数据</text>
-          <rect class="d-box" x="200" y="420" width="158" height="64" rx="8"/><text class="d-t" x="214" y="446">cmaster_audit</text><text class="d-s" x="214" y="464">审计（两个服务都写）</text>
+          <rect class="d-box" x="32" y="420" width="158" height="64" rx="8"/><text class="d-t" x="46" y="446">t_orch_mcp_*</text><text class="d-s" x="46" y="464">授权数据</text>
+          <rect class="d-box" x="200" y="420" width="158" height="64" rx="8"/><text class="d-t" x="214" y="446">t_orch_mcp_audit</text><text class="d-s" x="214" y="464">审计（两个服务都写）</text>
 
           <!-- edges -->
           <path class="d-e d-e--ai" d="M190 105 H244" marker-end="url(#ah-ai)"/>
@@ -455,7 +455,7 @@
       <div class="cm-callout cm-callout--warn"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div><b>初版接受的风险</b>内网里能访问治理服务内部接口的人，或被攻破的内部服务，可以伪造用户请求头冒充他人。这与现有服务间调用的风险相同；能做网段限制时，只允许 MCP 服务访问 <span class="cm-code">/internal/mcp/*</span>。</div></div>
 
       <h2 id="audit">审计</h2>
-      <p class="prose">MCP 协议本身不提供审计（协议里的 Logging 是给客户端看的调试消息，2026-07-28 版已弃用）。审计由两个服务写入现有 PG 实例的 <span class="cm-code">cmaster_audit</span>。</p>
+      <p class="prose">MCP 协议本身不提供审计（协议里的 Logging 是给客户端看的调试消息，2026-07-28 版已弃用）。审计由两个服务写入现有 PG 实例的 <span class="cm-code">t_orch_mcp_audit_event</span>。</p>
       <div class="grid g3">
         <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-database"/></svg>写什么</h4><ul><li>授权：签发、刷新、吊销、注册</li><li>每次 MCP 工具调用</li><li>开放清单判断、计划与执行</li><li>启动的运行：调用人、流程、结束原因</li><li>急停与管理操作</li></ul></div>
         <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-lock"/></svg>防篡改</h4><ul><li>写入账号只有 INSERT，触发器拒绝改删</li><li>按月分区</li><li>每个写入方一条 SHA-256 哈希链</li><li>链头每小时外送 SIEM，每天比对</li></ul></div>
@@ -486,7 +486,7 @@
         <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-user"/></svg>认证服务 · 与服务端 M1 同期完成</h4><ul><li>交接入口、一次性交接码签发与兑换接口、回调白名单：6–9 人天；兑换结果新增 <span class="cm-code">buId</span>、<span class="cm-code">structId</span>（增量待评估）</li><li>清理机制登记 MCP 服务为清理对象：0.5 人天</li><li>可选：强制重新登录、登录页提示、日志关联：3–5 人天</li></ul></div>
         <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-workflow"/></svg>首批流程（平台提供）</h4><ul><li>权限检查只读 <span class="cm-code">_cmaster.caller</span>，并传给子流程</li><li>环境开关与变更前置审批</li><li>核实现有流程读取操作人的字段名</li></ul></div>
         <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-network"/></svg>网关 · 只改配置</h4><ul><li>MCP 路由放行 AK/SK，透传 <span class="cm-code">Authorization</span></li><li>原样返回 <span class="cm-code">WWW-Authenticate</span>，支持流式与长超时</li><li><span class="cm-code">/internal/*</span> 不对外</li></ul></div>
-        <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-database"/></svg>DBA · 现有 PG 实例</h4><ul><li>新建 <span class="cm-code">cmaster_mcp</span>、<span class="cm-code">cmaster_audit</span> 两个 schema 与独立账号</li><li>评估审计写入量对现有实例的影响</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-database"/></svg>DBA · 现有 PG 实例</h4><ul><li>在 <span class="cm-code">public</span> 中建 <span class="cm-code">t_orch_mcp_*</span> 表与独立账号（逐表授权）</li><li>评估审计写入量对现有实例的影响</li></ul></div>
         <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-git-pull-request"/></svg>SDK（本仓库）</h4><ul><li>能力登记、开放清单管理页、授权管理</li><li>运行视图显示调用链与流程权限检查的失败原因</li><li>契约与演示站模拟实现；可以独立发版</li></ul></div>
       </div>
       <p class="figcap">MCP 服务、治理服务与 SDK 的工作量由各团队在开工时评估，本页不写未经评估的数字。</p>

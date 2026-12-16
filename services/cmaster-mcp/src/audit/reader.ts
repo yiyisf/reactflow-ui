@@ -105,7 +105,7 @@ export class MemoryAuditReader implements AuditReader {
 export class PgAuditReader implements AuditReader {
   constructor(
     private readonly pool: Pool,
-    private readonly table = 'cmaster_audit.audit_event',
+    private readonly table = 'public.t_orch_mcp_audit_event',
   ) {}
 
   async activityByGrant(grantId: string, page: { cursor?: string; limit: number }) {

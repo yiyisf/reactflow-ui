@@ -11,6 +11,8 @@ import { createTokenVerifier } from '../src/auth/tokenVerifier.js';
 import { RevocationChecker } from '../src/auth/revocation.js';
 import { DevHandoffBackend } from '../src/auth/handoff.js';
 import { MockGovernanceClient } from '../src/governance/mock.js';
+import { PlanService } from '../src/plans/service.js';
+import { MemoryPlanStore } from '../src/plans/store.js';
 import { KillSwitchCache } from '../src/governance/killSwitch.js';
 import { RateLimiter } from '../src/policy/rateLimit.js';
 import { AuditWriter } from '../src/audit/writer.js';
@@ -81,6 +83,7 @@ export async function startOAuthHarness(opts: { dcrMaxClients?: number; dcrMaxPe
     verifier: createTokenVerifier({ issuer, audience: resource, getKey: createLocalJWKSet(publicJwks(signingJwks)) }),
     revocation,
     governance,
+    plans: new PlanService({ governance, store: new MemoryPlanStore(), logger: silentLogger, staleStartMs: 15_000 }),
     killSwitches,
     rateLimiter: new RateLimiter({ userReadPerMinute: 1000, userWritePerMinute: 1000, clientPerMinute: 10_000 }),
     audit,
@@ -108,7 +111,7 @@ export async function startOAuthHarness(opts: { dcrMaxClients?: number; dcrMaxPe
     logger: opts.logger ?? silentLogger,
     massRevocation: { windowMs: 600_000, threshold: opts.massRevocationThreshold ?? 200 },
   });
-  const internal = createInternalApp({ grants, governance, userHeader: 'X-User-Id', adminRole: 'cmaster_admin', logger: opts.logger ?? silentLogger });
+  const internal = createInternalApp({ grants, governance, userHeader: 'X-User-Info', adminRole: 'cmaster_admin', logger: opts.logger ?? silentLogger });
   const internalServer: Server = await new Promise((r) => {
     const srv = internal.listen(0, '127.0.0.1', () => r(srv));
   });

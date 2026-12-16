@@ -13,6 +13,8 @@ import { verifyChain } from '../src/audit/chain.js';
 import { PgOidcStore } from '../src/oauth/pgStore.js';
 import { AlreadyConsumedError } from '../src/oauth/store.js';
 import { createAdapterFactory } from '../src/oauth/adapter.js';
+import { PgPlanStore } from '../src/plans/pgStore.js';
+import type { PlanRecord, RunRecord } from '../src/plans/store.js';
 
 let pool: pg.Pool;
 let stop: () => Promise<void> = async () => {};
@@ -35,6 +37,7 @@ beforeAll(async () => {
   pool = new pg.Pool({ connectionString: url, max: 1 });
   await pool.query(readFileSync(new URL('../migrations/001_audit.sql', import.meta.url), 'utf8'));
   await pool.query(readFileSync(new URL('../migrations/002_oauth.sql', import.meta.url), 'utf8'));
+  await pool.query(readFileSync(new URL('../migrations/003_plans.sql', import.meta.url), 'utf8'));
 }, 60_000);
 
 afterAll(async () => {
@@ -194,5 +197,90 @@ describe('管理查询（PostgreSQL）', () => {
     expect(p2.items.map((i) => i.tool)).toEqual(['t0']);
     expect((await reader.lastUsedByGrants(['rg-1', 'none'])).has('rg-1')).toBe(true);
     expect((await reader.lastUsedByClients(['rc-1'])).get('rc-1')).toBeTruthy();
+  });
+});
+
+describe('计划与运行记录（PostgreSQL）', () => {
+  const snapshot = {
+    capabilityId: 'app-ops.restart-service',
+    capabilityVersion: 3,
+    workflowName: 'app_ops_restart_service',
+    workflowVersion: 1,
+    riskLevel: 'L2' as const,
+    approval: 'in_workflow' as const,
+    outputKeys: ['restarted', 'note'],
+    untrustedOutputKeys: ['note'],
+  };
+  const t0 = 1_765_000_000_123;
+  const plan = (planId: string): PlanRecord => ({
+    ...snapshot,
+    planId,
+    userId: 'u1',
+    buId: 'BU01',
+    structId: 300,
+    clientId: 'c1',
+    grantId: 'g1',
+    params: { appId: 'order-service', env: 'TEST' },
+    planDigest: 'ab'.repeat(32),
+    summary: '重启',
+    createdAt: t0,
+    expiresAt: t0 + 1_800_000,
+  });
+  const run = (planId: string, idempotencyKey: string): RunRecord => ({
+    ...snapshot,
+    userId: 'u1',
+    clientId: 'c1',
+    idempotencyKey,
+    planId,
+    correlationId: `mcp-${planId}-${idempotencyKey}`,
+    state: 'starting',
+    attemptAt: t0 + 5,
+    createdAt: t0 + 5,
+  });
+
+  it('迁移可重复执行；计划读回一致（毫秒时间、组织 ID 类型保留）', async () => {
+    await pool.query(readFileSync(new URL('../migrations/003_plans.sql', import.meta.url), 'utf8'));
+    const store = new PgPlanStore(pool);
+    await store.insertPlan(plan('p1'));
+    expect(await store.findPlan('p1')).toEqual(plan('p1'));
+    expect(await store.findPlan('nope')).toBeUndefined();
+  });
+
+  it('登记运行与消耗计划是原子的：幂等键已用、计划已消耗都不登记', async () => {
+    const store = new PgPlanStore(pool);
+    await store.insertPlan(plan('p2'));
+    expect(await store.claimRun(run('p2', 'k1'))).toBe('claimed');
+    expect((await store.findPlan('p2'))!.consumedAt).toBe(t0 + 5);
+    expect(await store.claimRun(run('p2', 'k1'))).toBe('key_taken');
+    expect(await store.claimRun(run('p2', 'k2'))).toBe('plan_consumed');
+    expect(await store.findRun({ userId: 'u1', clientId: 'c1', idempotencyKey: 'k2' })).toBeUndefined();
+    expect(await store.findRun({ userId: 'u1', clientId: 'c1', idempotencyKey: 'k1' })).toEqual(run('p2', 'k1'));
+  });
+
+  it('接手重试只有一个请求成功；启动后按 workflowId 查得到；放弃只删还没启动的', async () => {
+    const store = new PgPlanStore(pool);
+    await store.insertPlan(plan('p3'));
+    const r = run('p3', 'k3');
+    await store.claimRun(r);
+    expect(await store.retakeRun(r, r.attemptAt, t0 + 20_000)).toBe(true);
+    expect(await store.retakeRun(r, r.attemptAt, t0 + 20_001)).toBe(false);
+    await store.markStarted(r, 'wf-3', t0 + 20_500);
+    expect(await store.findRunByWorkflowId('wf-3')).toMatchObject({ state: 'started', workflowId: 'wf-3', startedAt: t0 + 20_500, attemptAt: t0 + 20_000 });
+    expect(await store.retakeRun(r, t0 + 20_000, t0 + 40_000)).toBe(false);
+    await store.abandonRun(r);
+    expect(await store.findRunByWorkflowId('wf-3')).toBeTruthy();
+
+    await store.insertPlan(plan('p4'));
+    const r4 = run('p4', 'k4');
+    await store.claimRun(r4);
+    await store.abandonRun(r4);
+    expect(await store.findRun(r4)).toBeUndefined();
+    expect((await store.findPlan('p4'))!.consumedAt).toBeDefined();
+  });
+
+  it('purge_expired 清理过期计划', async () => {
+    await pool.query(`INSERT INTO cmaster_mcp.plan (plan_id, user_id, client_id, plan_digest, body, created_at, expires_at) VALUES ('old', 'u', 'c', 'd', '{}', now() - interval '3 days', now() - interval '2 days')`);
+    await pool.query('SELECT cmaster_mcp.purge_expired()');
+    expect(await new PgPlanStore(pool).findPlan('old')).toBeUndefined();
   });
 });

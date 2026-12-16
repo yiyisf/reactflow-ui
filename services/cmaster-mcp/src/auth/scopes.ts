@@ -21,7 +21,6 @@ export const TOOL_SCOPES: Record<string, readonly CmasterScope[]> = {
   search_capabilities: [SCOPE_READ],
   describe_capability: [SCOPE_READ],
   get_run: [SCOPE_READ],
-  explain_workflow: [SCOPE_READ],
   plan_capability_run: [SCOPE_READ, SCOPE_RUN],
   apply_plan: [SCOPE_READ, SCOPE_RUN],
   cancel_run: [SCOPE_READ, SCOPE_RUN],

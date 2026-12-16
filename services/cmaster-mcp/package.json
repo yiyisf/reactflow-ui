@@ -17,6 +17,8 @@
     "@opentelemetry/instrumentation-pg": "0.79.1",
     "@opentelemetry/instrumentation-undici": "0.36.1",
     "@opentelemetry/sdk-node": "0.302.0",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
     "express": "5.3.0",
     "jose": "6.3.1",
     "oidc-provider": "9.16.1",

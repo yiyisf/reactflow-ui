@@ -1,21 +1,22 @@
 # CMASTER MCP 服务
 
-v1.4.0「AI 能力开放」的协议层服务（方案 B）：对外提供远程 MCP 端点 `/mcp`（协议 2025-11-25）与 MCP 授权服务器；权限核心（开放清单、能力目录、计划、调用人写入）在治理服务，经内部接口调用。
+v1.4.0「AI 能力开放」的协议层服务（方案 B）：对外提供远程 MCP 端点 `/mcp`（协议 2025-11-25）与 MCP 授权服务器，并负责计划与执行两步（参数绑定、计划摘要、幂等）。治理服务负责流程规范治理与权限判断：能力检索与说明、开放清单、按 Conductor 原生形式启动 / 查询 / 终止运行并写入调用人（`_cmaster`）。
 
 - 设计：`docs/design/v1.4.0-MCP能力开放与权限管控设计.md`
 - 实施计划与进度：`docs/v1.4.0-server-m1-plan.md`
 - 部署：`docs/deploy.md`；客户端兼容性：`docs/v1.4.0-mcp-compatibility-matrix.md`（仓库根目录的 docs/）
 - 服务端平台接入：`examples/ts-platform-client/`、`examples/python-platform-client/`
-- 治理服务内部接口约定：`src/governance/types.ts`
+- 治理服务接口约定：`src/governance/types.ts`；给治理服务团队的说明：`docs/design/v1.4.0-治理服务配合改造.md`
 
 这是独立的 Node 包，有自己的锁文件，不参与 SDK 的构建与发布。
 
 ## 当前进度
 
-- 批次 1：`/mcp` 与七个工具、访问令牌校验、scope 按需升级（403）、吊销检查、急停、频率限制、治理服务 HTTP 客户端与模拟实现、PG 审计（哈希链）。
+- 批次 1：`/mcp` 与工具、访问令牌校验、scope 按需升级（403）、吊销检查、急停、频率限制、治理服务 HTTP 客户端与模拟实现、PG 审计（哈希链）。
 - 批次 2：授权服务器 `/oauth/*`（oidc-provider：授权码 + PKCE + resource、ES256 JWT 访问令牌 5 分钟、刷新令牌轮换与重放吊销、吊销端点、预注册 / CIMD / 受限 DCR、客户端密钥只存摘要）、登录交接（认证服务一次性交接码）、授权确认页 `/consent/*`。
 - 批次 4：Dockerfile 与部署说明（`docs/deploy.md`）、OpenTelemetry（链路、指标、审计 `trace_id`）、TypeScript 与 Python 参考客户端（`examples/`）、兼容性矩阵（`docs/v1.4.0-mcp-compatibility-matrix.md`）、CI 里的 SBOM 与 Python 客户端测试。
 - 批次 3：内部接口（单独端口）：离职 / 调岗清理 `/internal/grants/revoke-by-user`、我的授权与调用记录、管理员的客户端与授权管理（停用即吊销）；审计磁盘缓冲、链头外送与巡检脚本。
+- 2026-12-15 调整：治理服务没有计划能力，执行与原生 Conductor 形式一致。计划、幂等与运行记录移到本服务（`src/plans/`、`migrations/003_plans.sql`）；治理服务的身份头改为 `X-User-Info`；首批不提供 `explain_workflow`（现为六个工具）。
 
 ## 本地运行
 
@@ -62,8 +63,9 @@ OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智�
 | `CIMD_ALLOWED_HOSTS` | 空（不启用 CIMD） | CIMD 可信域名，逗号分隔 |
 | `OAUTH_DEFAULT_RESOURCE` | `0` | 客户端不带 `resource` 时默认取 `/mcp`（兼容性开关） |
 | `GOVERNANCE_BASE_URL` | 必填 | 治理服务内部地址 |
-| `GOVERNANCE_USER_HEADER` | `X-User-Id` | 现有的用户身份请求头名 |
-| `GOVERNANCE_TIMEOUT_MS` | `10000` | 调用治理服务的超时 |
+| `GOVERNANCE_USER_HEADER` | `X-User-Info` | 用户信息请求头名。值是 JSON：`{loginName, buId, gatewayType, structId}`，与网关为 web、openAPI 请求写入的格式一致 |
+| `GOVERNANCE_GATEWAY_TYPE` | `mcp` | `X-User-Info.gatewayType` 的取值，标识请求来源（现有 `web`、`openAPI`） |
+| `GOVERNANCE_TIMEOUT_MS` | `10000` | 调用治理服务的超时；启动结果不确定时，同一幂等键要等超时再加 5 秒后才会重新尝试启动 |
 | `KILL_SWITCH_INTERVAL_MS` / `KILL_SWITCH_STALE_MS` | `5000` / `30000` | 急停拉取间隔；超过多久没刷新成功就按「状态未知」拒绝写操作 |
 | `AUDIT_DATABASE_URL` | 必填 | 审计库连接串（写入账号只有 INSERT 与读链头所需的 SELECT） |
 | `RATE_USER_READ_PER_MIN` / `RATE_USER_WRITE_PER_MIN` / `RATE_CLIENT_PER_MIN` | `60` / `10` / `600` | 调用频率上限（按实例统计） |
@@ -79,7 +81,7 @@ OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智�
 
 ## 内部接口（端口 8081）
 
-只在内网可达，网关不转发；对外端口上没有 `/internal/*`。初版沿用内网互信：用户身份在请求头（与调用治理服务的身份头相同，默认 `X-User-Id`），第二阶段改为服务请求签名（设计 3.4.5）。返回的字段与 SDK 的 `AgentGrantProvider` 契约一致，宿主经治理服务转发即可。
+只在内网可达，网关不转发；对外端口上没有 `/internal/*`。初版沿用内网互信：用户身份在请求头（与调用治理服务的身份头相同，默认 `X-User-Info`，取其中的 `loginName`），第二阶段改为服务请求签名（设计 3.4.5）。返回的字段与 SDK 的 `AgentGrantProvider` 契约一致，宿主经治理服务转发即可。
 
 | 接口 | 调用方 | 说明 |
 | --- | --- | --- |
@@ -100,6 +102,7 @@ OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智�
 - `migrations/001_audit.sql`：`cmaster_audit.audit_event`（按月分区、default 兜底分区、只追加触发器、账号授权模板）。运维每月执行 `SELECT cmaster_audit.ensure_partitions(3);`。
 - 审计巡检：`AUDIT_READ_DATABASE_URL=… npm run audit:verify -- [--writer cmaster-mcp:pod-1] [--expect cmaster-mcp:pod-1=<seq>:<hash>]`，重算每条哈希链、与 SIEM 里的链头比对、检查 default 兜底分区；有问题时退出码为 1。建议每天跑一次。
 - `migrations/002_oauth.sql`：`cmaster_mcp`（oidc-provider 载荷、客户端停用、用户吊销）。令牌类记录只存 SHA-256 摘要。运维每小时执行 `SELECT cmaster_mcp.purge_expired();`。
+- `migrations/003_plans.sql`：`cmaster_mcp.plan`、`cmaster_mcp.run`（计划 30 分钟有效、执行时消耗；运行记录按（用户、客户端、幂等键）唯一，保留 90 天）。替换 `purge_expired()`，同时清理过期计划与旧运行记录。
 
 ## 测试
 

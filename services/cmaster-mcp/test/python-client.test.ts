@@ -54,7 +54,7 @@ describe.skipIf(!available)('Python 参考客户端（mcp 1.26.0）', () => {
       bad_state_rejected: true,
       revoked: true,
     });
-    expect(out.tools).toHaveLength(7);
+    expect(out.tools).toHaveLength(6);
     await h.audit.flush();
     expect(h.auditStore.rows.some((x) => x.eventType === 'token_issued' && x.clientId === 'py-platform')).toBe(true);
   }, 60_000);

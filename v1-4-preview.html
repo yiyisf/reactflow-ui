@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="dark" data-campaign="nebula">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="CMASTER v1.4.0 预告：AI 能力开放。用 MCP 让智能体按你的权限运行登记过的流程，先计划后执行，调用人写进流程，随时急停。正式版尚未发布，SDK 管理界面已在 npm beta 提供。" />
+  <link rel="icon" type="image/svg+xml" href="./logo.svg" />
+  <title>CMASTER v1.4.0 预告 · AI 能力开放 · 让智能体按你的权限运行流程</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" />
+  <link rel="stylesheet" href="/src/styles/cmaster-tokens.css" />
+  <link rel="stylesheet" href="/design/reference/components.css" />
+  <link rel="stylesheet" href="/src/marketing/campaign.css" />
+  <style>
+    /* STYLE: Bento Launchpad · campaign Nebula（AI；上一版 v1.3.3 用 Glacier）
+       v1.4.0 预告页（beta）：CLAUDE.md 规则 12 的 beta 预告页例外，顶部写明未发布，演示标「模拟」，不写未发布部分的日期与数字
+       structure: design/guidelines/marketing.md「版本宣传页结构」, design/examples/landing-release-v1.3.0.html
+       components: design/reference/components.css; accent = --a / --a-hi / --on (src/marketing/campaign.css) */
+
+    html { scroll-behavior: smooth; }
+    body { font-family: var(--cm-font-sans); }
+    a:not(.cm-btn) { color: var(--a-hi); text-decoration: none; }
+    a:not(.cm-btn):hover { color: var(--cm-text-primary); }
+    .cm-btn--primary { background: var(--a); border-color: var(--a); color: var(--on); }
+    .cm-btn--primary:hover { background: var(--a-hi); border-color: var(--a-hi); color: var(--on); }
+
+    /* one campaign palette: syntax colours stay inside the accent and neutral text */
+    .cm-codeblock .kw, .cm-term__body .k { color: var(--a-hi); }
+    .cm-codeblock .attr { color: var(--cm-text-primary); }
+    .cm-codeblock .str { color: var(--cm-text-secondary); }
+
+    .nav {
+      position: sticky; top: 0; z-index: 10;
+      display: flex; flex-wrap: wrap; align-items: center; gap: var(--cm-space-4);
+      box-sizing: border-box; min-height: 64px; padding: 0 max(var(--cm-space-4), 4vw);
+      background: color-mix(in srgb, var(--cm-surface-0) 80%, transparent);
+      border-bottom: 1px solid var(--cm-border-subtle);
+      backdrop-filter: blur(12px);
+    }
+    .nav__brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; letter-spacing: -0.02em; color: var(--cm-text-primary); }
+    .nav__brand em { font-style: normal; color: var(--a); }
+    .nav__links { display: flex; flex-wrap: wrap; gap: var(--cm-space-4); }
+    .nav__links a:not(.cm-btn) { color: var(--cm-text-secondary); font-size: 13px; }
+    .nav__links a:not(.cm-btn):hover { color: var(--cm-text-primary); }
+    .nav__spacer { flex-grow: 1; }
+
+    .versions { position: relative; }
+    .versions summary {
+      list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      height: 28px; padding: 0 10px; border-radius: var(--cm-radius-md);
+      border: 1px solid var(--cm-border-default); color: var(--cm-text-secondary); font: 500 12px/1 var(--cm-font-mono);
+    }
+    .versions summary::-webkit-details-marker { display: none; }
+    .versions[open] summary .ic { transform: rotate(180deg); }
+    .versions__menu {
+      position: absolute; right: 0; top: 34px; min-width: 200px; padding: 6px;
+      display: flex; flex-direction: column; gap: 2px;
+      background: var(--cm-surface-2); border: 1px solid var(--cm-border-default);
+      border-radius: var(--cm-radius-lg); box-shadow: var(--cm-shadow-dialog);
+    }
+    .versions__menu a:not(.cm-btn) { padding: 8px 10px; border-radius: var(--cm-radius-md); color: var(--cm-text-secondary); font-size: 13px; }
+    .versions__menu a:not(.cm-btn):hover { background: var(--cm-surface-3); color: var(--cm-text-primary); }
+    .versions__menu a[aria-current] { color: var(--a-hi); font-weight: 600; }
+
+    .version-pill {
+      display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px 0 6px;
+      border-radius: var(--cm-radius-pill); background: var(--a-tint); border: 1px solid var(--a-line);
+      font: 500 12px/1 var(--cm-font-mono); color: var(--a-hi);
+    }
+    .version-pill b { height: 18px; padding: 0 8px; border-radius: var(--cm-radius-pill); background: var(--a); color: var(--on); font-weight: 600; line-height: 18px; }
+
+    .hero {
+      max-width: 880px; margin: 0 auto; padding: 56px var(--cm-space-4) 72px;
+      display: flex; flex-direction: column; align-items: center; text-align: center; gap: 22px;
+    }
+    .hero h1 { margin: 0; font: var(--cm-type-display-xl); letter-spacing: var(--cm-tracking-display-xl); text-wrap: balance; }
+    .hero__lead { margin: 0; max-width: 680px; text-wrap: balance; font: var(--cm-type-prose); color: var(--cm-text-secondary); }
+    .row-center { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--cm-space-2); }
+    .cm-chip .ic { color: var(--a-hi); }
+    .cm-grad { background: linear-gradient(90deg, var(--cm-text-primary), var(--a-hi)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .cm-eyebrow { color: var(--a-hi); }
+
+    .main { max-width: 1120px; margin: 0 auto; padding: 0 var(--cm-space-4); display: flex; flex-direction: column; gap: 96px; }
+    .block { display: flex; flex-direction: column; gap: 32px; scroll-margin-top: 80px; }
+    .bento { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--cm-space-4); }
+    .s3 { grid-column: span 3; } .s4 { grid-column: span 4; } .s5 { grid-column: span 5; } .s6 { grid-column: span 6; }
+    .s7 { grid-column: span 7; } .s8 { grid-column: span 8; } .s12 { grid-column: span 12; }
+    .cm-card.is-key { border-color: color-mix(in srgb, var(--a) 70%, transparent); }
+    /* components.css glows are brand orange (--cm-glow-select / --cm-glow-brand); outside Ember they take the campaign accent (CLAUDE.md rule 10) */
+    .cm-card.is-key { box-shadow: 0 0 0 3px color-mix(in srgb, var(--a) 25%, transparent), var(--cm-shadow-card); }
+    .cm-btn--cta { box-shadow: 0 0 0 1px var(--a), 0 8px 28px color-mix(in srgb, var(--a) 35%, transparent); }
+    .cm-card__label { background: var(--a-tint); color: var(--a-hi); }
+    .cm-stat::before { background: linear-gradient(90deg, transparent, var(--a), transparent); }
+    .cm-term__tabs span.is-on { border-color: var(--a); }
+    .cm-term__body i { color: var(--a-hi); }
+    .ver { align-self: flex-start; font: 600 13px/1 var(--cm-font-mono); color: var(--a-hi); }
+
+    /* a run result, shown as the IDE shows it */
+    .run { display: flex; flex-direction: column; border: 1px solid var(--cm-border-default); border-radius: var(--cm-radius-lg); background: var(--cm-surface-1); overflow: hidden; }
+    .run__bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cm-space-2); padding: 10px var(--cm-space-4); border-bottom: 1px solid var(--cm-border-subtle); font-size: 12px; color: var(--cm-text-muted); }
+    .run__row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 112px; gap: var(--cm-space-3); align-items: center; padding: 12px var(--cm-space-4); border-bottom: 1px solid var(--cm-border-subtle); }
+    .run__row:last-child { border-bottom: 0; }
+    .run__name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .run__name b { font: 600 13px/18px var(--cm-font-mono); overflow: hidden; text-overflow: ellipsis; }
+    .run__name span { font-size: 12px; line-height: 18px; color: var(--cm-text-muted); }
+    .source { justify-self: start; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: var(--cm-radius-sm); font: 500 11px/1 var(--cm-font-mono); color: var(--cm-text-secondary); border: 1px solid var(--cm-border-default); }
+    .run__row .cm-badge { justify-self: start; }
+    .run__note { grid-column: 1 / -1; margin-top: -4px; font-size: 12px; line-height: 18px; color: var(--cm-text-muted); }
+    .cm-badge--terminated { --fg: var(--cm-status-failed); --bg: var(--cm-failed-tint); }
+
+    .notice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--cm-radius-md); background: var(--cm-warning-tint); color: var(--cm-text-primary); font-size: 13px; line-height: 22px; }
+    .notice .ic { color: var(--cm-status-warning); margin-top: 3px; }
+
+    .code-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .changes { counter-reset: n; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
+    .changes li { display: grid; grid-template-columns: 22px 1fr; gap: 10px; font-size: 13px; line-height: 22px; color: var(--cm-text-secondary); }
+    .changes li::before { counter-increment: n; content: counter(n); width: 22px; height: 22px; border-radius: 999px; display: grid; place-items: center; background: var(--cm-surface-3); color: var(--cm-text-primary); font: 600 11px/1 var(--cm-font-mono); }
+    .changes b { color: var(--cm-text-primary); font-weight: 600; }
+
+    .cta { align-items: center; text-align: center; padding: 56px var(--cm-space-6); background: var(--cm-surface-2); }
+    .cta h2 { margin: 0; font-size: 40px; line-height: 48px; font-weight: 700; letter-spacing: -0.01em; }
+    .cta p { max-width: 560px; }
+
+    .footer { margin-top: 96px; border-top: 1px solid var(--cm-border-default); background: var(--cm-surface-0); padding: 28px var(--cm-space-4); display: flex; flex-wrap: wrap; gap: 12px 20px; justify-content: center; font-size: 13px; color: var(--cm-text-muted); }
+    .footer a:not(.cm-btn) { color: var(--cm-text-secondary); }
+
+
+
+    /* v1.4.0 预告：预告说明条 */
+    .preview-note { max-width: 1120px; margin: 20px auto 0; padding: 0 var(--cm-space-4); box-sizing: border-box; }
+    .preview-note .cm-callout { --fg: var(--a-hi); --bg: var(--a-tint); border: 1px solid var(--a-line); }
+    .preview-note .cm-callout b { color: var(--cm-text-primary); }
+    .preview-note p { margin: 0; color: var(--cm-text-secondary); font-size: 13px; line-height: 22px; }
+    .sim-tag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: var(--cm-radius-pill); border: 1px dashed var(--a-line); color: var(--a-hi); font: 500 12px/1 var(--cm-font-sans); white-space: nowrap; }
+
+    /* MCP 演示：左边智能体对话，右边 CMASTER 做了什么 */
+    .demo { display: flex; flex-direction: column; border: 1px solid var(--cm-border-default); border-radius: var(--cm-radius-xl); background: var(--cm-surface-1); box-shadow: var(--cm-shadow-card); overflow: hidden; }
+    .demo__bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cm-space-3); padding: 12px var(--cm-space-4); border-bottom: 1px solid var(--cm-border-subtle); }
+    .demo__scenes { display: flex; flex-wrap: wrap; gap: 6px; }
+    .scene { height: 30px; padding: 0 12px; border-radius: var(--cm-radius-md); border: 1px solid var(--cm-border-default); background: transparent; color: var(--cm-text-secondary); font: 500 13px/1 var(--cm-font-sans); cursor: pointer; }
+    .scene:hover { color: var(--cm-text-primary); border-color: var(--cm-border-strong); }
+    .scene[aria-pressed="true"] { color: var(--cm-text-primary); border-color: var(--a); background: var(--a-tint); }
+    .demo button:focus-visible { outline: 2px solid var(--a-hi); outline-offset: 2px; }
+    .demo__ctl { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+    .demo__body { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); min-height: 520px; }
+    .pane { display: flex; flex-direction: column; min-width: 0; }
+    .pane + .pane { border-left: 1px solid var(--cm-border-subtle); background: var(--cm-surface-0); }
+    .pane__head { display: flex; align-items: center; gap: 8px; padding: 10px var(--cm-space-4); border-bottom: 1px solid var(--cm-border-subtle); font-size: 12px; font-weight: 600; color: var(--cm-text-muted); }
+    .pane__head .ic { color: var(--a-hi); }
+    .chat, .trace { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: var(--cm-space-4); }
+    .empty { margin: auto; text-align: center; font-size: 13px; line-height: 22px; color: var(--cm-text-muted); max-width: 320px; }
+    .msg { display: flex; gap: 10px; align-items: flex-start; animation: rise .3s ease-out both; }
+    .msg__who { flex: none; width: 28px; height: 28px; border-radius: 999px; display: grid; place-items: center; background: var(--cm-surface-3); color: var(--cm-text-secondary); }
+    .msg--agent .msg__who { background: var(--a-tint); color: var(--a-hi); }
+    .msg__body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 22px; color: var(--cm-text-primary); }
+    .msg--user .msg__body { flex: none; max-width: 85%; }
+    .msg--user .msg__body > p { margin: 0; padding: 8px 12px; border-radius: var(--cm-radius-lg); background: var(--cm-surface-3); }
+    .msg--agent .msg__body > p { margin: 0; }
+    .call { border: 1px solid var(--cm-border-default); border-radius: var(--cm-radius-md); background: var(--cm-surface-2); overflow: hidden; }
+    .call__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--cm-border-subtle); font: 600 12px/20px var(--cm-font-mono); color: var(--a-hi); }
+    .call__head small { color: var(--cm-text-muted); font: 500 12px/20px var(--cm-font-sans); }
+    .call__head .cm-badge { margin-left: auto; }
+    .call pre { margin: 0; padding: 8px 10px; font: 12px/20px var(--cm-font-mono); color: var(--cm-text-secondary); white-space: pre-wrap; word-break: break-all; }
+    .call pre b { color: var(--cm-text-primary); font-weight: 600; }
+    .plan { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--a-line); border-radius: var(--cm-radius-lg); background: var(--cm-surface-2); }
+    .plan__title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; }
+    .plan dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; line-height: 20px; }
+    .plan dt { color: var(--cm-text-muted); }
+    .plan dd { margin: 0; color: var(--cm-text-primary); min-width: 0; overflow-wrap: anywhere; }
+    .plan__note { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; line-height: 20px; color: var(--cm-text-secondary); }
+    .plan__note .ic { flex: none; margin-top: 3px; color: var(--cm-text-muted); }
+    .plan__act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--cm-text-muted); }
+    .err { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: var(--cm-radius-md); background: var(--cm-failed-tint); font-size: 13px; line-height: 20px; }
+    .err b { color: var(--cm-text-primary); font-weight: 600; }
+    .err span { color: var(--cm-text-secondary); }
+    .step { display: grid; grid-template-columns: 24px 1fr; gap: 10px; animation: rise .3s ease-out both; }
+    .step__dot { width: 24px; height: 24px; border-radius: 999px; display: grid; place-items: center; background: var(--cm-surface-3); color: var(--cm-text-secondary); }
+    .step--ok .step__dot { background: var(--cm-success-tint); color: var(--cm-status-success); }
+    .step--deny .step__dot { background: var(--cm-failed-tint); color: var(--cm-status-failed); }
+    .step--run .step__dot { background: var(--cm-data-tint); color: var(--cm-status-running); }
+    .step b { display: block; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--cm-text-primary); }
+    .step div > span { display: block; font-size: 12px; line-height: 20px; color: var(--cm-text-secondary); }
+    .step i { display: inline-block; margin-right: 6px; font: normal 600 11px/1 var(--cm-font-mono); color: var(--cm-text-muted); }
+    .spin-ic { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    @media (prefers-reduced-motion: reduce) { .msg, .step { animation: none; } .spin-ic { animation: none; } }
+    .demo__foot { padding: 10px var(--cm-space-4); border-top: 1px solid var(--cm-border-subtle); font-size: 12px; line-height: 20px; color: var(--cm-text-muted); }
+
+    /* 授权确认页（示意） */
+    .consent { display: flex; flex-direction: column; gap: 12px; padding: 20px; border-radius: var(--cm-radius-lg); border: 1px solid var(--cm-border-default); background: var(--cm-surface-0); }
+    .consent__who { display: flex; align-items: center; gap: 10px; font-size: 15px; line-height: 22px; }
+    .consent__who .ic { flex: none; color: var(--a-hi); }
+    .consent__acct { font-size: 12px; color: var(--cm-text-muted); }
+    .scope { display: grid; grid-template-columns: 18px 1fr; gap: 10px; padding: 10px 12px; border-radius: var(--cm-radius-md); border: 1px solid var(--cm-border-subtle); background: var(--cm-surface-2); font-size: 13px; line-height: 20px; }
+    .scope .ic { color: var(--cm-status-success); margin-top: 1px; }
+    .scope b { display: block; color: var(--cm-text-primary); font-weight: 600; }
+    .scope span { color: var(--cm-text-secondary); }
+    .consent__act { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    .comp .cm-code { align-self: flex-start; }
+
+    @media (max-width: 900px) {
+      .demo__body { grid-template-columns: minmax(0, 1fr); }
+      .pane + .pane { border-left: 0; border-top: 1px solid var(--cm-border-subtle); }
+      .demo__ctl { margin-left: 0; }
+    }
+
+    @media (max-width: 900px) {
+      .s3 { grid-column: span 6; }
+      .s4, .s5, .s6, .s7, .s8 { grid-column: span 12; }
+    }
+    @media (max-width: 640px) {
+      .nav__links, .version-pill { display: none; }
+      .hero { padding-top: 56px; }
+      .hero h1 { font-size: 36px; line-height: 44px; }
+      .cm-section h2, .cta h2 { font-size: 28px; line-height: 36px; }
+      .main { gap: 72px; }
+      .bento { gap: var(--cm-space-3); }
+      .cm-card { padding: var(--cm-space-4); }
+      .cm-stat b { font-size: 32px; line-height: 36px; }
+      /* long inline identifiers wrap inside the card instead of running past its edge */
+      .cm-card p .cm-code, .cm-list .cm-code { display: inline; height: auto; white-space: normal; overflow-wrap: anywhere; line-height: 22px; }
+    }
+
+  </style>
+</head>
+<body>
+  <!-- Lucide icons (stroke 1.75 via .ic), referenced with <use> -->
+  <svg width="0" height="0" style="position: absolute;" aria-hidden="true">
+    <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
+    <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M15 8V2"/><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"/><path d="M9 8V2"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-loader-circle" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></symbol>
+    <symbol id="i-step-forward" viewBox="0 0 24 24"><path d="M10.029 4.285A2 2 0 0 0 7 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z"/><path d="M3 4v16"/></symbol>
+    <symbol id="i-circle-pause" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="10" x2="10" y1="15" y2="9"/><line x1="14" x2="14" y1="15" y2="9"/></symbol>
+    <symbol id="i-octagon-x" viewBox="0 0 24 24"><path d="m15 9-6 6"/><path d="M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z"/><path d="m9 9 6 6"/></symbol>
+  </svg>
+
+  <nav class="nav" aria-label="页面导航">
+    <a href="./" class="nav__brand" aria-label="CMASTER 首页">
+      <svg width="24" height="24" viewBox="0 0 100 100" aria-hidden="true"><path d="M75.46 24.54A36 36 0 1 0 75.46 75.46" fill="none" stroke="#ff6a13" stroke-width="10" stroke-linecap="round"/><g stroke="#ff6a13" stroke-width="4" opacity=".7"><line x1="50" y1="50" x2="75.5" y2="24.5"/><line x1="50" y1="50" x2="14" y2="50"/><line x1="50" y1="50" x2="75.5" y2="75.5"/></g><g fill="var(--cm-canvas)" stroke="#ff6a13" stroke-width="6"><circle cx="75.46" cy="24.54" r="7"/><circle cx="14" cy="50" r="7"/><circle cx="75.46" cy="75.46" r="7"/></g><circle cx="50" cy="50" r="11" fill="#ff6a13"/></svg>
+      <span><em>C</em>MASTER</span>
+    </a>
+    <span class="version-pill"><b>v1.4.0</b>预告 · beta</span>
+    <div class="nav__links">
+      <a href="#demo">看演示</a>
+      <a href="#connect">怎么接入</a>
+      <a href="#guard">权限与安全</a>
+      <a href="#admin">管理界面</a>
+      <a href="#next">接下来</a>
+    </div>
+    <span class="nav__spacer"></span>
+    <details class="versions">
+      <summary aria-label="切换版本宣传页，当前 v1.4.0 预告">版本 <svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+      <div class="versions__menu">
+        <a href="./v1-4-preview.html" aria-current="page">v1.4.0 预告（beta）</a>
+        <a href="./">v1.3.3 最新发布</a>
+        <a href="./v1-3-2.html">v1.3.2 补齐与打磨（含 v1.3.1）</a>
+        <a href="./v1-3.html">v1.3.0 自助接入</a>
+        <a href="./v1-2.html">v1.2.0 流程库就绪</a>
+        <a href="./v1-1.html">v1.1.0 业务全融合</a>
+        <a href="./v1-0.html">v1.0.0 首发</a>
+      </div>
+    </details>
+    <a href="./admin.html" class="cm-btn cm-btn--sm cm-btn--primary">打开管理页演示</a>
+  </nav>
+
+  <div class="preview-note">
+    <div class="cm-callout" role="note">
+      <svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>
+      <div>
+        <b>这是 v1.4.0 正式版预告，正式版尚未发布</b>
+        <p>能力登记、开放清单、智能体授权与急停界面已在 npm 的 <span class="cm-code">beta</span> 标签提供；CMASTER MCP 服务随正式版提供，目前还不能连接。页面里的智能体演示使用模拟数据。</p>
+      </div>
+    </div>
+  </div>
+
+  <header class="hero">
+    <span class="cm-eyebrow">CMASTER WORKFLOW IDE · 1.4.0 PREVIEW</span>
+    <h1>AI 能力开放<br /><span class="cm-grad">让智能体按你的权限运行流程</span></h1>
+    <p class="hero__lead">在自己的 AI 工具里直接使用 CMASTER：智能体通过标准 MCP 找到登记过的能力，先出计划、你确认后再执行；调用人如实写进流程，由流程按场景检查权限，每次调用都留痕，随时可以急停。</p>
+    <div class="row-center">
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-plug"/></svg>标准 MCP，不另造协议</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-list-checks"/></svg>只开放登记过的能力</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-hand"/></svg>先计划，确认后执行</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-user"/></svg>调用人写进流程</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-octagon-x"/></svg>随时急停</span>
+    </div>
+    <div class="cm-term" style="margin-top: 6px;">
+      <div class="cm-term__tabs"><span class="is-on">npm · beta</span></div>
+      <div class="cm-term__body"><i>$</i><code id="install-cmd"><span class="k">npm install</span> @yiyi_zhang/reactflow-ui@beta reactflow react react-dom</code><button type="button" class="cm-btn cm-btn--sm" id="copy-install"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg><span>复制命令</span></button></div>
+    </div>
+    <div class="row-center" style="gap: 12px; margin-top: 4px;">
+      <a href="#demo" class="cm-btn cm-btn--lg cm-btn--primary cm-btn--cta"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>看智能体演示</a>
+      <a href="./admin.html" class="cm-btn cm-btn--lg"><svg class="ic" aria-hidden="true"><use href="#i-shield-check"/></svg>打开管理页演示</a>
+      <a href="https://github.com/yiyisf/reactflow-ui/blob/master/docs/integration-guide.md" target="_blank" rel="noreferrer" class="cm-btn cm-btn--lg cm-btn--ghost">阅读接入指南</a>
+    </div>
+    <span class="cm-cap">npm <span class="cm-mono">latest</span> 仍是 v1.3.3 · beta 适合先接好能力登记与管理界面</span>
+  </header>
+
+  <main class="main">
+    <div class="bento" aria-label="v1.4.0 预告概览">
+      <div class="cm-stat s3"><b>6<small>个</small></b><strong>MCP 工具</strong><span>检索、说明、计划、执行、查看、取消</span></div>
+      <div class="cm-stat s3"><b>2<small>步</small></b><strong>先计划后执行</strong><span>你确认之后才会运行</span></div>
+      <div class="cm-stat s3"><b>3<small>类</small></b><strong>调用方</strong><span>本地工具、智能体平台、团队数字人</span></div>
+      <div class="cm-stat s3"><b>4<small>种</small></b><strong>急停粒度</strong><span>全局、客户端、用户、能力</span></div>
+    </div>
+
+    <section id="demo" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">MCP DEMO</span>
+        <h2>智能体这样<span class="cm-grad">用 CMASTER</span></h2>
+        <p>选一个场景，点「播放演示」。左边是智能体客户端里的对话与工具调用，右边是每一步 CMASTER 做了什么。</p>
+      </div>
+      <div class="demo" id="mcp-demo">
+        <div class="demo__bar">
+          <div class="demo__scenes" role="group" aria-label="演示场景">
+            <button type="button" class="scene" data-scene="run" aria-pressed="true">重启服务</button>
+            <button type="button" class="scene" data-scene="deny" aria-pressed="false">能力没有开放</button>
+            <button type="button" class="scene" data-scene="typo" aria-pressed="false">参数写错</button>
+          </div>
+          <span class="sim-tag"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-sparkles"/></svg>模拟数据</span>
+          <div class="demo__ctl">
+            <button type="button" class="cm-btn cm-btn--sm cm-btn--primary" id="demo-play"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-play"/></svg><span>播放演示</span></button>
+            <button type="button" class="cm-btn cm-btn--sm" id="demo-step"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-step-forward"/></svg><span>下一步</span></button>
+            <button type="button" class="cm-btn cm-btn--sm cm-btn--ghost" id="demo-reset"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-rotate-ccw"/></svg><span>重新开始</span></button>
+          </div>
+        </div>
+        <div class="demo__body">
+          <div class="pane">
+            <div class="pane__head"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bot"/></svg>智能体客户端</div>
+            <div class="chat" id="demo-chat" aria-live="polite"></div>
+          </div>
+          <div class="pane">
+            <div class="pane__head"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-server"/></svg>CMASTER 做了什么</div>
+            <div class="trace" id="demo-trace" aria-live="polite"></div>
+          </div>
+        </div>
+        <div class="demo__foot">演示里的用户、能力、运行 ID 与结果都是示例，不连接任何服务。</div>
+      </div>
+    </section>
+
+    <section id="connect" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">CONNECT</span>
+        <h2>授权一次，<span class="cm-grad">按你的身份调用</span></h2>
+        <p>登录复用公司现有的认证服务，授权在 CMASTER 里单独管理，与 OpenAPI 的认证互不通用。授权随时可以撤销。</p>
+      </div>
+      <div class="bento">
+        <div class="cm-card is-key s7">
+          <span class="cm-card__label">授权确认页（示意）</span>
+          <div class="consent">
+            <div class="consent__who"><svg class="ic" aria-hidden="true"><use href="#i-bot"/></svg><span><b>本地智能体工具</b> 请求访问你的 CMASTER</span></div>
+            <span class="consent__acct">当前账号：张三（示例）</span>
+            <div class="scope"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><div><b>查看可用能力</b><span>检索与查看开放给你的能力，查看你发起的运行 <span class="cm-code">cmaster.capability.read</span></span></div></div>
+            <div class="scope"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><div><b>运行能力</b><span>生成计划、执行与取消，每次执行前都会先出计划 <span class="cm-code">cmaster.run</span></span></div></div>
+            <div class="consent__act" aria-hidden="true">
+              <span class="cm-btn cm-btn--primary">同意授权</span>
+              <span class="cm-btn">拒绝</span>
+            </div>
+          </div>
+        </div>
+        <div class="cm-card s5">
+          <span class="cm-card__label">三类调用方</span>
+          <h3>本地工具、平台、数字人都能接</h3>
+          <ul class="cm-list">
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><b>本地智能体工具</b>：自动发现授权地址，在浏览器里登录并确认</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><b>智能体平台</b>：预注册客户端，提供 TypeScript 与 Python 参考客户端</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><b>团队数字人</b>：负责人授权一次，以负责人的身份运行；平台自报的请求人只记录，不作为判断依据</span></li>
+          </ul>
+        </div>
+        <div class="cm-codeblock s12" style="box-shadow: var(--cm-shadow-card);">
+          <div class="cm-codeblock__bar">在智能体客户端里添加 CMASTER（示意，地址随正式版提供）</div>
+<pre>{
+  <span class="attr">"mcpServers"</span>: {
+    <span class="attr">"cmaster"</span>: { <span class="attr">"url"</span>: <span class="str">"https://[占位：CMASTER MCP 地址]/mcp"</span> }
+  }
+}</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="guard" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">PERMISSIONS</span>
+        <h2>智能体能做的，<span class="cm-grad">不超过你本人</span></h2>
+        <p>能用哪些流程，沿用 CMASTER 按组织开放流程的权限；能不能对某个应用做某个操作，由流程按场景检查。CMASTER 保证流程拿到的调用人是真的。</p>
+      </div>
+      <div class="bento">
+        <div class="cm-codeblock s6" style="box-shadow: var(--cm-shadow-card);">
+          <div class="cm-codeblock__bar">流程收到的调用人 _cmaster（示例）</div>
+<pre>{
+  <span class="attr">"_cmaster"</span>: {
+    <span class="attr">"v"</span>: <span class="kw">1</span>,
+    <span class="attr">"caller"</span>: { <span class="attr">"userId"</span>: <span class="str">"zhangsan"</span>, <span class="attr">"userName"</span>: <span class="str">"张三"</span> },
+    <span class="attr">"via"</span>: { <span class="attr">"channel"</span>: <span class="str">"mcp"</span> }
+  }
+}
+<span class="cmt">// 由 CMASTER 在启动运行时写入；智能体传入的同名字段直接拒绝</span></pre>
+        </div>
+        <div class="cm-card s6">
+          <span class="cm-card__label">开放清单</span>
+          <h3>只开放登记过的能力</h3>
+          <p>智能体不能运行任意编排。已发布的流程登记为能力后，由 CMASTER 管理员在开放清单里决定是否经 MCP 开放、允许哪些客户端、是否允许团队数字人，修改下一次调用即生效。</p>
+          <ul class="cm-list">
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>检索结果只含开放给你的能力，看不到的不提示是否存在</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>参数按流程的入参定义严格检查，写错的字段直接拒绝</span></li>
+          </ul>
+        </div>
+        <div class="cm-card s4">
+          <span class="cm-card__label">先计划后执行</span>
+          <h3>你确认了才运行</h3>
+          <p>计划写明要做什么，30 分钟内有效；执行带幂等键，网络重试也不会重复运行。变更类流程自带的前置审批照常生效，智能体不能审批。</p>
+        </div>
+        <div class="cm-card s4">
+          <span class="cm-card__label">急停</span>
+          <h3>出问题，一键停</h3>
+          <p>管理员可以按全局、客户端、用户、能力四种粒度急停；停用客户端或用户时，相关授权立即吊销。</p>
+        </div>
+        <div class="cm-card s4">
+          <span class="cm-card__label">留痕</span>
+          <h3>每次调用都有记录</h3>
+          <p>授权、计划、执行与管理操作写入只追加的审计，记录串成哈希链，可以巡检是否被改过。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="admin" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">NOW IN BETA</span>
+        <h2>管理界面，<span class="cm-grad">beta 里已经能用</span></h2>
+        <p>下面四个界面在 npm <span class="cm-code">beta</span> 标签里提供，宿主接上治理服务即可。管理页演示运行在模拟治理服务上，可以直接操作。</p>
+      </div>
+      <div class="bento">
+        <div class="cm-card s6 comp">
+          <span class="cm-card__label">流程维护者</span>
+          <h3>登记为 AI 能力</h3>
+          <p>在 IDE 工具栏里把已发布的流程登记为能力：查看风险级别与依据、开放条件，填写给模型看的说明、输出披露与副作用。</p>
+          <span class="cm-code">CapabilityExposurePanel</span>
+        </div>
+        <div class="cm-card s6 comp">
+          <span class="cm-card__label">CMASTER 管理员</span>
+          <h3>开放清单</h3>
+          <p>决定哪些能力经 MCP 开放、允许的客户端类型、是否允许团队数字人、风险级别（只能调高）与调用频率；每次修改写明原因并留下记录。</p>
+          <span class="cm-code">CapabilityOpenListManager</span>
+        </div>
+        <div class="cm-card s6 comp">
+          <span class="cm-card__label">每个用户</span>
+          <h3>智能体授权</h3>
+          <p>看到自己授权过哪些智能体客户端、授权范围、最近一次使用与调用记录，随时撤销。</p>
+          <span class="cm-code">AgentGrantManager</span>
+        </div>
+        <div class="cm-card s6 comp">
+          <span class="cm-card__label">CMASTER 管理员</span>
+          <h3>MCP 急停</h3>
+          <p>按四种粒度急停与解除；全局急停可以保留只读查询。</p>
+          <span class="cm-code">McpKillSwitchPanel</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="next" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">WHAT'S NEXT</span>
+        <h2>接下来</h2>
+        <p>v1.4.0 的 SDK 界面先以 beta 发布，服务端上线后发正式版。</p>
+      </div>
+      <div class="bento">
+        <div class="cm-card s4"><span class="ver">v1.4.0</span><h3>AI 能力开放 · 正式版</h3><p>CMASTER MCP 服务上线，治理服务与认证服务完成配合，本页的演示变成真实可用。</p><span class="cm-cap">服务端联调中，目标时间待排期确认 · 规划中</span></div>
+        <div class="cm-card s4"><span class="ver">v1.5.0</span><h3>放心上线</h3><p>发布审核流、影子运行与一键回滚、AI 产出体检报告、默认可靠性模板。</p><span class="cm-cap">目标时间待定 · 规划中</span></div>
+        <div class="cm-card s4"><span class="ver">v1.6.0</span><h3>持续好用</h3><p>Schema 助手、模板中心接入组织模板源、新手引导与「解释这个流程」。</p><span class="cm-cap">目标时间待定 · 规划中</span></div>
+      </div>
+    </section>
+
+    <section class="cm-card is-key cta">
+      <span class="cm-eyebrow">TRY THE BETA</span>
+      <h2>先把能力<span class="cm-grad">登记好</span></h2>
+      <p>装上 beta，在管理页演示里试试开放清单与急停；正式版上线后，登记好、开放了的能力就能被智能体使用。</p>
+      <div class="row-center" style="gap: 12px; margin-top: 8px;">
+        <a href="./admin.html" class="cm-btn cm-btn--lg cm-btn--primary cm-btn--cta"><svg class="ic" aria-hidden="true"><use href="#i-shield-check"/></svg>打开管理页演示</a>
+        <a href="https://github.com/yiyisf/reactflow-ui/blob/master/docs/integration-guide.md" target="_blank" rel="noreferrer" class="cm-btn cm-btn--lg"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg>阅读接入指南</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <a href="./">v1.3.3 最新发布</a>
+    <a href="./v1-3-2.html">v1.3.2 历史页</a>
+    <a href="./v1-3.html">v1.3.0 历史页</a>
+    <a href="./app">在线演练场</a>
+    <a href="https://github.com/yiyisf/reactflow-ui/blob/master/CHANGELOG.md" target="_blank" rel="noreferrer">变更记录</a>
+    <a href="https://github.com/yiyisf/reactflow-ui" target="_blank" rel="noreferrer">GitHub</a>
+    <a href="https://www.npmjs.com/package/@yiyi_zhang/reactflow-ui?activeTab=versions" target="_blank" rel="noreferrer">npm</a>
+    <span>© 2026 CMASTER · @yiyi_zhang/reactflow-ui</span>
+  </footer>
+
+  <script>
+    // 复制安装命令；浏览器拒绝时说明原因并给出替代办法
+    (function () {
+      var btn = document.getElementById('copy-install');
+      var label = btn.querySelector('span');
+      var cmd = document.getElementById('install-cmd').textContent.trim();
+      btn.addEventListener('click', function () {
+        var done = function (text) { label.textContent = text; setTimeout(function () { label.textContent = '复制命令'; }, 2400); };
+        if (!navigator.clipboard) { done('浏览器不允许复制，请手动选中命令'); return; }
+        navigator.clipboard.writeText(cmd).then(function () { done('已复制'); }, function () { done('复制失败，请手动选中命令'); });
+      });
+    })();
+
+    // MCP 演示（模拟数据）：按帧追加对话与 CMASTER 侧的检查；计划生成后停下，等用户确认
+    (function () {
+      var chat = document.getElementById('demo-chat');
+      var trace = document.getElementById('demo-trace');
+      var playBtn = document.getElementById('demo-play');
+      var stepBtn = document.getElementById('demo-step');
+      var resetBtn = document.getElementById('demo-reset');
+      var sceneBtns = Array.prototype.slice.call(document.querySelectorAll('.scene'));
+
+      var ic = function (id, cls) { return '<svg class="ic ic-sm' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + id + '"/></svg>'; };
+      var BADGE = {
+        ok: '<span class="cm-badge cm-badge--success">' + ic('check') + '成功</span>',
+        deny: '<span class="cm-badge cm-badge--failed">' + ic('x') + '已拒绝</span>',
+        running: '<span class="cm-badge cm-badge--running">' + ic('loader-circle', 'spin-ic') + '运行中</span>'
+      };
+      var user = function (text) { return '<div class="msg msg--user"><span class="msg__who">' + ic('user') + '</span><div class="msg__body"><p>' + text + '</p></div></div>'; };
+      var agent = function (html) { return '<div class="msg msg--agent"><span class="msg__who">' + ic('bot') + '</span><div class="msg__body">' + html + '</div></div>'; };
+      var call = function (tool, note, args, status, result) {
+        return '<div class="call"><div class="call__head">' + tool + ' <small>' + note + '</small>' + BADGE[status] + '</div><pre>' + args + (result ? '\n' + result : '') + '</pre></div>';
+      };
+      var step = function (kind, who, title, detail) {
+        var icon = kind === 'ok' ? ic('check') : kind === 'deny' ? ic('x') : ic('loader-circle', 'spin-ic');
+        return '<div class="step step--' + kind + '"><span class="step__dot">' + icon + '</span><div><b><i>' + who + '</i>' + title + '</b><span>' + detail + '</span></div></div>';
+      };
+      var plan = function (withConfirm) {
+        return '<div class="plan"><div class="plan__title">' + ic('list-checks') + '计划：重启应用服务实例<span class="cm-chip">风险 L2</span></div>' +
+          '<dl><dt>能力</dt><dd><span class="cm-mono">app-ops.restart-service</span> v3</dd><dt>参数</dt><dd>appId=order-service，env=TEST</dd><dt>有效期</dt><dd>30 分钟内执行，过期需要重新生成</dd></dl>' +
+          '<div class="plan__note">' + ic('info') + '<span>流程内有变更前置审批：运行会停在审批步骤，由有权限的人在审批系统中处理，智能体不能审批。</span></div>' +
+          (withConfirm
+            ? '<div class="plan__act"><button type="button" class="cm-btn cm-btn--sm cm-btn--primary" data-confirm>' + ic('play') + '确认执行</button><span>智能体在等你确认</span></div>'
+            : '<div class="plan__act"><span>接下来和「重启服务」场景一样：你确认后才会执行。</span></div>') +
+          '</div>';
+      };
+      var tokenOk = step('ok', 'MCP 服务', '校验访问令牌', '调用人 张三，客户端 本地智能体工具，范围：查看可用能力、运行能力');
+
+      var SCENES = {
+        run: [
+          { chat: [user('把 TEST 环境的 order-service 重启一下。')] },
+          {
+            chat: [agent(call('search_capabilities', '检索可用能力', '{ "query": "重启" }', 'ok', '<b>找到 1 项：app-ops.restart-service</b> · 重启应用服务实例 · L2'))],
+            trace: [tokenOk, step('ok', '治理服务', '按开放清单过滤', '只返回开放给张三、允许这类客户端使用的能力')]
+          },
+          {
+            chat: [agent(call('describe_capability', '查看能力说明', '{ "capabilityId": "app-ops.restart-service" }', 'ok', '入参：<b>appId</b>（必填）、<b>env</b>（必填，TEST / PROD）'))],
+            trace: [step('ok', '治理服务', '返回能力说明', '入参定义取自流程的 inputSchema，由流程维护者在页面上维护')]
+          },
+          {
+            chat: [agent(call('plan_capability_run', '生成计划，不执行', '{ "capabilityId": "app-ops.restart-service",\n  "params": { "appId": "order-service", "env": "TEST" } }', 'ok', '') + plan(true) + '<p>计划如上，确认后我再执行。</p>')],
+            trace: [
+              step('ok', 'MCP 服务', '严格检查参数', '只允许声明过的参数，取值符合入参定义'),
+              step('ok', 'MCP 服务', '生成计划', '绑定参数与调用人，30 分钟有效；没有启动任何运行')
+            ],
+            wait: true
+          },
+          { chat: [user('确认执行。')] },
+          {
+            chat: [agent(call('apply_plan', '执行计划', '{ "planId": "plan_8f2c…", "planDigest": "9b1e…",\n  "idempotencyKey": "7d4a…" }', 'running', '已启动运行 <b>wf-3c91…</b>'))],
+            trace: [
+              step('ok', 'MCP 服务', '核对计划与幂等键', '计划属于张三、没过期、内容没被改动；同一幂等键重试不会重复运行'),
+              step('ok', '治理服务', '按张三的权限再判断一次', '开放清单、急停与配额'),
+              step('ok', '治理服务', '写入调用人', '_cmaster.caller = 张三，_cmaster.via.channel = mcp'),
+              step('run', 'Conductor', '启动运行', '与原生 Conductor 启动方式一致')
+            ]
+          },
+          {
+            chat: [agent(call('get_run', '查看运行', '{ "runId": "wf-3c91…" }', 'running', '流程正在检查调用人的权限，之后进入变更前置审批'))],
+            trace: [step('run', '流程', '按场景检查张三的权限', '读取 _cmaster.caller，判断张三能否重启 order-service')]
+          },
+          {
+            chat: [agent(call('get_run', '查看运行', '{ "runId": "wf-3c91…" }', 'ok', '<b>restarted</b>: 2\n<b>changeTicket</b>: CHG-[示例]') + '<p>已完成：order-service 在 TEST 重启了 2 个实例。</p>')],
+            trace: [step('ok', 'MCP 服务', '按披露规则返回输出', '只返回登记为可返回的字段；每次调用都写入审计')],
+            settle: true
+          }
+        ],
+        deny: [
+          { chat: [user('把 PROD 的 order-service 扩容到 10 个实例。')] },
+          {
+            chat: [agent(call('search_capabilities', '检索可用能力', '{ "query": "扩容" }', 'ok', '没有找到可用的能力'))],
+            trace: [tokenOk, step('ok', '治理服务', '按开放清单过滤', '扩容能力没有开放给张三：不出现在结果里，也不提示它是否存在')]
+          },
+          {
+            chat: [agent(call('plan_capability_run', '生成计划，不执行', '{ "capabilityId": "app-ops.scale-out",\n  "params": { "appId": "order-service", "env": "PROD", "replicas": 10 } }', 'deny', '') +
+              '<div class="err"><b>能力 app-ops.scale-out 没有开放给你，或者不存在。</b><span>下一步：用 search_capabilities 查看你可以使用的能力；需要开通时联系能力负责人。</span></div>')],
+            trace: [step('deny', '治理服务', '开放清单判断：没有开放', '拒绝原因不透露能力是否存在'), step('ok', 'MCP 服务', '没有执行任何变更', '拒绝同样写入审计')]
+          },
+          { chat: [agent('<p>这项操作没有开放给你，我没有执行任何变更。需要开通时，请联系能力负责人。</p>')] }
+        ],
+        typo: [
+          { chat: [user('TEST 环境的 order-service 重启一下。')] },
+          {
+            chat: [agent(call('plan_capability_run', '生成计划，不执行', '{ "capabilityId": "app-ops.restart-service",\n  "params": { "appId": "order-service", "<b>evn</b>": "TEST" } }', 'deny', '') +
+              '<div class="err"><b>参数不符合能力的输入定义：不允许的字段 evn；缺少 env</b><span>下一步：按 describe_capability 返回的 inputSchema 修改参数后重新生成计划。</span></div>')],
+            trace: [tokenOk, step('deny', 'MCP 服务', '严格检查参数：拒绝', '写错的字段不会被忽略后改用默认环境')]
+          },
+          {
+            chat: [agent('<p>参数名写错了，我改正后重新生成计划。</p>' + call('plan_capability_run', '生成计划，不执行', '{ "capabilityId": "app-ops.restart-service",\n  "params": { "appId": "order-service", "env": "TEST" } }', 'ok', '') + plan(false))],
+            trace: [step('ok', 'MCP 服务', '严格检查参数', '通过'), step('ok', 'MCP 服务', '生成计划', '绑定参数与调用人，30 分钟有效；没有启动任何运行')]
+          }
+        ]
+      };
+
+      var scene = 'run';
+      var pos = 0;
+      var timer = null;
+      var waiting = false;
+      var EMPTY_CHAT = '<p class="empty">点「播放演示」，看智能体怎么检索能力、生成计划，并在你确认后执行。</p>';
+      var EMPTY_TRACE = '<p class="empty">每一步 CMASTER 做的检查会出现在这里。</p>';
+
+      function setPlay(label, icon) { playBtn.innerHTML = ic(icon) + '<span>' + label + '</span>'; }
+      function stop() { if (timer) { clearInterval(timer); timer = null; } }
+      function finished() { return pos >= SCENES[scene].length; }
+      function refresh() {
+        stepBtn.disabled = finished();
+        if (finished()) setPlay('重新播放', 'rotate-ccw');
+        else if (timer) setPlay('暂停', 'circle-pause');
+        else setPlay(pos === 0 ? '播放演示' : '继续播放', 'play');
+      }
+      function append(box, items) {
+        if (!items || !items.length) return;
+        var empty = box.querySelector('.empty');
+        if (empty) empty.remove();
+        items.forEach(function (html) { box.insertAdjacentHTML('beforeend', html); });
+      }
+      function next() {
+        if (finished()) { stop(); refresh(); return; }
+        var frame = SCENES[scene][pos++];
+        // 上一帧的「确认执行」按钮用过就失效
+        Array.prototype.forEach.call(chat.querySelectorAll('[data-confirm]'), function (b) { b.disabled = true; });
+        if (frame.settle) {
+          // 运行结束：右侧还在转的步骤改为成功
+          Array.prototype.forEach.call(trace.querySelectorAll('.step--run'), function (el) {
+            el.className = 'step step--ok';
+            el.querySelector('.step__dot').innerHTML = ic('check');
+          });
+        }
+        append(chat, frame.chat);
+        append(trace, frame.trace);
+        waiting = !!frame.wait;
+        if (waiting || finished()) stop();
+        refresh();
+      }
+      function reset() {
+        stop();
+        pos = 0;
+        waiting = false;
+        chat.innerHTML = EMPTY_CHAT;
+        trace.innerHTML = EMPTY_TRACE;
+        refresh();
+      }
+      function play() {
+        if (finished()) reset();
+        if (waiting) return;
+        next();
+        if (!waiting && !finished()) timer = setInterval(next, 1400);
+        refresh();
+      }
+
+      playBtn.addEventListener('click', function () {
+        if (timer) { stop(); refresh(); return; }
+        if (waiting) { waiting = false; }
+        play();
+      });
+      stepBtn.addEventListener('click', function () { stop(); waiting = false; next(); });
+      resetBtn.addEventListener('click', reset);
+      chat.addEventListener('click', function (e) {
+        var b = e.target.closest && e.target.closest('[data-confirm]');
+        if (!b || b.disabled) return;
+        waiting = false;
+        play();
+      });
+      sceneBtns.forEach(function (b) {
+        b.addEventListener('click', function () {
+          scene = b.getAttribute('data-scene');
+          sceneBtns.forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+          reset();
+        });
+      });
+      reset();
+    })();
+  </script>
+</body>
+</html>

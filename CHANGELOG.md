@@ -4,6 +4,22 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 
 ---
 
+## [1.4.0-beta.2] - 2026-12-16
+
+> 主题：v1.4.0 正式版预告页。**npm 包里的组件与 API 与 1.4.0-beta.1 相同**，升级不需要改代码。发布在 npm 的 `beta` 标签，`latest` 仍为 1.3.3。
+
+### Added · 演示站
+- **v1.4.0 预告页 `v1-4-preview.html`**（活动主题色 Nebula）：介绍 AI 能力开放，含可交互的 MCP 演示（重启服务、能力没有开放、参数写错三个场景：检索 → 说明 → 生成计划 → 确认后执行 → 查看运行，右侧同步显示 CMASTER 每一步的检查）。页面顶部写明正式版尚未发布，演示标「模拟数据」、不连接任何服务；已在 beta 提供的管理界面链接到管理页演示。
+- 首页的版本菜单新增「v1.4.0 预告（beta）」。
+
+### Changed · 规则
+- `CLAUDE.md` 规则 12 与 `design/guidelines/marketing.md` 新增 beta 预告页例外及其条件；`src/styles/releasePages.test.ts` 检查预告页写明未发布、演示标模拟数据、未发布部分不写日期。
+
+### 服务端进展（不在 npm 包内）
+- CMASTER MCP 服务（`services/cmaster-mcp`）：计划与幂等移入 MCP 服务，治理服务改为 Conductor 原生运行接口与 `X-User-Info`；治理服务与认证服务配合改造说明同步更新（#112）。
+
+---
+
 ## [1.4.0-beta.1] - 2026-12-13
 
 > 主题：补齐 beta.0 发布前检查时发现、设计里有而界面没做的三项：能力的副作用与回滚、急停、管理员查看授权明细；另加能力开放的埋点。发布在 npm 的 `beta` 标签。实施计划与编号见 `docs/v1.4.0-beta.1-release-plan.md`，宿主接法见 `docs/integration-guide.md` 4.8。

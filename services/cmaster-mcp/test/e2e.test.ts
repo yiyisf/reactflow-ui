@@ -247,6 +247,26 @@ describe('计划绑定与幂等（设计 7.1，在 MCP 服务内实现）', () =
     expect(open.isError).toBeFalsy();
   });
 
+  it('流程还没有入参定义（历史流程）：不生成计划，说明怎么补；补充后（版本不变）立即可用', async () => {
+    const cap = h.governance.capabilities.get('app-ops.restart-service')!;
+    const original = cap.inputSchema;
+    cap.inputSchema = undefined as unknown as Record<string, unknown>;
+    const client = await h.connect(await signToken(h.keys));
+    const res = await client.callTool({ name: 'plan_capability_run', arguments: { capabilityId: 'app-ops.restart-service', params: { appId: 'order-service', env: 'TEST' } } });
+    expect(structured(res).error).toMatchObject({ code: 'unavailable', message: expect.stringContaining('还没有定义入参'), nextStep: expect.stringContaining('流程设置的「入参」') });
+    cap.inputSchema = { type: 'object' };
+    expect(structured(await client.callTool({ name: 'plan_capability_run', arguments: { capabilityId: 'app-ops.restart-service', params: { appId: 'order-service' } } })).error.message).toContain('还没有定义入参');
+
+    // 维护者在页面上补充入参，版本号不变
+    cap.inputSchema = original;
+    const ok = await client.callTool({ name: 'plan_capability_run', arguments: { capabilityId: 'app-ops.restart-service', params: { appId: 'order-service', env: 'TEST' } } });
+    expect(ok.isError).toBeFalsy();
+    // 再在页面上收紧取值范围：下一次计划按新的定义校验
+    cap.inputSchema = { ...original, properties: { ...(original.properties as object), env: { type: 'string', enum: ['TEST'] } } };
+    const tightened = await client.callTool({ name: 'plan_capability_run', arguments: { capabilityId: 'app-ops.restart-service', params: { appId: 'order-service', env: 'PROD' } } });
+    expect(structured(tightened).error.code).toBe('invalid_params');
+  });
+
   it('计划超过 30 分钟失效；已执行的计划换幂等键再执行被拒；同一幂等键用于另一个计划被拒', async () => {
     const client = await h.connect(await signToken(h.keys));
     h.now.ms = Date.now();

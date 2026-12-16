@@ -125,6 +125,14 @@ export class PlanService {
     if (Object.hasOwn(input.params, '_cmaster')) {
       throw new ToolError('invalid_params', '参数里不能有 _cmaster：这是 CMASTER 写入调用人的保留字段。', '去掉 _cmaster 后重新生成计划。');
     }
+    if (!hasInputSchema(cap.inputSchema)) {
+      // 历史流程很多还没有入参定义：没有它就无法校验参数，不生成计划
+      throw new ToolError(
+        'unavailable',
+        `能力 ${cap.capabilityId} 的流程还没有定义入参（inputSchema），暂时不能经 MCP 运行。`,
+        '请流程维护者在流程设置的「入参」里补充参数的类型与取值范围，保存后即可使用。没有执行任何变更。',
+      );
+    }
     const problems = this.validate(cap, input.params);
     if (problems.length) {
       throw new ToolError('invalid_params', `参数不符合能力的输入定义：${problems.join('；')}`, '按 describe_capability 返回的 inputSchema 修改参数后重新生成计划。');
@@ -323,6 +331,13 @@ export class PlanService {
       return `${where} ${e.message ?? '不符合要求'}`;
     });
   }
+}
+
+/** 有可用的入参定义：JSON Schema 对象，声明了 properties（参数可以为空对象，表示不接受参数） */
+export function hasInputSchema(schema: unknown): schema is Record<string, unknown> {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return false;
+  const props = (schema as { properties?: unknown }).properties;
+  return !!props && typeof props === 'object' && !Array.isArray(props);
 }
 
 /**

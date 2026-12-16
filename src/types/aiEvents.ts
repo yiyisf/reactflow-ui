@@ -27,6 +27,10 @@ export type AiEventType =
     | 'repair:dismissed'
     | 'tool:called'
     | 'undo:applied'
+    | 'memory:compacted'
+    | 'memory:fact_saved'
+    | 'session:created'
+    | 'session:switched'
     /** AI request failed (network/HTTP/provider error). The user only ever sees a humanized
      *  message — the raw diagnostic text is only available here, via `rawMessage`. */
     | 'ai:error';

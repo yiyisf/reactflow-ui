@@ -1,8 +1,8 @@
 /**
  * AI Store — state management for AI workflow assistant
  *
- * Manages: conversation history, proposed workflow (for review),
- * AI configuration, and usage metrics.
+ * Manages: conversation history, layered session memory (rolling summary + pinned facts),
+ * multi-session metadata, proposed workflow (for review), AI configuration, and usage metrics.
  *
  * Exposed as both a factory (`createAiStore`, for per-`<AiWorkflowIDE>`-instance
  * isolation via IdeStoresContext — see store/ideStoresContext.tsx) and a default
@@ -16,7 +16,15 @@ import type { WorkflowDef } from '../types/conductor';
 import type { DiffSummary } from '../services/ai/toolExecutor';
 import type { SynthesisPhase, VerificationSummary } from '../services/ai/workflowSynthesizer';
 import type { WorkflowLevel } from '../types/workflowLibrary';
-import { appendSessionNote, type SessionNote } from '../services/ai/conversationMemory';
+import type { Intent } from '../services/ai/intentClassifier';
+import {
+    appendSessionNote,
+    type AppendNoteOptions,
+    type MessageDeliveryStatus,
+    type RollingSummaryState,
+    type SessionNote,
+    type ToolCallTrace,
+} from '../services/ai/conversationMemory';
 import useWorkflowStore from './workflowStore';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -33,7 +41,33 @@ export interface AiChatMessage {
     modelContent?: string;
     /** 只给模型看的补充：本轮展示给用户的卡片内容（澄清问题、计划、推荐、修复诊断） */
     memo?: string;
+    /** 多步工具调用之间的中间过程分析（界面默认折叠展示，模型历史中精简携带） */
+    stepNotes?: string[];
+    /** 本轮调用的工具与简短结果摘要（供后续轮次知晓上一轮检索或校验了什么） */
+    toolTrace?: ToolCallTrace[];
+    /** 消息投递状态：失败或中止的消息不污染后续发给模型的对话历史 */
+    status?: MessageDeliveryStatus;
     timestamp: number;
+}
+
+export interface QueuedUserInput {
+    id: string;
+    text: string;
+    modelText?: string;
+    createdAt: number;
+}
+
+export interface SessionHydratePayload {
+    sessionId: string;
+    title: string;
+    revision?: number;
+    messages: AiChatMessage[];
+    pendingProposal: ProposedChange | null;
+    durableCheckpoint?: DurableSessionCheckpoint | null;
+    sessionNotes?: SessionNote[] | null;
+    rollingSummary?: RollingSummaryState | null;
+    undoStack?: WorkflowDef[];
+    lastPromptTokens?: number;
 }
 
 export interface ProposedChange {
@@ -143,6 +177,14 @@ export interface PendingRecommendation {
 
 interface AiState {
     config: AiConfig;
+    /** 当前会话标识与标题 */
+    activeSessionId: string;
+    activeSessionTitle: string;
+    sessionRevision: number;
+    /** 会话持久化写入失败时的错误说明（如容量超限或后端异常），不再静默吞掉 */
+    sessionSaveError: string | null;
+    /** 另一个浏览器标签页正在对同一会话生成回复时置为 true（防并发冲突覆盖） */
+    remoteLockedByTab: boolean;
     messages: AiChatMessage[];
     isStreaming: boolean;
     streamingText: string;
@@ -168,6 +210,8 @@ interface AiState {
      * picks this up via useEffect and calls runner.send(), then clears it.
      */
     pendingAutoSend: string | null;
+    /** 生成进行中用户继续输入并排队的后续消息队列，当前轮结束后自动依次发送 */
+    queuedInputs: QueuedUserInput[];
     /** Current in-flight step label (e.g. "正在搜索工作流库…"), set by AgentRunner */
     toolStatus: string;
     /** Last message that failed to send, offered back via a retry button (the text the user saw) */
@@ -194,8 +238,18 @@ interface AiState {
      * 避免可续跑的断点被静默丢弃。
      */
     pendingSend: { text: string; modelText?: string } | null;
-    /** 会话记忆：已确定的决策（应用 / 拒绝方案、澄清答复等），历史压缩时不丢，每轮注入系统提示词 */
+    /** L3 会话记忆：已确定的事实与约定（remember 工具 / 应用拒绝方案 / 用户固定），历史压缩时不丢 */
     sessionNotes: SessionNote[];
+    /** L2 后台 LLM 增量滚动摘要快照 */
+    rollingSummary: RollingSummaryState | null;
+    /** 后台是否正在整理/压缩早期对话 */
+    isCompacting: boolean;
+    /** 上一轮有效意图（用于追问继承上下文粒度） */
+    lastIntent: Intent | undefined;
+    /** 最近一轮发给模型的上下文 token 计数（provider 实测值或本地估算值） */
+    lastPromptTokens: number;
+    /** 基于 provider 返回的 promptTokens 动态校准的估算倍率 */
+    tokenCalibrationRatio: number;
 }
 
 export interface TimelineEntry {
@@ -206,14 +260,34 @@ export interface TimelineEntry {
 
 interface AiActions {
     setConfig: (config: Partial<AiConfig>) => void;
+    setActiveSessionMeta: (meta: { id?: string; title?: string; revision?: number }) => void;
+    setSessionSaveError: (error: string | null) => void;
+    setRemoteLockedByTab: (locked: boolean) => void;
     addMessage: (msg: Omit<AiChatMessage, 'id' | 'timestamp'>) => string;
     updateMessage: (id: string, content: string) => void;
+    updateMessageStatus: (id: string, status: MessageDeliveryStatus) => void;
     /** A23：把本轮的警告记录追加到消息上（去重，断点续跑时累加） */
     appendMessageNotices: (id: string, notices: string[]) => void;
     /** 设置只给模型看的卡片摘要 */
     setMessageMemo: (id: string, memo: string) => void;
-    /** 追加一条会话记忆（去重，最多保留 MAX_SESSION_NOTES 条） */
-    addSessionNote: (text: string) => void;
+    /** 保存单轮多步工具调用之间的中间过程文字 */
+    setMessageStepNotes: (id: string, stepNotes: string[]) => void;
+    /** 保存单轮工具调用痕迹摘要 */
+    setMessageToolTrace: (id: string, toolTrace: ToolCallTrace[]) => void;
+    /** 从指定消息处截断（用于编辑某条消息后重发或重新生成助手回复），返回被截断的首条消息 */
+    truncateMessagesFrom: (id: string) => AiChatMessage | null;
+    /** 追加或按键更新一条会话记忆（去重，最多保留 MAX_SESSION_NOTES 条） */
+    addSessionNote: (text: string, options?: AppendNoteOptions) => void;
+    updateSessionNote: (id: string, text: string) => void;
+    removeSessionNote: (id: string) => void;
+    setRollingSummary: (summary: RollingSummaryState | null) => void;
+    setIsCompacting: (isCompacting: boolean) => void;
+    setLastIntent: (intent: Intent | undefined) => void;
+    updateContextStats: (stats: { lastPromptTokens?: number; tokenCalibrationRatio?: number }) => void;
+    enqueueInput: (text: string, modelText?: string) => string;
+    shiftQueuedInput: () => QueuedUserInput | null;
+    removeQueuedInput: (id: string) => void;
+    clearQueuedInputs: () => void;
     setStreaming: (isStreaming: boolean) => void;
     setStreamingText: (text: string) => void;
     appendStreamingText: (delta: string) => void;
@@ -251,7 +325,10 @@ interface AiActions {
         pendingProposal: ProposedChange | null,
         durableCheckpoint?: DurableSessionCheckpoint | null,
         sessionNotes?: SessionNote[] | null,
+        rollingSummary?: RollingSummaryState | null,
     ) => void;
+    /** 完整切换到另一个会话快照 */
+    hydrateSession: (payload: SessionHydratePayload) => void;
     setToolStatus: (status: string) => void;
     /** 设置重试内容；modelText 是发给模型的文本（与展示文本不同时传） */
     setRetryInput: (input: string | null, modelText?: string | null) => void;
@@ -267,12 +344,16 @@ export type AiStore = AiState & AiActions;
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const WELCOME_MESSAGE: AiChatMessage = {
+export const WELCOME_MESSAGE: AiChatMessage = {
     id: 'welcome',
     role: 'assistant',
     content: '你好！我是 AI 工作流助手。\n\n我可以帮你：\n- **从零创建**工作流（描述业务场景即可）\n- **添加 / 修改 / 删除**任务节点\n- **重构拓扑**（如串行改并行）\n- **诊断问题**和优化建议\n\n直接告诉我你想做什么吧！',
     timestamp: Date.now(),
 };
+
+function generateInitialSessionId(): string {
+    return `conv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
 
 // ─── Store factory ────────────────────────────────────────────────────────────
 
@@ -285,6 +366,11 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
                 // openai:    https://api.openai.com/v1 / gpt-4o
                 // anthropic: https://api.anthropic.com / claude-sonnet-4-6
             },
+            activeSessionId: generateInitialSessionId(),
+            activeSessionTitle: '新会话',
+            sessionRevision: 0,
+            sessionSaveError: null,
+            remoteLockedByTab: false,
             messages: [WELCOME_MESSAGE],
             isStreaming: false,
             streamingText: '',
@@ -297,6 +383,7 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
             pendingClarification: null,
             pendingRecommendation: null,
             pendingAutoSend: null,
+            queuedInputs: [],
             toolStatus: '',
             retryInput: null,
             retryModelText: null,
@@ -306,6 +393,11 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
             durableCheckpoint: null,
             pendingSend: null,
             sessionNotes: [],
+            rollingSummary: null,
+            isCompacting: false,
+            lastIntent: undefined,
+            lastPromptTokens: 0,
+            tokenCalibrationRatio: 1,
             metrics: {
                 totalProposals: 0,
                 acceptedProposals: 0,
@@ -318,15 +410,28 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
                 config: { ...s.config, ...partial },
             })),
 
+            setActiveSessionMeta: (meta) => set(s => ({
+                activeSessionId: meta.id ?? s.activeSessionId,
+                activeSessionTitle: meta.title ?? s.activeSessionTitle,
+                sessionRevision: meta.revision ?? s.sessionRevision,
+            })),
+
+            setSessionSaveError: (error) => set({ sessionSaveError: error }),
+            setRemoteLockedByTab: (locked) => set({ remoteLockedByTab: locked }),
+
             addMessage: (msg) => {
                 const id = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-                const message: AiChatMessage = { ...msg, id, timestamp: Date.now() };
+                const message: AiChatMessage = { status: 'ok', ...msg, id, timestamp: Date.now() };
                 set(s => ({ messages: [...s.messages, message] }));
                 return id;
             },
 
             updateMessage: (id, content) => set(s => ({
                 messages: s.messages.map(m => m.id === id ? { ...m, content } : m),
+            })),
+
+            updateMessageStatus: (id, status) => set(s => ({
+                messages: s.messages.map(m => m.id === id ? { ...m, status } : m),
             })),
 
             appendMessageNotices: (id, notices) => {
@@ -345,7 +450,84 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
                 messages: s.messages.map(m => m.id === id ? { ...m, memo } : m),
             })),
 
-            addSessionNote: (text) => set(s => ({ sessionNotes: appendSessionNote(s.sessionNotes, text) })),
+            setMessageStepNotes: (id, stepNotes) => {
+                if (stepNotes.length === 0) return;
+                set(s => ({
+                    messages: s.messages.map(m => m.id === id ? { ...m, stepNotes } : m),
+                }));
+            },
+
+            setMessageToolTrace: (id, toolTrace) => {
+                if (toolTrace.length === 0) return;
+                set(s => ({
+                    messages: s.messages.map(m => m.id === id ? { ...m, toolTrace } : m),
+                }));
+            },
+
+            truncateMessagesFrom: (id) => {
+                const cur = get().messages;
+                const idx = cur.findIndex(m => m.id === id);
+                if (idx < 0) return null;
+                const target = cur[idx];
+                const remaining = cur.slice(0, idx);
+                const keptIds = new Set(remaining.map(m => m.id));
+                const s = get();
+                set({
+                    messages: remaining.length > 0 ? remaining : [WELCOME_MESSAGE],
+                    pendingProposal: s.pendingProposal && keptIds.has(s.pendingProposal.messageId) ? s.pendingProposal : null,
+                    pendingPlan: s.pendingPlan && keptIds.has(s.pendingPlan.messageId) ? s.pendingPlan : null,
+                    pendingRepair: s.pendingRepair && keptIds.has(s.pendingRepair.messageId) ? s.pendingRepair : null,
+                    pendingClarification: s.pendingClarification && keptIds.has(s.pendingClarification.messageId) ? s.pendingClarification : null,
+                    pendingRecommendation: s.pendingRecommendation && keptIds.has(s.pendingRecommendation.messageId) ? s.pendingRecommendation : null,
+                    rollingSummary: s.rollingSummary && keptIds.has(s.rollingSummary.boundaryMessageId) ? s.rollingSummary : null,
+                    durableCheckpoint: null,
+                    pendingSend: null,
+                    retryInput: null,
+                    retryModelText: null,
+                });
+                return target;
+            },
+
+            addSessionNote: (text, options) => set(s => ({ sessionNotes: appendSessionNote(s.sessionNotes, text, options) })),
+
+            updateSessionNote: (id, text) => {
+                const trimmed = text.trim();
+                if (!trimmed) return;
+                set(s => ({
+                    sessionNotes: s.sessionNotes.map(n => n.id === id ? { ...n, text: trimmed, at: Date.now() } : n),
+                }));
+            },
+
+            removeSessionNote: (id) => set(s => ({
+                sessionNotes: s.sessionNotes.filter(n => n.id !== id),
+            })),
+
+            setRollingSummary: (summary) => set({ rollingSummary: summary }),
+            setIsCompacting: (isCompacting) => set({ isCompacting }),
+            setLastIntent: (intent) => set({ lastIntent: intent }),
+            updateContextStats: (stats) => set(s => ({
+                lastPromptTokens: stats.lastPromptTokens ?? s.lastPromptTokens,
+                tokenCalibrationRatio: stats.tokenCalibrationRatio ?? s.tokenCalibrationRatio,
+            })),
+
+            enqueueInput: (text, modelText) => {
+                const id = `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                set(s => ({
+                    queuedInputs: [...s.queuedInputs, { id, text, ...(modelText ? { modelText } : {}), createdAt: Date.now() }],
+                }));
+                return id;
+            },
+            shiftQueuedInput: () => {
+                const q = get().queuedInputs;
+                if (q.length === 0) return null;
+                const [first, ...rest] = q;
+                set({ queuedInputs: rest });
+                return first;
+            },
+            removeQueuedInput: (id) => set(s => ({
+                queuedInputs: s.queuedInputs.filter(item => item.id !== id),
+            })),
+            clearQueuedInputs: () => set({ queuedInputs: [] }),
 
             setStreaming: (isStreaming) => set({ isStreaming }),
             setStreamingText: (text) => set({ streamingText: text }),
@@ -362,6 +544,7 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
                 pendingClarification: null,
                 pendingRecommendation: null,
                 pendingAutoSend: null,
+                queuedInputs: [],
                 toolStatus: '',
                 retryInput: null,
                 retryModelText: null,
@@ -371,6 +554,10 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
                 durableCheckpoint: null,
                 pendingSend: null,
                 sessionNotes: [],
+                rollingSummary: null,
+                isCompacting: false,
+                lastIntent: undefined,
+                lastPromptTokens: 0,
             }),
 
             setChatPanelOpen: (open) => set({ chatPanelOpen: open }),
@@ -414,6 +601,7 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
                     totalPromptTokens: s.metrics.totalPromptTokens + (usage.promptTokens ?? 0),
                     totalCompletionTokens: s.metrics.totalCompletionTokens + (usage.completionTokens ?? 0),
                 },
+                ...(usage.promptTokens && usage.promptTokens > 0 ? { lastPromptTokens: usage.promptTokens } : {}),
             })),
 
             setFollowUpChips: (chips) => set({ followUpChips: chips }),
@@ -478,8 +666,9 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
             clearCheckpoint: () => set({ durableCheckpoint: null, synthesisPhase: 'idle', workingDraft: null, pendingSend: null }),
             setPendingSend: (pending) => set({ pendingSend: pending }),
 
-            hydrateFromDraft: (messages, pendingProposal, durableCheckpoint, sessionNotes) => set({
+            hydrateFromDraft: (messages, pendingProposal, durableCheckpoint, sessionNotes, rollingSummary) => set({
                 sessionNotes: Array.isArray(sessionNotes) ? sessionNotes : [],
+                rollingSummary: rollingSummary ?? null,
                 messages: messages.length > 0 ? messages : [WELCOME_MESSAGE],
                 pendingProposal,
                 // A checkpoint saved mid-run ("running") was interrupted by the reload — nothing is
@@ -489,6 +678,38 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
                     : null,
                 synthesisPhase: durableCheckpoint?.phase ?? 'idle',
                 workingDraft: durableCheckpoint?.workingDraft ?? null,
+            }),
+
+            hydrateSession: (payload) => set({
+                activeSessionId: payload.sessionId,
+                activeSessionTitle: payload.title || '新会话',
+                sessionRevision: payload.revision ?? 0,
+                messages: payload.messages && payload.messages.length > 0 ? payload.messages : [WELCOME_MESSAGE],
+                pendingProposal: payload.pendingProposal ?? null,
+                durableCheckpoint: payload.durableCheckpoint
+                    ? (payload.durableCheckpoint.status === 'running' ? { ...payload.durableCheckpoint, status: 'paused' } : payload.durableCheckpoint)
+                    : null,
+                synthesisPhase: payload.durableCheckpoint?.phase ?? 'idle',
+                workingDraft: payload.durableCheckpoint?.workingDraft ?? null,
+                sessionNotes: Array.isArray(payload.sessionNotes) ? payload.sessionNotes : [],
+                rollingSummary: payload.rollingSummary ?? null,
+                undoStack: Array.isArray(payload.undoStack) ? payload.undoStack : [],
+                lastPromptTokens: payload.lastPromptTokens ?? 0,
+                isStreaming: false,
+                streamingText: '',
+                toolStatus: '',
+                timelineEntries: [],
+                pendingPlan: null,
+                pendingRepair: null,
+                pendingClarification: null,
+                pendingRecommendation: null,
+                followUpChips: null,
+                pendingSend: null,
+                queuedInputs: [],
+                retryInput: null,
+                retryModelText: null,
+                isCompacting: false,
+                lastIntent: undefined,
             }),
         });
 

@@ -478,4 +478,51 @@ export const TOOL_DEFINITIONS: ToolDef[] = [
             },
         },
     },
+    {
+        type: 'function',
+        function: {
+            name: 'remember_session_fact',
+            description: '将用户在对话中明确的长期约束、命名约定、数值阈值、业务规则或技术选型持久化记录到「会话记忆」（L3 固定事实）。被记录的事实不会随多轮长对话压缩而丢失，每轮都会保留。当用户提出团队规范、前缀要求、超时/金额规则或纠正之前的决定时主动调用；相同 key 的新记录会覆盖旧记录。',
+            parameters: {
+                type: 'object',
+                properties: {
+                    fact: {
+                        type: 'string',
+                        description: '需要持久记住的简明事实或约定（一句完整清晰的话，例如「任务引用名统一加 ord_ 前缀」「超过 48 小时未审批自动驳回」）',
+                    },
+                    key: {
+                        type: 'string',
+                        description: '可选唯一标识键（英文下划线，如 naming_prefix、approval_timeout）。用户后续修改同一项规则时传相同 key 即可覆盖旧值',
+                    },
+                    category: {
+                        type: 'string',
+                        enum: ['constraint', 'preference', 'decision', 'fact'],
+                        description: '分类：constraint=硬性业务/技术约束，preference=命名或风格偏好，decision=已确认的方案决策，fact=接口/服务等客观事实',
+                    },
+                },
+                required: ['fact'],
+            },
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'search_conversation',
+            description: '在本次会话的完整原始对话记录（L4）中按关键词搜索原文片段（只读）。当早期对话已被折叠为摘要、而你需要核对用户早先提到的某个具体参数名、接口路径、阈值细节或原话时调用。',
+            parameters: {
+                type: 'object',
+                properties: {
+                    query: {
+                        type: 'string',
+                        description: '检索关键词（多个词用空格分隔，例如 "通知 接口" 或 "超时 审批"；留空则浏览最早几轮原文）',
+                    },
+                    limit: {
+                        type: 'number',
+                        description: '最多返回条数（默认 5，最大 10）',
+                    },
+                },
+                required: ['query'],
+            },
+        },
+    },
 ];

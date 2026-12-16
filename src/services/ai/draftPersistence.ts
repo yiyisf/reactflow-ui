@@ -10,7 +10,7 @@
 
 import type { WorkflowDef } from '../../types/conductor';
 import type { AiChatMessage, ProposedChange, DurableSessionCheckpoint } from '../../store/aiStore';
-import type { SessionNote } from './conversationMemory';
+import type { RollingSummaryState, SessionNote } from './conversationMemory';
 
 export interface IdeDraft {
     workflowDef: WorkflowDef | null;
@@ -19,6 +19,8 @@ export interface IdeDraft {
     durableCheckpoint?: DurableSessionCheckpoint | null;
     /** 会话记忆（旧版本草稿没有这个字段） */
     sessionNotes?: SessionNote[];
+    /** 后台滚动摘要快照（旧版本草稿没有这个字段） */
+    rollingSummary?: RollingSummaryState | null;
     savedAt: number;
 }
 

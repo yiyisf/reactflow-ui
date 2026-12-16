@@ -29,15 +29,26 @@ import { buildSystemPrompt } from './systemPrompt';
 import type { WorkflowSnapshot } from './contextEngine';
 import { verifyWorkflowSemantics, type SynthesisPhase, type VerificationSummary } from './workflowSynthesizer';
 import { humanizeAiError, type AiTransportMode } from './errorMessages';
-import { buildModelHistory, compactToolResults, formatSessionMemory, DEFAULT_HISTORY_TOKEN_BUDGET } from './conversationMemory';
+import { classifyIntent } from './intentClassifier';
+import {
+    buildCompactionPrompt,
+    buildModelHistory,
+    compactToolResults,
+    estimateTokens,
+    formatSessionMemory,
+    formatTranscriptSearchResults,
+    resolveMemoryBudgets,
+    type MemoryBudgetConfig,
+    type ToolCallTrace,
+} from './conversationMemory';
 import type { WorkflowDef } from '../../types/conductor';
 import type { WorkflowLevel, WorkflowLibraryItem } from '../../types/workflowLibrary';
 import type { AiEvent } from '../../types/aiEvents';
 import type { UseBoundStore, StoreApi } from 'zustand';
 
-// Run-mode tools: read-only + repair proposer (no workflow-modifying tools)
+// Run-mode tools: read-only + memory/transcript + repair proposer (no workflow-modifying tools)
 const RUN_MODE_TOOL_DEFINITIONS = TOOL_DEFINITIONS.filter(t =>
-    ['get_workflow_state', 'validate_workflow', 'search_workflow_library', 'propose_repair'].includes(t.function.name)
+    ['get_workflow_state', 'validate_workflow', 'search_workflow_library', 'propose_repair', 'remember_session_fact', 'search_conversation'].includes(t.function.name)
 );
 
 /** 编辑模式不提供 propose_repair（修复动作只对运行中的实例有意义） */
@@ -59,6 +70,8 @@ const TOOL_STATUS_LABELS: Record<string, string> = {
     patch_workflow: '正在应用变更…',
     propose_plan: '正在生成执行计划…',
     load_library_workflow: '正在加载流程库中的工作流…',
+    remember_session_fact: '正在记录会话记忆…',
+    search_conversation: '正在检索历史对话原文…',
 };
 
 /** Past-tense labels for AgentTimeline entries once a read-only tool call completes. */
@@ -66,6 +79,8 @@ const TOOL_DONE_LABELS: Record<string, string> = {
     get_workflow_state: '已读取工作流状态',
     search_workflow_library: '已搜索工作流库',
     validate_workflow: '已校验工作流',
+    remember_session_fact: '已记录会话记忆',
+    search_conversation: '已检索历史对话原文',
 };
 
 export interface AgentRunnerOptions {
@@ -80,8 +95,10 @@ export interface AgentRunnerOptions {
     promptCatalogLimit?: number;
     /** 任务 Schema 注入系统提示词的条数上限（缺省不限制） */
     promptSchemaLimit?: number;
-    /** 发给模型的对话历史预算（估算 token，缺省 12000）；超出部分折叠成摘要 */
+    /** 发给模型的对话历史预算（估算 token）；超出部分折叠成摘要（兼容旧字段，优先于 memory.historyRatio） */
     historyTokenBudget?: number;
+    /** 分层记忆与后台自动压缩配置 */
+    memory?: MemoryBudgetConfig;
 }
 
 export interface AgentRunnerStores {
@@ -151,6 +168,7 @@ function snapshotWorkflow(): WorkflowSnapshot {
 
 export class AgentRunner {
     private controller: AbortController | null = null;
+    private compactController: AbortController | null = null;
     /** reset() 之后，仍在收尾的旧会话不能再写断点 / 消息（否则"清空对话"后断点卡片又回来了） */
     private generation = 0;
 
@@ -163,11 +181,13 @@ export class AgentRunner {
         this.controller?.abort();
     }
 
-    /** 中止当前会话并丢弃它的收尾写入（断点、消息、流式状态）。用于"清空对话"。 */
+    /** 中止当前会话并丢弃它的收尾写入（断点、消息、流式状态）。用于"清空对话"或切换会话。 */
     reset(): void {
         this.generation++;
         this.controller?.abort();
         this.controller = null;
+        this.compactController?.abort();
+        this.compactController = null;
     }
 
     private transportMode(): AiTransportMode {
@@ -192,25 +212,160 @@ export class AgentRunner {
         return (name: string) => catalog.latest(name)?.version;
     }
 
-    private buildHistory(userInput: string, priorMessages: AiStore['messages']): Message[] {
-        const { systemPrompt, systemPromptExtra, promptCatalogLimit, promptSchemaLimit, historyTokenBudget } = this.getOptions();
+    private effectiveMemoryConfig(): MemoryBudgetConfig {
+        const { historyTokenBudget, memory } = this.getOptions();
+        return {
+            ...memory,
+            ...(historyTokenBudget !== undefined ? { historyTokenBudget } : {}),
+        };
+    }
+
+    private buildFreshSystemPrompt(userInput: string, earlierDigest: string | null, systemPromptBudget: number): string {
+        const { systemPrompt, systemPromptExtra, promptCatalogLimit, promptSchemaLimit } = this.getOptions();
         const viewMode = useWorkflowStore.getState().viewMode;
         const aiState = this.stores.aiStore.getState();
         const pendingProposalDef = aiState.pendingProposal?.proposedDef;
-        // 按 token 预算组装历史：装不下的早期对话折叠成摘要，已确定的决策作为会话记忆每轮注入
-        const prior = buildModelHistory(priorMessages, historyTokenBudget ?? DEFAULT_HISTORY_TOKEN_BUDGET);
-        const sessionMemory = formatSessionMemory(aiState.sessionNotes, prior.earlierDigest) ?? undefined;
-        const systemContent = buildSystemPrompt(
+        const sessionMemory = formatSessionMemory(aiState.sessionNotes, earlierDigest) ?? undefined;
+        return buildSystemPrompt(
             userInput,
             snapshotWorkflow(),
             this.stores.libraryStore.getState().items,
-            { systemPrompt, systemPromptExtra, viewMode, pendingProposalDef, promptCatalogLimit, promptSchemaLimit, sessionMemory },
+            {
+                systemPrompt,
+                systemPromptExtra,
+                viewMode,
+                pendingProposalDef,
+                promptCatalogLimit,
+                promptSchemaLimit,
+                sessionMemory,
+                previousIntent: aiState.lastIntent,
+                maxPromptTokens: systemPromptBudget,
+            },
         );
+    }
+
+    private buildHistory(userInput: string, priorMessages: AiStore['messages']): Message[] {
+        const aiState = this.stores.aiStore.getState();
+        const budgets = resolveMemoryBudgets(this.effectiveMemoryConfig(), aiState.config.model);
+        const scale = aiState.tokenCalibrationRatio;
+        // 按自适应 token 预算组装历史：装不下的早期对话结合滚动摘要 + 确定性事实提取，已确定的事实每轮注入
+        const prior = buildModelHistory(priorMessages, budgets.historyBudget, {
+            rollingSummary: aiState.rollingSummary,
+            calibrationRatio: scale,
+        });
+        const systemContent = this.buildFreshSystemPrompt(userInput, prior.earlierDigest, budgets.systemPromptBudget);
+        const intent = classifyIntent(userInput, aiState.lastIntent);
+        if (intent !== 'VAGUE') {
+            aiState.setLastIntent(intent);
+        }
+        const estimatedTotal =
+            estimateTokens(systemContent, scale) +
+            prior.keptHistoryTokens +
+            estimateTokens(userInput, scale);
+        aiState.updateContextStats({ lastPromptTokens: estimatedTotal });
+
         return [
             { role: 'system', content: systemContent },
             ...prior.messages,
             { role: 'user', content: userInput },
         ];
+    }
+
+    /**
+     * L2 增量压缩：把已被挤出 L1 最近窗口、或达到压缩阈值的早期消息交给模型生成高密度结构化摘要。
+     * - `force=true`（用户点击「整理记忆」或输入 `/compact`）：保留最近 4 条消息原文，其余早期消息合并进摘要；
+     * - `force=false`（后台自动触发）：当符合条件的总历史超出 `compactTriggerTokens` 且存在尚未归档的溢出消息时触发。
+     * 校验返回的摘要包含结构化小节（`#### `）后才落库；失败或被新对话打断时静默降级为确定性摘要。
+     */
+    async compactHistory(options?: { force?: boolean }): Promise<boolean> {
+        const ai = this.stores.aiStore;
+        const state = ai.getState();
+        if (state.isStreaming || state.isCompacting) return false;
+        const config = state.config;
+        if (!config.apiKey && !config.transport) return false;
+
+        const memCfg = this.effectiveMemoryConfig();
+        const budgets = resolveMemoryBudgets(memCfg, config.model);
+        const scale = state.tokenCalibrationRatio;
+        const allMessages = state.messages;
+
+        let targetDropped: AiStore['messages'] = [];
+        if (options?.force) {
+            const nonWelcome = allMessages.filter(m => m.id !== 'welcome');
+            if (nonWelcome.length <= 4) return false;
+            targetDropped = nonWelcome.slice(0, Math.max(2, nonWelcome.length - 4));
+        } else {
+            const built = buildModelHistory(allMessages, budgets.historyBudget, {
+                rollingSummary: state.rollingSummary,
+                calibrationRatio: scale,
+            });
+            if (built.totalHistoryTokens < budgets.compactTriggerTokens || built.droppedMessages.length < 4) {
+                return false;
+            }
+            targetDropped = built.droppedMessages as AiStore['messages'];
+        }
+
+        const existing = state.rollingSummary;
+        let deltaMessages = targetDropped;
+        let baseSummary: string | null = null;
+        if (existing?.summary && existing.boundaryMessageId) {
+            const bIdx = targetDropped.findIndex(m => m.id === existing.boundaryMessageId);
+            if (bIdx >= 0) {
+                deltaMessages = targetDropped.slice(bIdx + 1);
+                baseSummary = existing.summary;
+            }
+        }
+        // 新增待归档不足 2 条且非强制刷新时不重复调模型
+        if (deltaMessages.length < 2 && baseSummary && !options?.force) return false;
+        if (deltaMessages.length === 0) return false;
+
+        const boundaryMsg = targetDropped[targetDropped.length - 1];
+        if (!boundaryMsg) return false;
+
+        this.compactController?.abort();
+        const controller = new AbortController();
+        this.compactController = controller;
+        const gen = this.generation;
+
+        ai.getState().setIsCompacting(true);
+        try {
+            const compactConfig = memCfg.compactModel
+                ? { ...config, model: memCfg.compactModel }
+                : config;
+            const promptMsgs = buildCompactionPrompt(deltaMessages, baseSummary);
+            let summaryText = '';
+            for await (const ev of streamChat(promptMsgs, [], compactConfig, controller.signal)) {
+                if (controller.signal.aborted || gen !== this.generation) return false;
+                if (ev.type === 'text') summaryText += ev.content;
+                else if (ev.type === 'error') return false;
+                else if (ev.type === 'usage') {
+                    ai.getState().recordUsage({ promptTokens: ev.promptTokens, completionTokens: ev.completionTokens });
+                }
+            }
+            const cleaned = summaryText.trim();
+            // 校验模型确实返回了结构化摘要小节（防止无状态桩或异常回复覆盖真实历史）
+            if (!cleaned || !cleaned.includes('#### ') || cleaned.length < 20) {
+                return false;
+            }
+            if (gen !== this.generation || controller.signal.aborted) return false;
+            ai.getState().setRollingSummary({
+                summary: cleaned,
+                boundaryMessageId: boundaryMsg.id,
+                updatedAt: Date.now(),
+                coveredCount: targetDropped.length,
+            });
+            this.getOptions().onAiEvent?.({ type: 'memory:compacted', timestamp: Date.now() });
+            return true;
+        } catch {
+            return false;
+        } finally {
+            if (this.compactController === controller) {
+                this.compactController = null;
+            }
+            if (gen === this.generation) {
+                ai.getState().setIsCompacting(false);
+            }
+        }
     }
 
     /** 服务端检索：Provider 没有 search、或检索失败时返回 undefined（调用方退回本地匹配） */
@@ -344,6 +499,23 @@ export class AgentRunner {
         onAiEvent?.({ type: 'session:resumed', timestamp: Date.now(), phase: checkpoint.phase });
 
         const history = [...checkpoint.agentHistory];
+        // R9：断点续跑时按最新画布状态与最新会话记忆刷新 system prompt，避免沿用暂停前的陈旧画布快照
+        const budgets = resolveMemoryBudgets(this.effectiveMemoryConfig(), store.config.model);
+        const prior = buildModelHistory(
+            store.messages.filter(m => m.id !== checkpoint.assistantMsgId),
+            budgets.historyBudget,
+            { rollingSummary: store.rollingSummary, calibrationRatio: store.tokenCalibrationRatio },
+        );
+        const freshSystem = this.buildFreshSystemPrompt(
+            steerInput?.trim() || checkpoint.userPrompt,
+            prior.earlierDigest,
+            budgets.systemPromptBudget,
+        );
+        if (history.length > 0 && history[0].role === 'system') {
+            history[0] = { role: 'system', content: freshSystem };
+        } else {
+            history.unshift({ role: 'system', content: freshSystem });
+        }
         let assistantMsgId = checkpoint.assistantMsgId;
 
         if (steerInput && steerInput.trim()) {
@@ -391,6 +563,10 @@ export class AgentRunner {
             return;
         }
         store.setPendingSend(null);
+
+        // 新对话开始时中止正在后台运行的早期压缩，避免占用连接或竞争写入
+        this.compactController?.abort();
+        this.compactController = null;
 
         // Snapshot messages BEFORE adding the new user turn — buildHistory appends
         // userInput itself, so using the pre-add list avoids double-counting it.
@@ -480,6 +656,10 @@ export class AgentRunner {
          * 全部拼进最终回复会让消息又长又重复。
          */
         let narration = '';
+        /** R4：记录中间工具步骤的模型推理文字（不再静默覆盖丢失），界面可折叠查看，跨轮历史精简携带 */
+        const allStepTexts: string[] = [];
+        /** R7：记录本轮调用的工具与简短结果，使下一轮知道上一轮检索/校验了什么 */
+        const turnToolTraces: ToolCallTrace[] = [];
         /** 系统追加的结果说明（方案已生成、已暂停等） */
         const trailers: string[] = [];
         const composed = () => [prefix, narration, ...trailers].filter(t => t && t.trim()).join('\n\n').trim();
@@ -580,15 +760,34 @@ export class AgentRunner {
                             // transports — treat them exactly like a thrown error (failed checkpoint
                             // or retry), never as a finished turn.
                             throw new AiStreamError(event.message);
-                        case 'usage':
+                        case 'usage': {
                             ai.getState().recordUsage({ promptTokens: event.promptTokens, completionTokens: event.completionTokens });
+                            if (event.promptTokens && event.promptTokens > 0) {
+                                const rawEst = agentHistory.reduce((n, m) => n + estimateTokens(m.content, 1), 0);
+                                if (rawEst > 100) {
+                                    const measured = Math.max(0.6, Math.min(2.0, event.promptTokens / rawEst));
+                                    const prevRatio = ai.getState().tokenCalibrationRatio;
+                                    const blended = Number((prevRatio * 0.6 + measured * 0.4).toFixed(3));
+                                    ai.getState().updateContextStats({
+                                        lastPromptTokens: event.promptTokens,
+                                        tokenCalibrationRatio: blended,
+                                    });
+                                }
+                            }
                             break;
+                        }
                     }
                 }
 
                 const stepText = liveStepText;
                 liveStepText = '';
-                if (stepText.trim()) narration = stepText.trim();
+                if (stepText.trim()) {
+                    const trimmedStep = stepText.trim();
+                    narration = trimmedStep;
+                    if (!allStepTexts.includes(trimmedStep)) {
+                        allStepTexts.push(trimmedStep);
+                    }
+                }
 
                 if (!stepToolCalls.length || signal.aborted) break;
 
@@ -622,6 +821,43 @@ export class AgentRunner {
                     }
                     ai.getState().setToolStatus(TOOL_STATUS_LABELS[tc.name] ?? `执行 ${tc.name}…`);
                     onAiEvent?.({ type: 'tool:called', timestamp: Date.now(), tool: tc.name });
+
+                    if (tc.name === 'remember_session_fact') {
+                        const fact = String(tc.args.fact ?? '').trim();
+                        const key = typeof tc.args.key === 'string' && tc.args.key.trim() ? tc.args.key.trim() : undefined;
+                        const category = (['constraint', 'preference', 'decision', 'fact'] as const).includes(tc.args.category)
+                            ? (tc.args.category as 'constraint' | 'preference' | 'decision' | 'fact')
+                            : 'fact';
+                        if (!fact) {
+                            toolResultMsgs.push({ role: 'tool', content: '记录失败：fact 不能为空。', tool_call_id: tc.id });
+                        } else {
+                            ai.getState().addSessionNote(fact, { key, category, source: 'tool' });
+                            ai.getState().addTimelineEntry(TOOL_DONE_LABELS.remember_session_fact);
+                            onAiEvent?.({ type: 'memory:fact_saved', timestamp: Date.now() });
+                            const label = key ? `[${key}] ${fact}` : fact;
+                            turnToolTraces.push({ tool: tc.name, summary: label });
+                            toolResultMsgs.push({
+                                role: 'tool',
+                                content: `已记入会话记忆（长对话压缩时永久保留）：${label}`,
+                                tool_call_id: tc.id,
+                            });
+                        }
+                        continue;
+                    }
+
+                    if (tc.name === 'search_conversation') {
+                        const query = String(tc.args.query ?? '');
+                        const limit = typeof tc.args.limit === 'number' ? tc.args.limit : 5;
+                        const found = formatTranscriptSearchResults(
+                            ai.getState().messages.filter(m => m.id !== assistantMsgId),
+                            query,
+                            limit,
+                        );
+                        ai.getState().addTimelineEntry(TOOL_DONE_LABELS.search_conversation);
+                        turnToolTraces.push({ tool: tc.name, summary: `检索「${query || '全部'}」` });
+                        toolResultMsgs.push({ role: 'tool', content: found, tool_call_id: tc.id });
+                        continue;
+                    }
 
                     if (tc.name === 'propose_repair') {
                         toolResultMsgs.push({ role: 'tool', content: '修复方案已展示给用户，等待用户执行操作。', tool_call_id: tc.id });
@@ -682,7 +918,11 @@ export class AgentRunner {
                             resultContent = `工具执行失败：${err.message ?? '未知错误'}`;
                             ai.getState().addTimelineEntry(`${tc.name} 执行失败`, 'warning');
                         }
-                        toolResultMsgs.push({ role: 'tool', content: resultContent, tool_call_id: tc.id });
+                        const traceSummary = resultContent.replace(/\s+/g, ' ').trim().slice(0, 160);
+                    if (traceSummary) {
+                        turnToolTraces.push({ tool: tc.name, summary: traceSummary });
+                    }
+                    toolResultMsgs.push({ role: 'tool', content: resultContent, tool_call_id: tc.id });
                         continue;
                     }
 
@@ -763,6 +1003,10 @@ export class AgentRunner {
                         ai.getState().addTimelineEntry(`${tc.name} 执行出错`, 'warning');
                     }
 
+                    const traceSummary = resultContent.replace(/\s+/g, ' ').trim().slice(0, 160);
+                    if (traceSummary) {
+                        turnToolTraces.push({ tool: tc.name, summary: traceSummary });
+                    }
                     toolResultMsgs.push({ role: 'tool', content: resultContent, tool_call_id: tc.id });
                 }
 
@@ -863,6 +1107,7 @@ export class AgentRunner {
                     persistCheckpoint('paused');
                 }
                 ai.getState().updateMessage(assistantMsgId, this.abortedText(composed(), liveStepText));
+                ai.getState().updateMessageStatus(assistantMsgId, 'aborted');
             } else if (hitStepLimit && !proposalCreated) {
                 const maxSteps = (draftTouched || currentPhase !== 'idle') ? MAX_SYNTHESIS_STEPS : MAX_AGENT_STEPS;
                 persistCheckpoint('paused', `已达到单轮 ${maxSteps} 步上限`);
@@ -892,6 +1137,7 @@ export class AgentRunner {
                     assistantMsgId,
                     `${partial ? `${partial}\n\n` : ''}**出错了**：${humanized.display}`,
                 );
+                ai.getState().updateMessageStatus(assistantMsgId, 'error');
                 onAiEvent?.({ type: 'ai:error', timestamp: Date.now(), rawMessage: humanized.raw });
                 if (hasProgress()) {
                     persistCheckpoint('failed', humanized.display);
@@ -905,15 +1151,34 @@ export class AgentRunner {
                     persistCheckpoint('paused');
                 }
                 ai.getState().updateMessage(assistantMsgId, this.abortedText(composed(), liveStepText));
+                ai.getState().updateMessageStatus(assistantMsgId, 'aborted');
             }
         } finally {
             if (isCurrent()) {
+                // R4 / R7：保存本轮中间推理说明（排除最终正文 narration 避免重复）与工具调用摘要
+                const earlierStepNotes = allStepTexts.filter(t => t !== narration);
+                if (earlierStepNotes.length > 0) {
+                    ai.getState().setMessageStepNotes(assistantMsgId, earlierStepNotes);
+                }
+                if (turnToolTraces.length > 0) {
+                    ai.getState().setMessageToolTrace(assistantMsgId, turnToolTraces);
+                }
                 // A23：本轮的拦截 / 警告记录随助手消息保存，时间线清空后仍可查看
                 const notices = ai.getState().timelineEntries.filter(e => e.icon === 'warning').map(e => e.label);
                 ai.getState().appendMessageNotices(assistantMsgId, notices);
                 ai.getState().setStreaming(false);
                 ai.getState().setStreamingText('');
                 ai.getState().setToolStatus('');
+
+                // L2 后台自动压缩：在 direct / endpoint 模式或显式开启 autoCompact 时，若历史跨过阈值则在后台增量整理
+                const memCfg = this.effectiveMemoryConfig();
+                const transportType = ai.getState().config.transport?.type;
+                const shouldAutoCompact = memCfg.autoCompact !== undefined
+                    ? memCfg.autoCompact
+                    : transportType !== 'custom';
+                if (shouldAutoCompact && !signal.aborted) {
+                    void this.compactHistory({ force: false });
+                }
             }
         }
     }

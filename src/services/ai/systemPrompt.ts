@@ -51,6 +51,8 @@ export const BASE_SYSTEM_PROMPT = `你是 Netflix Conductor 工作流建模专�
 ### 辅助与交互工具
 - **get_workflow_state** — 仅在 system prompt 的工作流上下文不足以回答时才调用（read-only）。
 - **validate_workflow** — 校验当前工作流或草稿的合法性与数据流完整性（read-only）。
+- **remember_session_fact** — 当用户说出长期约束、命名约定（如前缀要求）、数值阈值（超时、金额规则）、团队规范或纠正之前的决定时，主动调用以固定到会话记忆，防止多轮对话压缩后丢失。
+- **search_conversation** — 当早期对话已压缩为摘要、需要核对早先提到的精确参数名、接口路径或原话时调用（read-only）。
 - **propose_plan** — 在执行超大规模破坏性重构前，可先向用户展示计划并等待确认。
 - **ask_clarification** — 当用户意图模糊时调用，展示 2-4 个选项帮助用户精确表达需求。调用后停止，等待用户选择。
 - **recommend_workflow** — 在执行 CREATE 之前，若库中有相似工作流，先推荐给用户。调用后停止等待选择。
@@ -124,6 +126,11 @@ export function buildConductorTargetHint(target: ConductorTarget = getConductorT
     ].join('\n');
 }
 
+import { estimateTokens } from './conversationMemory';
+
+/** 静态前缀与动态上下文的分界注释：Anthropic 协议层按此边界对静态前缀开启 Prompt Caching，OpenAI 自动前缀缓存也能最大化命中 */
+export const SYSTEM_CACHE_BOUNDARY = '<!-- cmaster:dynamic-context -->';
+
 export function buildSystemPrompt(
     userInput: string,
     workflowSnapshot: WorkflowSnapshot,
@@ -139,85 +146,123 @@ export function buildSystemPrompt(
         promptSchemaLimit?: number;
         /** 会话记忆（已确定的决策 + 早期对话摘要），由 conversationMemory.formatSessionMemory 生成 */
         sessionMemory?: string;
+        /** 上一轮有效意图（用于追问继承意图） */
+        previousIntent?: Intent;
+        /** 系统提示词总 token 预算上限（超出时按 目录 -> Schema -> 全量工作流 JSON 顺序自动降级，防止撑爆模型窗口） */
+        maxPromptTokens?: number;
     },
 ): string {
-    const { systemPrompt, systemPromptExtra, viewMode, pendingProposalDef, promptCatalogLimit, promptSchemaLimit, sessionMemory } = options ?? {};
+    const {
+        systemPrompt,
+        systemPromptExtra,
+        viewMode,
+        pendingProposalDef,
+        promptCatalogLimit,
+        promptSchemaLimit,
+        sessionMemory,
+        previousIntent,
+        maxPromptTokens,
+    } = options ?? {};
 
-    const intent = classifyIntent(userInput);
-    const contextOptions = getContextOptions(intent);
-    const ctx = buildContext(workflowSnapshot, contextOptions);
-    const contextBlock = formatContextForPrompt(ctx);
+    const intent = classifyIntent(userInput, previousIntent);
+    let contextOptions = getContextOptions(intent);
 
-    // Base layer: use custom or built-in
-    const parts = [systemPrompt ?? BASE_SYSTEM_PROMPT];
+    // ── 第一段：跨轮稳定的静态前缀（最大化 Prompt Cache 命中率，R8） ──────────
+    const staticCore: string[] = [systemPrompt ?? BASE_SYSTEM_PROMPT];
     // E29 / E30：目标引擎的求值器与脚本版本（服务端事实，自定义 systemPrompt 时同样注入）
-    parts.push(buildConductorTargetHint());
+    staticCore.push(buildConductorTargetHint());
     // A24：画布上下文里的凭据已打码，告诉模型如何对待占位
-    parts.push(`## 已隐藏的敏感值\n上下文里值为「${REDACTED}」的字段是凭据等敏感信息，已对你隐藏。修改任务时原样保留这个占位（系统会还原成真实值），不要编造、改写或删除它；需要用户提供新值时直接说明。`);
-
-    // Pending proposal awaiting user confirmation (M2.2: proposal no longer blocks chat input)
-    if (pendingProposalDef) {
-        parts.push(
-            `## 待确认的变更方案\n` +
-            `用户当前有一份尚未确认（未接受也未拒绝）的变更方案，画布上仍是旧版本。` +
-            `本轮的 patch_workflow、get_workflow_state、validate_workflow 等工具都以这份方案为起点（不是画布），` +
-            `新方案的差异仍相对画布计算，因此方案里已有的改动会保留。` +
-            `如果用户是在此方案基础上继续调整，用 patch_workflow 只提交新增的修改即可；` +
-            `只有用户提出全新需求时才用 replace_workflow 重新生成完整方案。\n\n` +
-            `\`\`\`json\n${JSON.stringify(redactForModel(pendingProposalDef), null, 2)}\n\`\`\``
-        );
-    }
+    staticCore.push(`## 已隐藏的敏感值\n上下文里值为「${REDACTED}」的字段是凭据等敏感信息，已对你隐藏。修改任务时原样保留这个占位（系统会还原成真实值），不要编造、改写或删除它；需要用户提供新值时直接说明。`);
 
     // Custom validation rules (injected by integrators via ruleEngine)
     const rulesBlock = ruleEngine.buildPromptSection();
-    if (rulesBlock) {
-        parts.push(rulesBlock);
-    }
+    if (rulesBlock) staticCore.push(rulesBlock);
 
-    // Task schema registry (injected when integrator registers task schemas)
-    const schemaBlock = schemaRegistry.buildPromptSection(promptSchemaLimit !== undefined ? { limit: promptSchemaLimit } : undefined);
-    if (schemaBlock) {
-        parts.push(schemaBlock);
-    }
-
-    // Sub-workflow library catalog (injected when library is available)
-    const libraryBlock = buildLibraryCatalog(libraryItems, promptCatalogLimit);
-    if (libraryBlock) {
-        parts.push(libraryBlock);
-    }
-
-    // Workflow context (always injected regardless of customization)
-    if (contextBlock) {
-        parts.push(contextBlock);
-    }
-
-    // 会话记忆：压缩后仍需保留的决策与早期对话摘要（自定义 systemPrompt 时同样注入）
-    if (sessionMemory) {
-        parts.push(sessionMemory);
-    }
-
-    // Intent hints (only injected when using built-in base, since custom prompts manage their own)
-    if (!systemPrompt) {
-        const intentHints = getIntentHints(intent);
-        if (intentHints) {
-            parts.push(`## 当前请求类型提示\n${intentHints}`);
-        }
-    }
-
-    // View-mode language adaptation (only for built-in base, not custom prompts)
+    // View-mode language adaptation (stable while user stays in a view mode)
     if (!systemPrompt) {
         const langHint = getViewModeLangHint(viewMode);
-        if (langHint) {
-            parts.push(langHint);
+        if (langHint) staticCore.push(langHint);
+    }
+
+    // Extra integrator instructions (stable across turns)
+    if (systemPromptExtra) {
+        staticCore.push(`## 补充说明\n${systemPromptExtra}`);
+    }
+
+    let effectiveCatalogLimit = promptCatalogLimit ?? DEFAULT_PROMPT_CATALOG_LIMIT;
+    let effectiveSchemaLimit = promptSchemaLimit;
+    let schemaBlock = schemaRegistry.buildPromptSection(effectiveSchemaLimit !== undefined ? { limit: effectiveSchemaLimit } : undefined);
+    let libraryBlock = buildLibraryCatalog(libraryItems, effectiveCatalogLimit);
+
+    // ── 第二段：随轮次变化的动态上下文（画布实时快照、待确认方案、会话记忆、本轮意图提示） ──
+    const buildDynamicParts = (includeFullDef: boolean, includeProposalJson: boolean) => {
+        const dyn: string[] = [];
+        if (pendingProposalDef) {
+            const jsonBlock = includeProposalJson
+                ? `\n\n\`\`\`json\n${JSON.stringify(redactForModel(pendingProposalDef), null, 2)}\n\`\`\``
+                : '\n\n（待确认方案体积较大，完整 JSON 已省略，请调用 `get_workflow_state` 按需读取）';
+            dyn.push(
+                `## 待确认的变更方案\n` +
+                `用户当前有一份尚未确认（未接受也未拒绝）的变更方案，画布上仍是旧版本。` +
+                `本轮的 patch_workflow、get_workflow_state、validate_workflow 等工具都以这份方案为起点（不是画布），` +
+                `新方案的差异仍相对画布计算，因此方案里已有的改动会保留。` +
+                `如果用户是在此方案基础上继续调整，用 patch_workflow 只提交新增的修改即可；` +
+                `只有用户提出全新需求时才用 replace_workflow 重新生成完整方案。` +
+                jsonBlock,
+            );
+        }
+        const ctx = buildContext(workflowSnapshot, { includeFull: includeFullDef });
+        const contextBlock = formatContextForPrompt(ctx);
+        if (contextBlock) dyn.push(contextBlock);
+        if (sessionMemory) dyn.push(sessionMemory);
+        if (!systemPrompt) {
+            const intentHints = getIntentHints(intent);
+            if (intentHints) dyn.push(`## 当前请求类型提示\n${intentHints}`);
+        }
+        return dyn;
+    };
+
+    let includeFull = contextOptions.includeFull;
+    let includeProposalJson = true;
+
+    const assemble = () => {
+        const prefix = [...staticCore];
+        if (schemaBlock) prefix.push(schemaBlock);
+        if (libraryBlock) prefix.push(libraryBlock);
+        const dynamicParts = buildDynamicParts(includeFull, includeProposalJson);
+        return `${prefix.join('\n\n')}\n\n${SYSTEM_CACHE_BOUNDARY}\n\n${dynamicParts.join('\n\n')}`;
+    };
+
+    let prompt = assemble();
+
+    // ── 总预算分配保护（R5）：超出 maxPromptTokens 时按优先级优雅缩减 ─────────
+    if (maxPromptTokens && maxPromptTokens > 0 && estimateTokens(prompt) > maxPromptTokens) {
+        // 1) 缩减流程库目录到最多 10 条（其余走 search_workflow_library）
+        if (libraryItems.length > 10) {
+            effectiveCatalogLimit = Math.min(effectiveCatalogLimit, 10);
+            libraryBlock = buildLibraryCatalog(libraryItems, effectiveCatalogLimit);
+            prompt = assemble();
+        }
+        // 2) 缩减 Schema 注册表到最多 10 条
+        if (estimateTokens(prompt) > maxPromptTokens && schemaRegistry.getAll().length > 10) {
+            effectiveSchemaLimit = Math.min(effectiveSchemaLimit ?? 10, 10);
+            schemaBlock = schemaRegistry.buildPromptSection({ limit: effectiveSchemaLimit });
+            prompt = assemble();
+        }
+        // 3) 降级全量画布 JSON 为拓扑摘要（模型仍可通过 get_workflow_state 读取）
+        if (estimateTokens(prompt) > maxPromptTokens && includeFull) {
+            includeFull = false;
+            contextOptions = { includeFull: false };
+            prompt = assemble();
+        }
+        // 4) 降级超大待确认方案的内联 JSON
+        if (estimateTokens(prompt) > maxPromptTokens && pendingProposalDef && includeProposalJson) {
+            includeProposalJson = false;
+            prompt = assemble();
         }
     }
 
-    // Extra append (always last)
-    if (systemPromptExtra) {
-        parts.push(`## 补充说明\n${systemPromptExtra}`);
-    }
-
-    return parts.join('\n\n');
+    return prompt;
 }
 
 // ─── Library catalog builder ─────────────────────────────────────────────────

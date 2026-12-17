@@ -243,7 +243,9 @@
       .cm-card { padding: var(--cm-space-4); }
       .cm-stat b { font-size: 32px; line-height: 36px; }
       /* long inline identifiers wrap inside the card instead of running past its edge */
-      .cm-card p .cm-code, .cm-list .cm-code { display: inline; height: auto; white-space: normal; overflow-wrap: anywhere; line-height: 22px; }
+      .cm-card p .cm-code, .cm-list .cm-code, .changes .cm-code { display: inline; height: auto; white-space: normal; overflow-wrap: anywhere; line-height: 22px; }
+      /* code samples wrap at phone width instead of being clipped by the card */
+      .cm-codeblock pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     }
 
   </style>

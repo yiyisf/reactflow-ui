@@ -4,6 +4,55 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 
 ---
 
+## [1.4.0] - 2026-12-17
+
+> 主题：**AI 能力开放**与 **AI IDE 会话记忆**。这是 1.3.3 之后的正式版，npm `latest` 指向本版本。
+> - **AI 能力开放（MCP）**：SDK 交付契约、`_cmaster` 编辑支持与四个管理界面（内容同 1.4.0-beta.0 / beta.1，本版无新增）；仓库同时交付可部署的 CMASTER MCP 服务与参考客户端（不在 npm 包内）。**生产环境开放随内部系统迁移另行上线**，分工见 `docs/v1.4.0-mcp-migration.md`。
+> - **AI IDE**：长对话分层记忆、多会话与多标签页独立会话、对话交互升级（#115）。
+>
+> 从 1.3.3 升级先看文末「升级须知」。
+
+### Added · AI 能力开放（自 1.4.0-beta.0 / beta.1，明细见下方对应条目）
+- 两个新扩展点 `capabilities`（`CapabilityExposureProvider`）与 `agentGrants`（`AgentGrantProvider`），含副作用与回滚、急停、管理员授权明细等可选方法；演示站提供模拟实现。
+- 操作用户标准字段 `_cmaster`（v1）：工具函数、校验与快速修复、表达式补全、沙箱模拟操作用户、AI 提示说明。
+- 界面：「登记为 AI 能力」面板、开放清单管理 `CapabilityOpenListManager`、智能体授权管理 `AgentGrantManager`、MCP 急停 `McpKillSwitchPanel`、运行视图调用链 `RunCallerChip`；演示站 `admin.html`。
+- 能力开放埋点：`capability_submitted`、`capability_withdrawn`、`open_list_changed`、`kill_switch_changed`。
+
+### Added · AI IDE 会话记忆（#115）
+- **分层记忆**：
+  - 最近原文按模型上下文窗口分配预算，并按模型服务商返回的 `promptTokens` 校准估算；失败与中止的占位回复不再进入后续上下文。
+  - 历史超过阈值后在后台增量生成结构化摘要；未归档部分按规则、前缀、阈值与助手结论优先保留。
+  - 新增 AI 工具 `remember_session_fact`（固定事实，同 `key` 覆盖更新）与只读工具 `search_conversation`（按关键词从完整对话记录取回原文）。
+  - 系统提示词设总预算，超出时按「目录 → Schema → 全量 JSON」降级；静态前缀在前，便于模型服务商缓存。多步工具调用的中间分析与工具痕迹会保留下来。
+- **多会话与多标签页**：
+  - 新增 `AiWorkflowIDE` 属性 `sessionPersist`、`sessionProvider`、`defaultSessionId`、`onSessionChange`、`memory`，以及扩展点 `IdeProviders.sessions`（`SessionStorageProvider`）。开启后对话与会话记忆存入浏览器 IndexedDB，或宿主提供的服务端存储。
+  - 新开或复制浏览器标签页时自动开启独立会话；当前标签刷新恢复本标签的会话；会话列表跨标签实时刷新；同一会话同一时刻只有一个标签页能生成回复。
+  - 保存使用乐观并发：两个标签页同时修改同一会话时合并双方内容；保存失败（如浏览器存储已满）会提示，不再静默丢失。
+  - `@yiyi_zhang/reactflow-ui/ai` 新导出 `createBrowserSessionStorageProvider`、`createMemorySessionStorageProvider`、`SessionManager`、`mergeConflictedSession` 等。
+- **对话交互**：
+  - 会话管理（新建、切换、重命名、删除、搜索、只看当前流程）与会话记忆面板（上下文占用、长期约定的增删改、早期摘要、「整理早期对话」）。
+  - 生成中可继续输入，排队自动发送；`@节点` / `@能力` 引用；斜杠命令 `/new`、`/compact`、`/memory`、`/clear`。
+  - 消息可「记住」「编辑后重发」「重新生成」；中间推理默认折叠；生成时不再强行拉回底部，提供「回到底部」；超长会话分段加载。
+
+### Fixed
+- 发送按钮被宿主页面的全局 `button` 内边距挤压时图标不可见。
+- 「整理早期对话」的分界点只取会进入上下文的消息，摘要不再因分界点落在失败消息上而失效。
+
+### 服务端（不在 npm 包内）
+- **CMASTER MCP 服务** `services/cmaster-mcp`：MCP 端点（6 个工具：检索、说明、生成计划、执行计划、查看运行、取消运行）、授权服务器与授权确认页、计划与幂等、只追加的审计哈希链，过期清理、审计分区维护与巡检等定时任务内置在服务里；附 Dockerfile 与部署说明 `services/cmaster-mcp/docs/deploy.md`。
+- TypeScript 与 Python 参考客户端，兼容性矩阵见 `docs/v1.4.0-mcp-compatibility-matrix.md`。
+- 治理服务与认证服务的配合改造说明：`docs/design/v1.4.0-治理服务配合改造.md`、`docs/design/v1.4.0-认证服务配合改造.md`；迁移到内部系统的分工与清单：`docs/v1.4.0-mcp-migration.md`。
+
+### 升级须知（从 1.3.3）
+- **`_cmaster` 成为保留名称**：流程不能再把它声明为输入参数（校验报错），运行对话框会去掉手填的 `_cmaster`。已有流程若声明过同名参数，需要改名。
+- **`IdeEvent.ide` 新增取值 `admin`**：只有给管理组件传了 `telemetry` 才会出现；如果你的 `TelemetrySink` 按 `ide` 穷举判断，需要补上。
+- **会话持久化默认关闭**：`sessionPersist` 默认 `false`，不传时与 1.3.3 一样只在内存中保存对话。传入 `sessionProvider`（或 `providers.sessions`）时自动开启。开启后，未受控画布（没传 `workflowDef`）在恢复会话时会一并恢复会话里保存的流程草稿；不需要时传 `sessionPersist={{ restoreWorkflow: false }}`。
+- **`draftPersist` 的恢复改由会话管理统一处理**：恢复条件不变（只在没传 `workflowDef` 时恢复），「已恢复编辑」提示照常出现。开启 `sessionPersist` 时，旧草稿会一次性迁移为一个会话。
+- **AI 多了两个工具**：`remember_session_fact` 与 `search_conversation` 只读写当前会话的记忆，不访问宿主后端；如果你在 `onAiEvent` 里按工具名做了白名单，需要补上。
+- 不接新扩展点、不开会话持久化时，其余界面与行为不变。
+
+---
+
 ## [1.4.0-beta.2] - 2026-12-16
 
 > 主题：v1.4.0 正式版预告页。**npm 包里的组件与 API 与 1.4.0-beta.1 相同**，升级不需要改代码。发布在 npm 的 `beta` 标签，`latest` 仍为 1.3.3。

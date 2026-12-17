@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-mode="dark" data-campaign="glacier">
+<html lang="zh-CN" data-mode="dark" data-campaign="nebula">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="CMASTER Workflow IDE v1.3.3：对齐 Conductor 3.21。校验、默认值与本地沙箱按 Conductor OSS v3.21.20 的规则逐条对齐，手写的凭据不再发给模型，导入、AI 修改与试跑结果如实反映定义。" />
+  <meta name="description" content="CMASTER Workflow IDE v1.4.0：AI 能力开放与会话记忆。智能体通过标准 MCP 按你的权限运行登记过的流程，先计划后执行，调用人写进流程，随时急停；IDE 里的 AI 助手记得住长对话里的约定，多开标签页各用各的会话。" />
   <link rel="icon" type="image/svg+xml" href="./logo.svg" />
-  <title>CMASTER v1.3.3 · 对齐 Conductor 3.21 · 服务端会拒的写法，本地先拦下</title>
+  <title>CMASTER v1.4.0 · AI 能力开放 · 让智能体按你的权限运行流程</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" />
@@ -13,7 +13,9 @@
   <link rel="stylesheet" href="/design/reference/components.css" />
   <link rel="stylesheet" href="/src/marketing/campaign.css" />
   <style>
-    /* STYLE: Bento Launchpad · campaign Glacier（数据与集成；上一版 v1.3.2 用 Ember）
+    /* STYLE: Bento Launchpad · campaign Nebula（AI；上一版 v1.3.3 用 Glacier）
+       v1.4.0 正式版宣传页：内容只取 CHANGELOG [1.4.0] 的事实；MCP 演示仍是模拟数据并如实标注；
+       生产开放随内部系统迁移上线，页面不写它的日期
        structure: design/guidelines/marketing.md「版本宣传页结构」, design/examples/landing-release-v1.3.0.html
        components: design/reference/components.css; accent = --a / --a-hi / --on (src/marketing/campaign.css) */
 
@@ -125,17 +127,107 @@
     .footer a:not(.cm-btn) { color: var(--cm-text-secondary); }
 
 
-    /* v1.3.3: lane markers and the stale badge, as the business cards show them */
-    .lane-tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: var(--cm-radius-pill); border: 1px dashed var(--cm-status-skipped); color: var(--cm-status-skipped); font: 500 11px/1 var(--cm-font-sans); }
-    .lanes { display: flex; flex-wrap: wrap; gap: 8px; }
-    .lane { display: inline-flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--cm-radius-md); border: 1px solid var(--cm-border-default); background: var(--cm-surface-2); font-size: 13px; color: var(--cm-text-primary); }
-    .join-note { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: var(--cm-radius-md); background: var(--cm-surface-2); font-size: 13px; line-height: 22px; color: var(--cm-text-secondary); }
-    .join-note .ic { margin-top: 4px; color: var(--cm-text-muted); }
-    .stale-note { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--cm-status-skipped); }
-    .arrow-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-    .arrow-row .to { color: var(--cm-text-muted); font-size: 13px; }
-    .mini-pre { margin: 0; padding: 10px 12px; border-radius: var(--cm-radius-md); background: var(--cm-surface-2); border: 1px solid var(--cm-border-subtle); font: 12px/20px var(--cm-font-mono); color: var(--cm-text-secondary); white-space: pre-wrap; word-break: break-all; }
-    .mini-pre b { color: var(--a-hi); font-weight: 600; }
+
+    /* 可用范围说明：MCP 服务已交付，生产开放随内部系统迁移上线 */
+    .scope-note { max-width: 680px; text-align: left; }
+    .scope-note.cm-callout { --fg: var(--a-hi); --bg: var(--a-tint); border: 1px solid var(--a-line); }
+    .scope-note b { color: var(--cm-text-primary); }
+    .scope-note p { margin: 0; color: var(--cm-text-secondary); font-size: 13px; line-height: 22px; }
+    .sim-tag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: var(--cm-radius-pill); border: 1px dashed var(--a-line); color: var(--a-hi); font: 500 12px/1 var(--cm-font-sans); white-space: nowrap; }
+
+    /* MCP 演示：左边智能体对话，右边 CMASTER 做了什么 */
+    .demo { display: flex; flex-direction: column; border: 1px solid var(--cm-border-default); border-radius: var(--cm-radius-xl); background: var(--cm-surface-1); box-shadow: var(--cm-shadow-card); overflow: hidden; }
+    .demo__bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cm-space-3); padding: 12px var(--cm-space-4); border-bottom: 1px solid var(--cm-border-subtle); }
+    .demo__scenes { display: flex; flex-wrap: wrap; gap: 6px; }
+    .scene { height: 30px; padding: 0 12px; border-radius: var(--cm-radius-md); border: 1px solid var(--cm-border-default); background: transparent; color: var(--cm-text-secondary); font: 500 13px/1 var(--cm-font-sans); cursor: pointer; }
+    .scene:hover { color: var(--cm-text-primary); border-color: var(--cm-border-strong); }
+    .scene[aria-pressed="true"] { color: var(--cm-text-primary); border-color: var(--a); background: var(--a-tint); }
+    .demo button:focus-visible { outline: 2px solid var(--a-hi); outline-offset: 2px; }
+    .demo__ctl { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+    .demo__body { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); min-height: 520px; }
+    .pane { display: flex; flex-direction: column; min-width: 0; }
+    .pane + .pane { border-left: 1px solid var(--cm-border-subtle); background: var(--cm-surface-0); }
+    .pane__head { display: flex; align-items: center; gap: 8px; padding: 10px var(--cm-space-4); border-bottom: 1px solid var(--cm-border-subtle); font-size: 12px; font-weight: 600; color: var(--cm-text-muted); }
+    .pane__head .ic { color: var(--a-hi); }
+    .chat, .trace { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: var(--cm-space-4); }
+    .empty { margin: auto; text-align: center; font-size: 13px; line-height: 22px; color: var(--cm-text-muted); max-width: 320px; }
+    .msg { display: flex; gap: 10px; align-items: flex-start; animation: rise .3s ease-out both; }
+    .msg__who { flex: none; width: 28px; height: 28px; border-radius: 999px; display: grid; place-items: center; background: var(--cm-surface-3); color: var(--cm-text-secondary); }
+    .msg--agent .msg__who { background: var(--a-tint); color: var(--a-hi); }
+    .msg__body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 22px; color: var(--cm-text-primary); }
+    .msg--user .msg__body { flex: none; max-width: 85%; }
+    .msg--user .msg__body > p { margin: 0; padding: 8px 12px; border-radius: var(--cm-radius-lg); background: var(--cm-surface-3); }
+    .msg--agent .msg__body > p { margin: 0; }
+    .call { border: 1px solid var(--cm-border-default); border-radius: var(--cm-radius-md); background: var(--cm-surface-2); overflow: hidden; }
+    .call__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--cm-border-subtle); font: 600 12px/20px var(--cm-font-mono); color: var(--a-hi); }
+    .call__head small { color: var(--cm-text-muted); font: 500 12px/20px var(--cm-font-sans); }
+    .call__head .cm-badge { margin-left: auto; }
+    .call pre { margin: 0; padding: 8px 10px; font: 12px/20px var(--cm-font-mono); color: var(--cm-text-secondary); white-space: pre-wrap; word-break: break-all; }
+    .call pre b { color: var(--cm-text-primary); font-weight: 600; }
+    .plan { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--a-line); border-radius: var(--cm-radius-lg); background: var(--cm-surface-2); }
+    .plan__title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; }
+    .plan dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; line-height: 20px; }
+    .plan dt { color: var(--cm-text-muted); }
+    .plan dd { margin: 0; color: var(--cm-text-primary); min-width: 0; overflow-wrap: anywhere; }
+    .plan__note { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; line-height: 20px; color: var(--cm-text-secondary); }
+    .plan__note .ic { flex: none; margin-top: 3px; color: var(--cm-text-muted); }
+    .plan__act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--cm-text-muted); }
+    .err { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: var(--cm-radius-md); background: var(--cm-failed-tint); font-size: 13px; line-height: 20px; }
+    .err b { color: var(--cm-text-primary); font-weight: 600; }
+    .err span { color: var(--cm-text-secondary); }
+    .step { display: grid; grid-template-columns: 24px 1fr; gap: 10px; animation: rise .3s ease-out both; }
+    .step__dot { width: 24px; height: 24px; border-radius: 999px; display: grid; place-items: center; background: var(--cm-surface-3); color: var(--cm-text-secondary); }
+    .step--ok .step__dot { background: var(--cm-success-tint); color: var(--cm-status-success); }
+    .step--deny .step__dot { background: var(--cm-failed-tint); color: var(--cm-status-failed); }
+    .step--run .step__dot { background: var(--cm-data-tint); color: var(--cm-status-running); }
+    .step b { display: block; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--cm-text-primary); }
+    .step div > span { display: block; font-size: 12px; line-height: 20px; color: var(--cm-text-secondary); }
+    .step i { display: inline-block; margin-right: 6px; font: normal 600 11px/1 var(--cm-font-mono); color: var(--cm-text-muted); }
+    .spin-ic { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    @media (prefers-reduced-motion: reduce) { .msg, .step { animation: none; } .spin-ic { animation: none; } }
+    .demo__foot { padding: 10px var(--cm-space-4); border-top: 1px solid var(--cm-border-subtle); font-size: 12px; line-height: 20px; color: var(--cm-text-muted); }
+
+    /* 授权确认页（示意） */
+    .consent { display: flex; flex-direction: column; gap: 12px; padding: 20px; border-radius: var(--cm-radius-lg); border: 1px solid var(--cm-border-default); background: var(--cm-surface-0); }
+    .consent__who { display: flex; align-items: center; gap: 10px; font-size: 15px; line-height: 22px; }
+    .consent__who .ic { flex: none; color: var(--a-hi); }
+    .consent__acct { font-size: 12px; color: var(--cm-text-muted); }
+    .scope { display: grid; grid-template-columns: 18px 1fr; gap: 10px; padding: 10px 12px; border-radius: var(--cm-radius-md); border: 1px solid var(--cm-border-subtle); background: var(--cm-surface-2); font-size: 13px; line-height: 20px; }
+    .scope .ic { color: var(--cm-status-success); margin-top: 1px; }
+    .scope b { display: block; color: var(--cm-text-primary); font-weight: 600; }
+    .scope span { color: var(--cm-text-secondary); }
+    .consent__act { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    .comp .cm-code { align-self: flex-start; }
+
+    /* AI IDE：会话记忆面板（示意） */
+    .mem { display: flex; flex-direction: column; gap: 14px; padding: 16px; border-radius: var(--cm-radius-lg); border: 1px solid var(--cm-border-default); background: var(--cm-surface-0); }
+    .mem__head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--cm-text-primary); }
+    .mem__head .ic { color: var(--a-hi); }
+    .mem__meter { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--cm-text-muted); }
+    .mem__meter span { display: flex; justify-content: space-between; gap: 8px; }
+    .mem__bar { height: 6px; border-radius: 999px; background: var(--cm-surface-3); overflow: hidden; }
+    .mem__bar i { display: block; height: 100%; width: 42%; border-radius: inherit; background: linear-gradient(90deg, var(--a), var(--a-hi)); }
+    .mem__group { display: flex; flex-direction: column; gap: 6px; }
+    .mem__group > b { font-size: 12px; font-weight: 600; color: var(--cm-text-muted); }
+    .fact { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; padding: 8px 10px; border-radius: var(--cm-radius-md); background: var(--cm-surface-2); border: 1px solid var(--cm-border-subtle); font-size: 13px; line-height: 20px; color: var(--cm-text-primary); }
+    .fact .ic { color: var(--a-hi); }
+    .fact small { font-size: 11px; color: var(--cm-text-muted); white-space: nowrap; }
+    .mem__sum { margin: 0; padding: 8px 10px; border-radius: var(--cm-radius-md); border: 1px dashed var(--cm-border-default); font-size: 12px; line-height: 20px; color: var(--cm-text-secondary); }
+    .mem__act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--cm-text-muted); }
+    .layers { counter-reset: n; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
+    .layers li { display: grid; grid-template-columns: 28px 1fr; gap: 10px; }
+    .layers li::before { counter-increment: n; content: "L" counter(n); width: 28px; height: 22px; border-radius: var(--cm-radius-sm); display: grid; place-items: center; background: var(--a-tint); color: var(--a-hi); font: 600 11px/1 var(--cm-font-mono); }
+    .layers b { display: block; font-size: 14px; line-height: 22px; color: var(--cm-text-primary); font-weight: 600; }
+    .layers span { font-size: 13px; line-height: 20px; color: var(--cm-text-secondary); }
+
+    @media (max-width: 900px) {
+      .demo__body { grid-template-columns: minmax(0, 1fr); }
+      .pane + .pane { border-left: 0; border-top: 1px solid var(--cm-border-subtle); }
+      .demo__ctl { margin-left: 0; }
+    }
 
     @media (max-width: 900px) {
       .s3 { grid-column: span 6; }
@@ -149,41 +241,42 @@
       .main { gap: 72px; }
       .bento { gap: var(--cm-space-3); }
       .cm-card { padding: var(--cm-space-4); }
-      .run__row { grid-template-columns: minmax(0, 1fr) auto; }
-      .run__row .cm-badge { justify-self: end; }
-      .run__row .source { grid-row: 2; }
       .cm-stat b { font-size: 32px; line-height: 36px; }
       /* long inline identifiers wrap inside the card instead of running past its edge */
       .cm-card p .cm-code, .cm-list .cm-code { display: inline; height: auto; white-space: normal; overflow-wrap: anywhere; line-height: 22px; }
     }
+
   </style>
 </head>
 <body>
   <!-- Lucide icons (stroke 1.75 via .ic), referenced with <use> -->
   <svg width="0" height="0" style="position: absolute;" aria-hidden="true">
+    <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
+    <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M15 8V2"/><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"/><path d="M9 8V2"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
-    <symbol id="i-circle-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
-    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
-    <symbol id="i-timer" viewBox="0 0 24 24"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></symbol>
-    <symbol id="i-skip" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></symbol>
-    <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></symbol>
-    <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
-    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+    <symbol id="i-loader-circle" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
-    <symbol id="i-flask" viewBox="0 0 24 24"><path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></symbol>
-    <symbol id="i-braces" viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></symbol>
-    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
-    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
-    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
-    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
-    <symbol id="i-package" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7"/><path d="m7.5 4.27 9 5.15"/></symbol>
-    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
-    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
-    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol>
-    <symbol id="i-unlink" viewBox="0 0 24 24"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" x2="8" y1="2" y2="5"/><line x1="2" x2="5" y1="8" y2="8"/><line x1="16" x2="16" y1="19" y2="22"/><line x1="19" x2="22" y1="16" y2="16"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
-    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></symbol>
+    <symbol id="i-step-forward" viewBox="0 0 24 24"><path d="M10.029 4.285A2 2 0 0 0 7 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z"/><path d="M3 4v16"/></symbol>
+    <symbol id="i-circle-pause" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="10" x2="10" y1="15" y2="9"/><line x1="14" x2="14" y1="15" y2="9"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
+    <symbol id="i-package" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7"/><path d="m7.5 4.27 9 5.15"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol>
+    <symbol id="i-app-window" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/></symbol>
+    <symbol id="i-message-square" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-octagon-x" viewBox="0 0 24 24"><path d="m15 9-6 6"/><path d="M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z"/><path d="m9 9 6 6"/></symbol>
   </svg>
 
   <nav class="nav" aria-label="页面导航">
@@ -191,20 +284,20 @@
       <svg width="24" height="24" viewBox="0 0 100 100" aria-hidden="true"><path d="M75.46 24.54A36 36 0 1 0 75.46 75.46" fill="none" stroke="#ff6a13" stroke-width="10" stroke-linecap="round"/><g stroke="#ff6a13" stroke-width="4" opacity=".7"><line x1="50" y1="50" x2="75.5" y2="24.5"/><line x1="50" y1="50" x2="14" y2="50"/><line x1="50" y1="50" x2="75.5" y2="75.5"/></g><g fill="var(--cm-canvas)" stroke="#ff6a13" stroke-width="6"><circle cx="75.46" cy="24.54" r="7"/><circle cx="14" cy="50" r="7"/><circle cx="75.46" cy="75.46" r="7"/></g><circle cx="50" cy="50" r="11" fill="#ff6a13"/></svg>
       <span><em>C</em>MASTER</span>
     </a>
-    <span class="version-pill"><b>v1.3.3</b>最新发布</span>
+    <span class="version-pill"><b>v1.4.0</b>最新发布</span>
     <div class="nav__links">
-      <a href="#align">对齐 3.21</a>
-      <a href="#ai">凭据不发给模型</a>
-      <a href="#import">导入与面板</a>
-      <a href="#honest">界面如实</a>
+      <a href="#demo">MCP 演示</a>
+      <a href="#guard">权限与安全</a>
+      <a href="#admin">管理界面</a>
+      <a href="#ide">AI 会话记忆</a>
       <a href="#upgrade">升级须知</a>
     </div>
     <span class="nav__spacer"></span>
     <details class="versions">
-      <summary aria-label="切换版本宣传页，当前 v1.3.3">版本 <svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+      <summary aria-label="切换版本宣传页，当前 v1.4.0">版本 <svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
       <div class="versions__menu">
-        <a href="./v1-4-preview.html">v1.4.0 预告（beta）</a>
-        <a href="./" aria-current="page">v1.3.3 最新发布</a>
+        <a href="./" aria-current="page">v1.4.0 最新发布</a>
+        <a href="./v1-3-3.html">v1.3.3 对齐 Conductor 3.21</a>
         <a href="./v1-3-2.html">v1.3.2 补齐与打磨（含 v1.3.1）</a>
         <a href="./v1-3.html">v1.3.0 自助接入</a>
         <a href="./v1-2.html">v1.2.0 流程库就绪</a>
@@ -216,206 +309,249 @@
   </nav>
 
   <header class="hero">
-    <span class="cm-eyebrow">CMASTER WORKFLOW IDE · RELEASE 1.3.3</span>
-    <h1>对齐 Conductor 3.21<br /><span class="cm-grad">服务端会拒的写法，本地先拦下</span></h1>
-    <p class="hero__lead">补丁版不加新能力：校验、默认值和本地沙箱按 Conductor OSS v3.21.20 的规则逐条对齐；手写的凭据不再发给模型；接口导入、AI 修改和试跑结果如实反映流程定义。</p>
+    <span class="cm-eyebrow">CMASTER WORKFLOW IDE · 1.4.0</span>
+    <h1>AI 能力开放<br /><span class="cm-grad">让智能体按你的权限运行流程</span></h1>
+    <p class="hero__lead">智能体通过标准 MCP 找到登记过的能力，先出计划、你确认后再执行；调用人如实写进流程，由流程按场景检查权限，每次调用都留痕，随时可以急停。IDE 里的 AI 助手也升级了：长对话里的约定记得住，多开标签页各用各的会话。</p>
     <div class="row-center">
-      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-server"/></svg>对齐 Conductor OSS 3.21</span>
-      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-braces"/></svg>脚本按 ES5.1 检查</span>
-      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-eye-off"/></svg>凭据不发给模型</span>
-      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-eye"/></svg>试跑结果如实</span>
-      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-globe"/></svg>三种浏览器验证沙箱</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-plug"/></svg>标准 MCP，不另造协议</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-list-checks"/></svg>只开放登记过的能力</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-hand"/></svg>先计划，确认后执行</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-user"/></svg>调用人写进流程</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-octagon-x"/></svg>随时急停</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-layers"/></svg>长对话不丢约定</span>
+      <span class="cm-chip"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-app-window"/></svg>多标签独立会话</span>
     </div>
     <div class="cm-term" style="margin-top: 6px;">
       <div class="cm-term__tabs"><span class="is-on">npm</span></div>
-      <div class="cm-term__body"><i>$</i><code id="install-cmd"><span class="k">npm install</span> @yiyi_zhang/reactflow-ui@1.3.3 reactflow react react-dom</code><button type="button" class="cm-btn cm-btn--sm" id="copy-install"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg><span>复制命令</span></button></div>
+      <div class="cm-term__body"><i>$</i><code id="install-cmd"><span class="k">npm install</span> @yiyi_zhang/reactflow-ui reactflow react react-dom</code><button type="button" class="cm-btn cm-btn--sm" id="copy-install"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg><span>复制命令</span></button></div>
     </div>
     <div class="row-center" style="gap: 12px; margin-top: 4px;">
-      <a href="./app" class="cm-btn cm-btn--lg cm-btn--primary cm-btn--cta"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>进入工作台试跑</a>
-      <a href="#upgrade" class="cm-btn cm-btn--lg"><svg class="ic" aria-hidden="true"><use href="#i-package"/></svg>查看升级须知</a>
-      <a href="https://github.com/yiyisf/reactflow-ui/blob/master/CHANGELOG.md" target="_blank" rel="noreferrer" class="cm-btn cm-btn--lg cm-btn--ghost">阅读完整变更记录</a>
+      <a href="#demo" class="cm-btn cm-btn--lg cm-btn--primary cm-btn--cta"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>看智能体演示</a>
+      <a href="./app" class="cm-btn cm-btn--lg"><svg class="ic" aria-hidden="true"><use href="#i-message-square"/></svg>进入工作台试 AI 对话</a>
+      <a href="#upgrade" class="cm-btn cm-btn--lg cm-btn--ghost"><svg class="ic" aria-hidden="true"><use href="#i-package"/></svg>查看升级须知</a>
     </div>
-    <span class="cm-cap">v1.3.3 于 2026-11-30 发布 · 演示站运行在模拟治理服务上，没有接真实后端</span>
+    <div class="cm-callout scope-note" role="note">
+      <svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>
+      <div>
+        <b>MCP 服务已交付，生产开放随内部系统迁移上线</b>
+        <p>npm 包提供能力登记、开放清单、智能体授权与急停界面；CMASTER MCP 服务与参考客户端在仓库里提供，可以部署。在生产环境里用智能体调用流程，要等治理服务、认证服务完成配合并部署后才能使用，开放时间以内部通知为准。页面里的智能体演示使用模拟数据。</p>
+      </div>
+    </div>
+    <span class="cm-cap">v1.4.0 于 2026-12-17 发布 · 演示站运行在模拟治理服务上，没有接真实后端</span>
   </header>
 
   <main class="main">
-    <div class="bento" aria-label="v1.3.3 概览">
-      <div class="cm-stat s3"><b>0<small>处</small></b><strong>公开接口破坏性变更</strong><span>只新增导出与可选字段</span></div>
-      <div class="cm-stat s3"><b>1764<small>个</small></b><strong>单元测试</strong><span>v1.3.3 发版时全部通过</span></div>
-      <div class="cm-stat s3"><b>3<small>种</small></b><strong>浏览器验证沙箱</strong><span>Chromium、Firefox、WebKit</span></div>
-      <div class="cm-stat s3"><b>4<small>批</small></b><strong>修复批次</strong><span>每批一个 PR，<span class="cm-mono">#89</span> 至 <span class="cm-mono">#92</span></span></div>
+    <div class="bento" aria-label="v1.4.0 概览">
+      <div class="cm-stat s3"><b>6<small>个</small></b><strong>MCP 工具</strong><span>检索、说明、计划、执行、查看、取消</span></div>
+      <div class="cm-stat s3"><b>2<small>步</small></b><strong>先计划后执行</strong><span>你确认之后才会运行</span></div>
+      <div class="cm-stat s3"><b>4<small>种</small></b><strong>急停粒度</strong><span>全局、客户端、用户、能力</span></div>
+      <div class="cm-stat s3"><b>4<small>层</small></b><strong>AI 会话记忆</strong><span>最近原文、早期摘要、固定约定、原文检索</span></div>
     </div>
 
-    <section id="align" class="block">
+    <section id="demo" class="block">
       <div class="cm-section">
-        <span class="cm-eyebrow">CONDUCTOR OSS 3.21</span>
-        <h2>按你用的版本，<span class="cm-grad">逐条对齐</span></h2>
-        <p>校验规则、新建任务的默认值和本地沙箱，对照 Conductor OSS v3.21.20 的保存校验与运行时实现逐条核对。服务端保存时会拒、运行时会失败的写法，在本地就报错并写明怎么改。</p>
+        <span class="cm-eyebrow">MCP DEMO</span>
+        <h2>智能体这样<span class="cm-grad">用 CMASTER</span></h2>
+        <p>选一个场景，点「播放演示」。左边是智能体客户端里的对话与工具调用，右边是每一步 CMASTER 做了什么。</p>
       </div>
-      <div class="bento">
-        <div class="cm-codeblock s7" style="box-shadow: var(--cm-shadow-card);">
-          <div class="cm-codeblock__bar">SWITCH 里的 javascript 表达式</div>
-<pre><span class="cmt">// Conductor OSS 3.21 用 Nashorn 执行脚本，默认只支持 ES5.1；</span>
-<span class="cmt">// SWITCH 的表达式在保存时就会编译，下面这段会被拒</span>
-{ <span class="attr">"evaluatorType"</span>: <span class="str">"javascript"</span>,
-  <span class="attr">"expression"</span>: <span class="str">"const tier = $.amount &gt; 1000 ? 'vip' : 'normal'; tier"</span> }
-
-<span class="cmt">// v1.3.3 的校验器：</span>
-<span class="str">第 1 行第 1 列：SWITCH 条件表达式用了 Conductor OSS 3.21 不支持的写法
-（只支持 ES5.1，如 const / let、箭头函数、模板字符串、解构都不能用）。
-请改成 var 与 function 的写法</span></pre>
-        </div>
-        <div class="cm-card is-key s5">
-          <span class="cm-card__label">求值器</span>
-          <h3>不再默认用 graaljs</h3>
-          <p>Conductor OSS 3.21 只注册了 <span class="cm-code">javascript</span> <span class="cm-code">python</span> <span class="cm-code">value-param</span>，没有 <span class="cm-code">graaljs</span>。</p>
-          <ul class="cm-list">
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>新建的 INLINE 默认用 <span class="cm-code">javascript</span></span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>用了未注册的求值器时报错，并提示改为 <span class="cm-code">javascript</span></span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>AI 规范化自动把 <span class="cm-code">graaljs</span> 迁移为 <span class="cm-code">javascript</span></span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>沙箱同样判为失败，不再当作 JS 跑通后显示成功</span></li>
-          </ul>
-        </div>
-        <div class="cm-card s12">
-          <span class="cm-card__label">校验器</span>
-          <h3>保存前就拦下 Conductor 会拒的写法</h3>
-          <p>新增与改正的检查，每条提示都写明怎么改：</p>
-          <div class="code-chips">
-            <span class="cm-code">TERMINATE 缺 terminationStatus</span>
-            <span class="cm-code">TERMINATE 设为 optional</span>
-            <span class="cm-code">DO_WHILE 缺 loopCondition（不支持 items 迭代）</span>
-            <span class="cm-code">循环体 loopOver 为空</span>
-            <span class="cm-code">keepLastN 写在任务顶层</span>
-            <span class="cm-code">动态并行缺 dynamicForkTasksParam</span>
-            <span class="cm-code">INLINE 缺 evaluatorType</span>
-            <span class="cm-code">DECISION 缺判断依据</span>
-            <span class="cm-code">forkTasks 为空</span>
-            <span class="cm-code">schemaVersion 不是 2</span>
-            <span class="cm-code">WAIT 的时长或时刻格式不对</span>
-            <span class="cm-code">脚本用了 ES5.1 之外的写法</span>
+      <div class="demo" id="mcp-demo">
+        <div class="demo__bar">
+          <div class="demo__scenes" role="group" aria-label="演示场景">
+            <button type="button" class="scene" data-scene="run" aria-pressed="true">重启服务</button>
+            <button type="button" class="scene" data-scene="deny" aria-pressed="false">能力没有开放</button>
+            <button type="button" class="scene" data-scene="typo" aria-pressed="false">参数写错</button>
+          </div>
+          <span class="sim-tag"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-sparkles"/></svg>模拟数据</span>
+          <div class="demo__ctl">
+            <button type="button" class="cm-btn cm-btn--sm cm-btn--primary" id="demo-play"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-play"/></svg><span>播放演示</span></button>
+            <button type="button" class="cm-btn cm-btn--sm" id="demo-step"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-step-forward"/></svg><span>下一步</span></button>
+            <button type="button" class="cm-btn cm-btn--sm cm-btn--ghost" id="demo-reset"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-rotate-ccw"/></svg><span>重新开始</span></button>
           </div>
         </div>
-        <div class="cm-card s6">
-          <span class="cm-card__label">以后开启 ES6</span>
-          <h3>服务端升级，调一行配置</h3>
-          <p>目标引擎是一份配置，校验器、沙箱与 AI 都按它判断。服务端设置了 <span class="cm-code">CONDUCTOR_NASHORN_ES6_ENABLED=true</span> 后，宿主调用一次 <span class="cm-code">setConductorTarget({ scriptEcmaVersion: 2015 })</span> 即可，不用等 SDK 发版。</p>
+        <div class="demo__body">
+          <div class="pane">
+            <div class="pane__head"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bot"/></svg>智能体客户端</div>
+            <div class="chat" id="demo-chat" aria-live="polite"></div>
+          </div>
+          <div class="pane">
+            <div class="pane__head"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-server"/></svg>CMASTER 做了什么</div>
+            <div class="trace" id="demo-trace" aria-live="polite"></div>
+          </div>
         </div>
-        <div class="cm-card s6">
-          <span class="cm-card__label">沙箱与校验一致</span>
-          <h3>本地跑通，服务端也认</h3>
-          <p>沙箱执行脚本前先做同样的检查：ES5.1 之外的语法、未注册的求值器判为失败并说明原因；<span class="cm-code">python</span> 脚本标为「未执行」。缺 <span class="cm-code">evaluatorType</span> 的 INLINE 也会失败，与服务端终止流程一致。</p>
-        </div>
+        <div class="demo__foot">演示里的用户、能力、运行 ID 与结果都是示例，不连接任何服务。</div>
       </div>
     </section>
 
-    <section id="ai" class="block">
+    <section id="connect" class="block">
       <div class="cm-section">
-        <span class="cm-eyebrow">AI</span>
-        <h2>凭据<span class="cm-grad">不发给模型</span></h2>
-        <p>发给模型的上下文里，手写的凭据替换为「[已隐藏]」；模型写回方案时，按任务和字段还原成原值。AI 改流程的结果也更贴近 Conductor 的语义。</p>
+        <span class="cm-eyebrow">CONNECT</span>
+        <h2>授权一次，<span class="cm-grad">按你的身份调用</span></h2>
+        <p>登录复用公司现有的认证服务，授权在 CMASTER 里单独管理，与 OpenAPI 的认证互不通用。授权随时可以撤销。</p>
       </div>
       <div class="bento">
-        <div class="cm-codeblock s7" style="box-shadow: var(--cm-shadow-card);">
-          <div class="cm-codeblock__bar">模型看到的 http_request（示意）</div>
-<pre>{
-  <span class="attr">"uri"</span>: <span class="str">"https://api.internal/orders"</span>,
-  <span class="attr">"headers"</span>: {
-    <span class="attr">"Authorization"</span>: <span class="kw">"[已隐藏]"</span>,
-    <span class="attr">"X-Trace"</span>: <span class="str">"abc"</span>,
-    <span class="attr">"X-Api-Key"</span>: <span class="str">"${workflow.input.apiKey}"</span>
-  },
-  <span class="attr">"body"</span>: { <span class="attr">"user"</span>: <span class="str">"ops"</span>, <span class="attr">"password"</span>: <span class="kw">"[已隐藏]"</span> }
-}</pre>
+        <div class="cm-card is-key s7">
+          <span class="cm-card__label">授权确认页（示意）</span>
+          <div class="consent">
+            <div class="consent__who"><svg class="ic" aria-hidden="true"><use href="#i-bot"/></svg><span><b>本地智能体工具</b> 请求访问你的 CMASTER</span></div>
+            <span class="consent__acct">当前账号：张三（示例）</span>
+            <div class="scope"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><div><b>查看可用能力</b><span>检索与查看开放给你的能力，查看你发起的运行 <span class="cm-code">cmaster.capability.read</span></span></div></div>
+            <div class="scope"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><div><b>运行能力</b><span>生成计划、执行与取消，每次执行前都会先出计划 <span class="cm-code">cmaster.run</span></span></div></div>
+            <div class="consent__act" aria-hidden="true">
+              <span class="cm-btn cm-btn--primary">同意授权</span>
+              <span class="cm-btn">拒绝</span>
+            </div>
+          </div>
         </div>
         <div class="cm-card s5">
-          <span class="cm-card__label">打码与还原</span>
-          <h3>模型看不到，方案里还在</h3>
+          <span class="cm-card__label">三类调用方</span>
+          <h3>本地工具、平台、数字人都能接</h3>
           <ul class="cm-list">
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>覆盖系统提示词里的画布与选中任务、待确认方案、<span class="cm-code">get_workflow_state</span>、AI 填充与参数提示</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>按敏感字段名、<span class="cm-code">Bearer</span> 这类值、文本里的 <span class="cm-code">password=…</span> 识别</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><span class="cm-code">${...}</span> 引用不是凭据，原样保留</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>模型原样写回时还原成真实值，不算改动；还原不了的位置在方案里报错</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><b>本地智能体工具</b>：自动发现授权地址，在浏览器里登录并确认</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><b>智能体平台</b>：预注册客户端，提供 TypeScript 与 Python 参考客户端</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span><b>团队数字人</b>：负责人授权一次，以负责人的身份运行；平台自报的请求人只记录，不作为判断依据</span></li>
+          </ul>
+        </div>
+        <div class="cm-codeblock s12" style="box-shadow: var(--cm-shadow-card);">
+          <div class="cm-codeblock__bar">在智能体客户端里添加 CMASTER（示意，地址以内部开放通知为准）</div>
+<pre>{
+  <span class="attr">"mcpServers"</span>: {
+    <span class="attr">"cmaster"</span>: { <span class="attr">"url"</span>: <span class="str">"https://[占位：CMASTER MCP 地址]/mcp"</span> }
+  }
+}</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="guard" class="block">
+      <div class="cm-section">
+        <span class="cm-eyebrow">PERMISSIONS</span>
+        <h2>智能体能做的，<span class="cm-grad">不超过你本人</span></h2>
+        <p>能用哪些流程，沿用 CMASTER 按组织开放流程的权限；能不能对某个应用做某个操作，由流程按场景检查。CMASTER 保证流程拿到的调用人是真的。</p>
+      </div>
+      <div class="bento">
+        <div class="cm-codeblock s6" style="box-shadow: var(--cm-shadow-card);">
+          <div class="cm-codeblock__bar">流程收到的调用人 _cmaster（示例）</div>
+<pre>{
+  <span class="attr">"_cmaster"</span>: {
+    <span class="attr">"v"</span>: <span class="kw">1</span>,
+    <span class="attr">"caller"</span>: { <span class="attr">"userId"</span>: <span class="str">"zhangsan"</span>, <span class="attr">"userName"</span>: <span class="str">"张三"</span> },
+    <span class="attr">"via"</span>: { <span class="attr">"channel"</span>: <span class="str">"mcp"</span> }
+  }
+}
+<span class="cmt">// 由 CMASTER 在启动运行时写入；智能体传入的同名字段直接拒绝</span></pre>
+        </div>
+        <div class="cm-card s6">
+          <span class="cm-card__label">开放清单</span>
+          <h3>只开放登记过的能力</h3>
+          <p>智能体不能运行任意编排。已发布的流程登记为能力后，由 CMASTER 管理员在开放清单里决定是否经 MCP 开放、允许哪些客户端、是否允许团队数字人，修改下一次调用即生效。</p>
+          <ul class="cm-list">
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>检索结果只含开放给你的能力，看不到的不提示是否存在</span></li>
+            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>参数按流程的入参定义严格检查，写错的字段直接拒绝</span></li>
           </ul>
         </div>
         <div class="cm-card s4">
-          <span class="cm-card__label">并行分支</span>
-          <h3>加了步骤，JOIN 跟着等</h3>
-          <p>AI 往分支末尾加步骤、删掉末尾步骤或新增分支后，<span class="cm-code">joinOn</span> 按专业编辑器的同一规则同步；只等部分分支的设计保持不变。</p>
+          <span class="cm-card__label">先计划后执行</span>
+          <h3>你确认了才运行</h3>
+          <p>计划写明要做什么，30 分钟内有效；执行带幂等键，网络重试也不会重复运行。变更类流程自带的前置审批照常生效，智能体不能审批。</p>
         </div>
         <div class="cm-card s4">
-          <span class="cm-card__label">改动预览</span>
-          <h3>属性改了就写出来</h3>
-          <p>AI 改了 <span class="cm-code">timeoutPolicy</span>、<span class="cm-code">inputTemplate</span> 等流程属性时，预览卡片列出字段名，不再显示「无实质性变更」。</p>
+          <span class="cm-card__label">急停</span>
+          <h3>出问题，一键停</h3>
+          <p>管理员可以按全局、客户端、用户、能力四种粒度急停；停用客户端或用户时，相关授权立即吊销。</p>
         </div>
         <div class="cm-card s4">
-          <span class="cm-card__label">拦截记录</span>
-          <h3>事后也能查</h3>
-          <p>「已拒绝调用 …」等记录随回复保存，可展开查看。AI 加了重复的引用名时退回重试，不再生成方案。</p>
+          <span class="cm-card__label">留痕</span>
+          <h3>每次调用都有记录</h3>
+          <p>授权、计划、执行与管理操作写入只追加的审计，记录串成哈希链，可以巡检是否被改过。</p>
         </div>
       </div>
     </section>
 
-    <section id="import" class="block">
+    <section id="admin" class="block">
       <div class="cm-section">
-        <span class="cm-eyebrow">IMPORT &amp; PANELS</span>
-        <h2>凭据不进定义，<span class="cm-grad">建议不串任务</span></h2>
-        <p>接口导入和任务面板的两处遗漏补上了。</p>
+        <span class="cm-eyebrow">ADMIN UI</span>
+        <h2>管理界面，<span class="cm-grad">装上就能用</span></h2>
+        <p>下面四个界面随 npm 包提供，宿主按契约接上治理服务即可。<a href="./admin.html">管理页演示</a>运行在模拟治理服务上，可以直接操作。</p>
       </div>
       <div class="bento">
-        <div class="cm-card s6">
-          <span class="cm-card__label">接口导入</span>
-          <h3>文本请求体里的凭据换成占位</h3>
-          <p>Postman 的 raw 请求体（表单、XML、不是合法 JSON 的文本）和 curl 的文本请求体，敏感字段的值替换为 <span class="cm-code">${workflow.input.xxx}</span>；识别不了的写法提示导入后检查。</p>
-          <pre class="mini-pre">grant_type=password&amp;username=ops&amp;password=<b>${workflow.input.password}</b></pre>
+        <div class="cm-card s6 comp">
+          <span class="cm-card__label">流程维护者</span>
+          <h3>登记为 AI 能力</h3>
+          <p>在 IDE 工具栏里把已发布的流程登记为能力：查看风险级别与依据、开放条件，填写给模型看的说明、输出披露与副作用。</p>
+          <span class="cm-code">CapabilityExposurePanel</span>
         </div>
-        <div class="cm-card s6">
-          <span class="cm-card__label">任务面板</span>
-          <h3>AI 填充只用在生成它的任务上</h3>
-          <p>在任务 A 上生成的「AI 填充」建议，切到任务 B 后不显示、也不能应用；切换后才返回的结果直接丢弃。原来它会把任务 B 的入参整体覆盖。</p>
+        <div class="cm-card s6 comp">
+          <span class="cm-card__label">CMASTER 管理员</span>
+          <h3>开放清单</h3>
+          <p>决定哪些能力经 MCP 开放、允许的客户端类型、是否允许团队数字人、风险级别（只能调高）与调用频率；每次修改写明原因并留下记录。</p>
+          <span class="cm-code">CapabilityOpenListManager</span>
+        </div>
+        <div class="cm-card s6 comp">
+          <span class="cm-card__label">每个用户</span>
+          <h3>智能体授权</h3>
+          <p>看到自己授权过哪些智能体客户端、授权范围、最近一次使用与调用记录，随时撤销。</p>
+          <span class="cm-code">AgentGrantManager</span>
+        </div>
+        <div class="cm-card s6 comp">
+          <span class="cm-card__label">CMASTER 管理员</span>
+          <h3>MCP 急停</h3>
+          <p>按四种粒度急停与解除；全局急停可以保留只读查询。</p>
+          <span class="cm-code">McpKillSwitchPanel</span>
         </div>
       </div>
     </section>
 
-    <section id="honest" class="block">
+    <section id="ide" class="block">
       <div class="cm-section">
-        <span class="cm-eyebrow">HONEST UI</span>
-        <h2>过期就说过期，<span class="cm-grad">没等就说没等</span></h2>
-        <p>业务模式的卡片如实反映流程定义，不留旧结果，不写想当然的说明。</p>
+        <span class="cm-eyebrow">AI IDE</span>
+        <h2>长对话里的约定，<span class="cm-grad">AI 都记得住</span></h2>
+        <p>聊到第几十轮，最初定下的命名规则、接口前缀和业务约束也不会丢；早期对话在后台整理成摘要，需要原话时 AI 会自己去查。</p>
       </div>
       <div class="bento">
-        <div class="cm-card s6">
-          <span class="cm-card__label">试跑结果</span>
-          <h3>改了流程，旧结果标为过期</h3>
-          <div class="arrow-row">
-            <span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>试跑成功</span>
-            <span class="to">修改流程后</span>
-            <span class="cm-badge cm-badge--skipped"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-history"/></svg>试跑结果已过期</span>
+        <div class="cm-card is-key s7">
+          <span class="cm-card__label">会话记忆面板（示意）</span>
+          <div class="mem">
+            <div class="mem__head"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-layers"/></svg>会话记忆</div>
+            <div class="mem__meter"><span><span>上下文占用</span><span class="cm-mono">42%</span></span><div class="mem__bar"><i></i></div></div>
+            <div class="mem__group">
+              <b>长期约定</b>
+              <div class="fact"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pin"/></svg><span>新增接口统一用 <span class="cm-mono">/api/v2</span> 前缀</span><small>你固定的</small></div>
+              <div class="fact"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pin"/></svg><span>订单服务名用 <span class="cm-mono">order-service</span></span><small>AI 记下的</small></div>
+            </div>
+            <p class="mem__sum">早期摘要：第 1–24 轮确定了下单流程的步骤与超时策略，库存不足时转人工处理。</p>
+            <div class="mem__act" aria-hidden="true"><span class="cm-btn cm-btn--sm">整理早期对话</span><span>示例内容</span></div>
           </div>
-          <span class="stale-note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-history"/></svg>流程已修改，试跑结果已过期，请重新试跑</span>
         </div>
-        <div class="cm-card s6">
-          <span class="cm-card__label">并行组</span>
-          <h3>汇聚提示按 joinOn 写</h3>
-          <div class="lanes">
-            <span class="lane">泳道 #1 <span class="lane-tag"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-unlink"/></svg>部分等待</span></span>
-            <span class="lane">泳道 #2</span>
-            <span class="lane">泳道 #3 <span class="lane-tag"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-unlink"/></svg>不等待</span></span>
-          </div>
-          <div class="join-note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-unlink"/></svg><span>汇聚同步点：等待 1 / 3 条泳道执行完毕后继续向下；泳道 #1（只等到中间步骤）、#3 不会被完整等待，可能在后续步骤开始后仍在运行</span></div>
+        <div class="cm-card s5">
+          <span class="cm-card__label">四层记忆</span>
+          <h3>该原样的原样，该压缩的压缩</h3>
+          <ol class="layers">
+            <li><div><b>最近原文</b><span>按模型的上下文窗口分配预算，失败和中止的回复不进上下文</span></div></li>
+            <li><div><b>早期摘要</b><span>超过阈值后在后台整理成结构化摘要，也可以手动整理</span></div></li>
+            <li><div><b>固定约定</b><span>你或 AI 记下的约定每轮都带上，可以随时修改</span></div></li>
+            <li><div><b>原文检索</b><span>需要原话时，AI 从完整对话记录里按关键词取回</span></div></li>
+          </ol>
         </div>
-        <div class="cm-card s12">
-          <span class="cm-card__label">质量</span>
-          <h3>沙箱在三种浏览器上验证</h3>
-          <div class="bento" style="gap: var(--cm-space-3);">
-            <ul class="cm-list s6">
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>脚本隔离用例在 Chromium、Firefox、WebKit 全部通过：<span class="cm-code">import()</span> <span class="cm-code">FontFace</span> <span class="cm-code">fetch</span> 发不出请求</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>宿主页面不允许沙箱时，三种浏览器都如实标为「未执行」</span></li>
-            </ul>
-            <ul class="cm-list s6">
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>TS / TSX 纳入 lint，警告数设上限，只减不增</span></li>
-            <li><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg><span>类型检查不再排除任何文件</span></li>
-            </ul>
-          </div>
+        <div class="cm-card s4">
+          <span class="cm-card__label">多会话</span>
+          <h3>多开标签页，各用各的会话</h3>
+          <p>新开或复制浏览器标签页时自动开一个新会话，刷新当前标签回到原来的会话；同一个会话同一时刻只有一个标签页在生成回复。</p>
+        </div>
+        <div class="cm-card s4">
+          <span class="cm-card__label">对话</span>
+          <h3>生成中也能接着说</h3>
+          <p>AI 回复时继续输入，消息排队自动发送；消息可以记住、编辑后重发、重新生成，生成时不再强行拉回底部。</p>
+        </div>
+        <div class="cm-card s4">
+          <span class="cm-card__label">快捷操作</span>
+          <h3>用 / 和 @ 少打字</h3>
+          <p>斜杠命令管理会话，<span class="cm-code">@节点</span>、<span class="cm-code">@能力</span> 把画布里的内容带进对话。</p>
+          <div class="code-chips"><span class="cm-code">/new</span><span class="cm-code">/compact</span><span class="cm-code">/memory</span><span class="cm-code">/clear</span></div>
+        </div>
+        <div class="cm-codeblock s12" style="box-shadow: var(--cm-shadow-card);">
+          <div class="cm-codeblock__bar">保存会话：存在浏览器里，或接你们的后端（默认只在内存中，与 1.3.3 一致）</div>
+<pre><span class="kw">&lt;AiWorkflowIDE</span> <span class="attr">sessionPersist</span>={{ <span class="attr">namespace</span>: <span class="str">'my-app'</span> }} <span class="kw">/&gt;</span>
+<span class="kw">&lt;AiWorkflowIDE</span> <span class="attr">sessionProvider</span>={mySessionProvider} <span class="kw">/&gt;</span>  <span class="cmt">// list / get / save / remove，跨设备同步</span></pre>
         </div>
       </div>
     </section>
@@ -423,34 +559,23 @@
     <section id="upgrade" class="block">
       <div class="cm-section">
         <span class="cm-eyebrow">UPGRADE</span>
-        <h2>从 v1.3.2 <span class="cm-grad">直接升级</span></h2>
-        <p>公开接口没有破坏性变更，只新增导出与可选字段。校验变严了：在 Conductor OSS 3.21 上会被拒的写法，现在本地就报错。</p>
+        <h2>从 1.3.3 升级，<span class="cm-grad">先看这几条</span></h2>
+        <p>不接新扩展点、不开会话保存时，界面与行为和 1.3.3 一致。完整说明见变更记录的「升级须知」。</p>
       </div>
       <div class="bento">
-        <div class="cm-codeblock s7" style="box-shadow: var(--cm-shadow-card);">
-          <div class="cm-codeblock__bar">app.ts · v1.3.3 新增的目标引擎配置</div>
-<pre><span class="kw">import</span> {
-  setConductorTarget,
-  checkConductorScript,
-} <span class="kw">from</span> <span class="str">'@yiyi_zhang/reactflow-ui'</span>;
-
-<span class="cmt">// 默认按 Conductor OSS 3.21：javascript / python / value-param，脚本 ES5.1</span>
-<span class="cmt">// 服务端设置了 CONDUCTOR_NASHORN_ES6_ENABLED=true 后：</span>
-setConductorTarget({ <span class="attr">scriptEcmaVersion</span>: <span class="kw">2015</span> });
-
-<span class="cmt">// 单独检查一段脚本</span>
-checkConductorScript(<span class="str">'$.amount &gt; 1000'</span>, <span class="str">'switch'</span>);</pre>
+        <div class="cm-card s7">
+          <span class="cm-card__label">需要检查</span>
+          <ol class="changes">
+            <li><span><b><span class="cm-code">_cmaster</span> 成为保留名称</b>：流程不能再声明同名输入参数，运行对话框会去掉手填的值；声明过的流程需要改名。</span></li>
+            <li><span><b><span class="cm-code">IdeEvent.ide</span> 新增取值 <span class="cm-code">admin</span></b>：按 <span class="cm-code">ide</span> 穷举判断的埋点接收方需要补上。</span></li>
+            <li><span><b>AI 多了两个工具</b>：<span class="cm-code">remember_session_fact</span> 与 <span class="cm-code">search_conversation</span> 只作用于当前会话；按工具名做白名单的需要补上。</span></li>
+          </ol>
         </div>
         <div class="cm-card s5">
-          <span class="cm-card__label">行为变化</span>
-          <h3>升级前看一眼</h3>
-          <ol class="changes">
-            <li><span><b>校验变严</b>：TERMINATE 缺 <span class="cm-code">terminationStatus</span>、INLINE 缺 <span class="cm-code">evaluatorType</span> 由警告改为错误；<span class="cm-code">graaljs</span>、<span class="cm-code">items</span> 列表迭代、ES5.1 之外的脚本写法报错。</span></li>
-            <li><span><b>默认值</b>：新建 INLINE 用 <span class="cm-code">javascript</span>；<span class="cm-code">keepLastN</span> 写到 <span class="cm-code">inputParameters</span>。</span></li>
-            <li><span><b>新增依赖</b>：<span class="cm-code">acorn</span>（语法解析），库构建产物增加约 160 KB（未压缩）。</span></li>
-            <li><span><b>AI 工具</b>：<span class="cm-code">add_fork_branch</span> 需要带上新分支的第一个任务，自定义提示词时留意。</span></li>
-            <li><span><b>改动预览</b>：<span class="cm-code">DiffSummary</span> 新增 <span class="cm-code">changedProps</span>。</span></li>
-          </ol>
+          <span class="cm-card__label">默认不变</span>
+          <h3>会话保存默认关闭</h3>
+          <p><span class="cm-code">sessionPersist</span> 默认 <span class="cm-code">false</span>；开启后，没传 <span class="cm-code">workflowDef</span> 的画布会随会话恢复流程草稿，不需要时设 <span class="cm-code">restoreWorkflow: false</span>。<span class="cm-code">draftPersist</span> 的恢复条件不变。</p>
+          <a href="https://github.com/yiyisf/reactflow-ui/blob/master/CHANGELOG.md" target="_blank" rel="noreferrer">阅读完整变更记录</a>
         </div>
       </div>
     </section>
@@ -459,36 +584,35 @@ checkConductorScript(<span class="str">'$.amount &gt; 1000'</span>, <span class=
       <div class="cm-section">
         <span class="cm-eyebrow">WHAT'S NEXT</span>
         <h2>接下来</h2>
-        <p>小步发版，每个小版本一个主题；每个扩展点同时提供契约文档与演示站的模拟实现。</p>
+        <p>SDK 正式版已发布，生产开放按内部系统迁移的排期推进。</p>
       </div>
       <div class="bento">
-        <div class="cm-card s4"><span class="ver">v1.4.0</span><h3>AI 能力开放</h3><p>通过 MCP 在自己的 AI 工具里使用编排能力，按用户权限收窄，高风险操作有人确认。</p><span class="cm-cap">方案评审中，目标时间待定 · 规划中</span></div>
-        <div class="cm-card s4"><span class="ver">v1.5.0</span><h3>放心上线</h3><p>发布审核流、影子运行与一键回滚、AI 产出体检报告、默认可靠性模板。</p><span class="cm-cap">随 v1.4.0 顺延，目标时间待定 · 规划中</span></div>
-        <div class="cm-card s4"><span class="ver">Labs</span><h3>前沿探索</h3><p>先做可验证的意图到流程、历史回放回归。</p><span class="cm-cap">与稳定线并行 · 不承诺版本</span></div>
+        <div class="cm-card s4"><span class="ver">生产开放</span><h3>首批流程经 MCP 开放</h3><p>治理服务与认证服务完成配合，MCP 服务部署，首批运维变更流程在生产开放。</p><span class="cm-cap">随内部系统迁移上线，时间以内部通知为准 · 规划中</span></div>
+        <div class="cm-card s4"><span class="ver">v1.5.0</span><h3>放心上线</h3><p>发布审核流、影子运行与一键回滚、AI 产出体检报告、默认可靠性模板。</p><span class="cm-cap">目标时间待定 · 规划中</span></div>
+        <div class="cm-card s4"><span class="ver">v1.6.0</span><h3>持续好用</h3><p>Schema 助手、模板中心接入组织模板源、新手引导与「解释这个流程」。</p><span class="cm-cap">目标时间待定 · 规划中</span></div>
       </div>
     </section>
 
     <section class="cm-card is-key cta">
-      <span class="cm-eyebrow">TRY IT</span>
-      <h2>拖一拖，<span class="cm-grad">流程就跑起来</span></h2>
-      <p>首个流程，我们陪你跑通。在工作台的 SWITCH 里写一段箭头函数，看看校验和沙箱试运行怎么提示。</p>
+      <span class="cm-eyebrow">GET STARTED</span>
+      <h2>先把能力<span class="cm-grad">登记好</span></h2>
+      <p>升级到 1.4.0、接上治理服务后，在 IDE 里把常用流程登记为 AI 能力、补好入参定义；生产开放后，开放给你的能力就能被智能体使用。</p>
       <div class="row-center" style="gap: 12px; margin-top: 8px;">
         <a href="./app" class="cm-btn cm-btn--lg cm-btn--primary cm-btn--cta"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>进入工作台</a>
-        <a href="https://github.com/yiyisf/reactflow-ui/blob/master/INTEGRATION.md" target="_blank" rel="noreferrer" class="cm-btn cm-btn--lg"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg>阅读接入文档</a>
+        <a href="./admin.html" class="cm-btn cm-btn--lg"><svg class="ic" aria-hidden="true"><use href="#i-shield-check"/></svg>打开管理页演示</a>
+        <a href="https://github.com/yiyisf/reactflow-ui/blob/master/docs/integration-guide.md" target="_blank" rel="noreferrer" class="cm-btn cm-btn--lg cm-btn--ghost"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg>阅读接入指南</a>
       </div>
     </section>
   </main>
 
   <footer class="footer">
+    <a href="./v1-3-3.html">v1.3.3 历史页</a>
     <a href="./v1-3-2.html">v1.3.2 历史页</a>
     <a href="./v1-3.html">v1.3.0 历史页</a>
-    <a href="./v1-2.html">v1.2.0 历史页</a>
-    <a href="./v1-1.html">v1.1.0 历史页</a>
-    <a href="./v1-0.html">v1.0.0 历史页</a>
     <a href="./app">在线演练场</a>
     <a href="https://github.com/yiyisf/reactflow-ui/blob/master/CHANGELOG.md" target="_blank" rel="noreferrer">变更记录</a>
     <a href="https://github.com/yiyisf/reactflow-ui" target="_blank" rel="noreferrer">GitHub</a>
-    <a href="https://www.npmjs.com/package/@yiyi_zhang/reactflow-ui" target="_blank" rel="noreferrer">npm</a>
+    <a href="https://www.npmjs.com/package/@yiyi_zhang/reactflow-ui?activeTab=versions" target="_blank" rel="noreferrer">npm</a>
     <span>© 2026 CMASTER · @yiyi_zhang/reactflow-ui</span>
   </footer>
 
@@ -503,6 +627,186 @@ checkConductorScript(<span class="str">'$.amount &gt; 1000'</span>, <span class=
         if (!navigator.clipboard) { done('浏览器不允许复制，请手动选中命令'); return; }
         navigator.clipboard.writeText(cmd).then(function () { done('已复制'); }, function () { done('复制失败，请手动选中命令'); });
       });
+    })();
+
+    // MCP 演示（模拟数据）：按帧追加对话与 CMASTER 侧的检查；计划生成后停下，等用户确认
+    (function () {
+      var chat = document.getElementById('demo-chat');
+      var trace = document.getElementById('demo-trace');
+      var playBtn = document.getElementById('demo-play');
+      var stepBtn = document.getElementById('demo-step');
+      var resetBtn = document.getElementById('demo-reset');
+      var sceneBtns = Array.prototype.slice.call(document.querySelectorAll('.scene'));
+
+      var ic = function (id, cls) { return '<svg class="ic ic-sm' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + id + '"/></svg>'; };
+      var BADGE = {
+        ok: '<span class="cm-badge cm-badge--success">' + ic('check') + '成功</span>',
+        deny: '<span class="cm-badge cm-badge--failed">' + ic('x') + '已拒绝</span>',
+        running: '<span class="cm-badge cm-badge--running">' + ic('loader-circle', 'spin-ic') + '运行中</span>'
+      };
+      var user = function (text) { return '<div class="msg msg--user"><span class="msg__who">' + ic('user') + '</span><div class="msg__body"><p>' + text + '</p></div></div>'; };
+      var agent = function (html) { return '<div class="msg msg--agent"><span class="msg__who">' + ic('bot') + '</span><div class="msg__body">' + html + '</div></div>'; };
+      var call = function (tool, note, args, status, result) {
+        return '<div class="call"><div class="call__head">' + tool + ' <small>' + note + '</small>' + BADGE[status] + '</div><pre>' + args + (result ? '\n' + result : '') + '</pre></div>';
+      };
+      var step = function (kind, who, title, detail) {
+        var icon = kind === 'ok' ? ic('check') : kind === 'deny' ? ic('x') : ic('loader-circle', 'spin-ic');
+        return '<div class="step step--' + kind + '"><span class="step__dot">' + icon + '</span><div><b><i>' + who + '</i>' + title + '</b><span>' + detail + '</span></div></div>';
+      };
+      var plan = function (withConfirm) {
+        return '<div class="plan"><div class="plan__title">' + ic('list-checks') + '计划：重启应用服务实例<span class="cm-chip">风险 L2</span></div>' +
+          '<dl><dt>能力</dt><dd><span class="cm-mono">app-ops.restart-service</span> v3</dd><dt>参数</dt><dd>appId=order-service，env=TEST</dd><dt>有效期</dt><dd>30 分钟内执行，过期需要重新生成</dd></dl>' +
+          '<div class="plan__note">' + ic('info') + '<span>流程内有变更前置审批：运行会停在审批步骤，由有权限的人在审批系统中处理，智能体不能审批。</span></div>' +
+          (withConfirm
+            ? '<div class="plan__act"><button type="button" class="cm-btn cm-btn--sm cm-btn--primary" data-confirm>' + ic('play') + '确认执行</button><span>智能体在等你确认</span></div>'
+            : '<div class="plan__act"><span>接下来和「重启服务」场景一样：你确认后才会执行。</span></div>') +
+          '</div>';
+      };
+      var tokenOk = step('ok', 'MCP 服务', '校验访问令牌', '调用人 张三，客户端 本地智能体工具，范围：查看可用能力、运行能力');
+
+      var SCENES = {
+        run: [
+          { chat: [user('把 TEST 环境的 order-service 重启一下。')] },
+          {
+            chat: [agent(call('search_capabilities', '检索可用能力', '{ "query": "重启" }', 'ok', '<b>找到 1 项：app-ops.restart-service</b> · 重启应用服务实例 · L2'))],
+            trace: [tokenOk, step('ok', '治理服务', '按开放清单过滤', '只返回开放给张三、允许这类客户端使用的能力')]
+          },
+          {
+            chat: [agent(call('describe_capability', '查看能力说明', '{ "capabilityId": "app-ops.restart-service" }', 'ok', '入参：<b>appId</b>（必填）、<b>env</b>（必填，TEST / PROD）'))],
+            trace: [step('ok', '治理服务', '返回能力说明', '入参定义取自流程的 inputSchema，由流程维护者在页面上维护')]
+          },
+          {
+            chat: [agent(call('plan_capability_run', '生成计划，不执行', '{ "capabilityId": "app-ops.restart-service",\n  "params": { "appId": "order-service", "env": "TEST" } }', 'ok', '') + plan(true) + '<p>计划如上，确认后我再执行。</p>')],
+            trace: [
+              step('ok', 'MCP 服务', '严格检查参数', '只允许声明过的参数，取值符合入参定义'),
+              step('ok', 'MCP 服务', '生成计划', '绑定参数与调用人，30 分钟有效；没有启动任何运行')
+            ],
+            wait: true
+          },
+          { chat: [user('确认执行。')] },
+          {
+            chat: [agent(call('apply_plan', '执行计划', '{ "planId": "plan_8f2c…", "planDigest": "9b1e…",\n  "idempotencyKey": "7d4a…" }', 'running', '已启动运行 <b>wf-3c91…</b>'))],
+            trace: [
+              step('ok', 'MCP 服务', '核对计划与幂等键', '计划属于张三、没过期、内容没被改动；同一幂等键重试不会重复运行'),
+              step('ok', '治理服务', '按张三的权限再判断一次', '开放清单、急停与配额'),
+              step('ok', '治理服务', '写入调用人', '_cmaster.caller = 张三，_cmaster.via.channel = mcp'),
+              step('run', 'Conductor', '启动运行', '与原生 Conductor 启动方式一致')
+            ]
+          },
+          {
+            chat: [agent(call('get_run', '查看运行', '{ "runId": "wf-3c91…" }', 'running', '流程正在检查调用人的权限，之后进入变更前置审批'))],
+            trace: [step('run', '流程', '按场景检查张三的权限', '读取 _cmaster.caller，判断张三能否重启 order-service')]
+          },
+          {
+            chat: [agent(call('get_run', '查看运行', '{ "runId": "wf-3c91…" }', 'ok', '<b>restarted</b>: 2\n<b>changeTicket</b>: CHG-[示例]') + '<p>已完成：order-service 在 TEST 重启了 2 个实例。</p>')],
+            trace: [step('ok', 'MCP 服务', '按披露规则返回输出', '只返回登记为可返回的字段；每次调用都写入审计')],
+            settle: true
+          }
+        ],
+        deny: [
+          { chat: [user('把 PROD 的 order-service 扩容到 10 个实例。')] },
+          {
+            chat: [agent(call('search_capabilities', '检索可用能力', '{ "query": "扩容" }', 'ok', '没有找到可用的能力'))],
+            trace: [tokenOk, step('ok', '治理服务', '按开放清单过滤', '扩容能力没有开放给张三：不出现在结果里，也不提示它是否存在')]
+          },
+          {
+            chat: [agent(call('plan_capability_run', '生成计划，不执行', '{ "capabilityId": "app-ops.scale-out",\n  "params": { "appId": "order-service", "env": "PROD", "replicas": 10 } }', 'deny', '') +
+              '<div class="err"><b>能力 app-ops.scale-out 没有开放给你，或者不存在。</b><span>下一步：用 search_capabilities 查看你可以使用的能力；需要开通时联系能力负责人。</span></div>')],
+            trace: [step('deny', '治理服务', '开放清单判断：没有开放', '拒绝原因不透露能力是否存在'), step('ok', 'MCP 服务', '没有执行任何变更', '拒绝同样写入审计')]
+          },
+          { chat: [agent('<p>这项操作没有开放给你，我没有执行任何变更。需要开通时，请联系能力负责人。</p>')] }
+        ],
+        typo: [
+          { chat: [user('TEST 环境的 order-service 重启一下。')] },
+          {
+            chat: [agent(call('plan_capability_run', '生成计划，不执行', '{ "capabilityId": "app-ops.restart-service",\n  "params": { "appId": "order-service", "<b>evn</b>": "TEST" } }', 'deny', '') +
+              '<div class="err"><b>参数不符合能力的输入定义：不允许的字段 evn；缺少 env</b><span>下一步：按 describe_capability 返回的 inputSchema 修改参数后重新生成计划。</span></div>')],
+            trace: [tokenOk, step('deny', 'MCP 服务', '严格检查参数：拒绝', '写错的字段不会被忽略后改用默认环境')]
+          },
+          {
+            chat: [agent('<p>参数名写错了，我改正后重新生成计划。</p>' + call('plan_capability_run', '生成计划，不执行', '{ "capabilityId": "app-ops.restart-service",\n  "params": { "appId": "order-service", "env": "TEST" } }', 'ok', '') + plan(false))],
+            trace: [step('ok', 'MCP 服务', '严格检查参数', '通过'), step('ok', 'MCP 服务', '生成计划', '绑定参数与调用人，30 分钟有效；没有启动任何运行')]
+          }
+        ]
+      };
+
+      var scene = 'run';
+      var pos = 0;
+      var timer = null;
+      var waiting = false;
+      var EMPTY_CHAT = '<p class="empty">点「播放演示」，看智能体怎么检索能力、生成计划，并在你确认后执行。</p>';
+      var EMPTY_TRACE = '<p class="empty">每一步 CMASTER 做的检查会出现在这里。</p>';
+
+      function setPlay(label, icon) { playBtn.innerHTML = ic(icon) + '<span>' + label + '</span>'; }
+      function stop() { if (timer) { clearInterval(timer); timer = null; } }
+      function finished() { return pos >= SCENES[scene].length; }
+      function refresh() {
+        stepBtn.disabled = finished();
+        if (finished()) setPlay('重新播放', 'rotate-ccw');
+        else if (timer) setPlay('暂停', 'circle-pause');
+        else setPlay(pos === 0 ? '播放演示' : '继续播放', 'play');
+      }
+      function append(box, items) {
+        if (!items || !items.length) return;
+        var empty = box.querySelector('.empty');
+        if (empty) empty.remove();
+        items.forEach(function (html) { box.insertAdjacentHTML('beforeend', html); });
+      }
+      function next() {
+        if (finished()) { stop(); refresh(); return; }
+        var frame = SCENES[scene][pos++];
+        // 上一帧的「确认执行」按钮用过就失效
+        Array.prototype.forEach.call(chat.querySelectorAll('[data-confirm]'), function (b) { b.disabled = true; });
+        if (frame.settle) {
+          // 运行结束：右侧还在转的步骤改为成功
+          Array.prototype.forEach.call(trace.querySelectorAll('.step--run'), function (el) {
+            el.className = 'step step--ok';
+            el.querySelector('.step__dot').innerHTML = ic('check');
+          });
+        }
+        append(chat, frame.chat);
+        append(trace, frame.trace);
+        waiting = !!frame.wait;
+        if (waiting || finished()) stop();
+        refresh();
+      }
+      function reset() {
+        stop();
+        pos = 0;
+        waiting = false;
+        chat.innerHTML = EMPTY_CHAT;
+        trace.innerHTML = EMPTY_TRACE;
+        refresh();
+      }
+      function play() {
+        if (finished()) reset();
+        if (waiting) return;
+        next();
+        if (!waiting && !finished()) timer = setInterval(next, 1400);
+        refresh();
+      }
+
+      playBtn.addEventListener('click', function () {
+        if (timer) { stop(); refresh(); return; }
+        if (waiting) { waiting = false; }
+        play();
+      });
+      stepBtn.addEventListener('click', function () { stop(); waiting = false; next(); });
+      resetBtn.addEventListener('click', reset);
+      chat.addEventListener('click', function (e) {
+        var b = e.target.closest && e.target.closest('[data-confirm]');
+        if (!b || b.disabled) return;
+        waiting = false;
+        play();
+      });
+      sceneBtns.forEach(function (b) {
+        b.addEventListener('click', function () {
+          scene = b.getAttribute('data-scene');
+          sceneBtns.forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+          reset();
+        });
+      });
+      reset();
     })();
   </script>
 </body>

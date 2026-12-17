@@ -77,27 +77,37 @@ CREATE INDEX IF NOT EXISTS t_orch_mcp_audit_event_workflow     ON public.t_orch_
 CREATE INDEX IF NOT EXISTS t_orch_mcp_audit_event_plan         ON public.t_orch_mcp_audit_event (plan_id);
 CREATE INDEX IF NOT EXISTS t_orch_mcp_audit_event_trace        ON public.t_orch_mcp_audit_event (trace_id);
 
--- 按月建分区：运维定时任务每月执行 SELECT public.t_orch_mcp_audit_ensure_partitions(3);
+-- 按月建分区：MCP 服务的内置定时任务每天调用一次（审计写入账号），预建当月与之后 months_ahead 个月的分区，返回新建的数量。
+-- SECURITY DEFINER：以函数属主（执行本脚本的运维账号，也是表的属主）的权限建分区，写入账号不需要建表权限；
+-- 函数只能建本表的月分区，不能做别的 DDL。
 CREATE OR REPLACE FUNCTION public.t_orch_mcp_audit_ensure_partitions(months_ahead integer DEFAULT 3)
-RETURNS void LANGUAGE plpgsql AS $$
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   m date := date_trunc('month', now())::date;
   i integer;
   part text;
+  created integer := 0;
 BEGIN
+  IF months_ahead IS NULL OR months_ahead < 0 OR months_ahead > 12 THEN
+    RAISE EXCEPTION 'months_ahead 取值 0–12，收到 %', months_ahead;
+  END IF;
   FOR i IN 0..months_ahead LOOP
     part := format('t_orch_mcp_audit_event_%s', to_char(m + make_interval(months => i), 'YYYYMM'));
     IF to_regclass('public.' || part) IS NULL THEN
       EXECUTE format(
         'CREATE TABLE public.%I PARTITION OF public.t_orch_mcp_audit_event FOR VALUES FROM (%L) TO (%L)',
         part, m + make_interval(months => i), m + make_interval(months => i + 1));
+      created := created + 1;
     END IF;
   END LOOP;
+  RETURN created;
 END $$;
+
+REVOKE ALL ON FUNCTION public.t_orch_mcp_audit_ensure_partitions(integer) FROM PUBLIC;
 
 SELECT public.t_orch_mcp_audit_ensure_partitions(3);
 
--- 只追加：拒绝更新与删除（账号权限之外的第二道防线）。分区到期删除走运维账号的 DROP / DETACH，不经过此触发器。
+-- 只追加：拒绝更新与删除（账号权限之外的第二道防线）。分区长期保留，服务不删除也不归档。
 CREATE OR REPLACE FUNCTION public.t_orch_mcp_audit_reject_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -125,6 +135,7 @@ CREATE TRIGGER t_orch_mcp_audit_event_no_truncate
 -- GRANT USAGE ON SCHEMA public TO cmaster_mcp_audit_writer;
 -- GRANT INSERT ON public.t_orch_mcp_audit_event TO cmaster_mcp_audit_writer;
 -- GRANT SELECT (writer, writer_seq, hash) ON public.t_orch_mcp_audit_event TO cmaster_mcp_audit_writer;
+-- GRANT EXECUTE ON FUNCTION public.t_orch_mcp_audit_ensure_partitions(integer) TO cmaster_mcp_audit_writer;
 -- CREATE ROLE cmaster_audit_reader LOGIN PASSWORD '...';
 -- GRANT USAGE ON SCHEMA public TO cmaster_audit_reader;
 -- GRANT SELECT ON public.t_orch_mcp_audit_event TO cmaster_audit_reader;

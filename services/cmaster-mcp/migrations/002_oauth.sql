@@ -66,7 +66,7 @@ COMMENT ON COLUMN public.t_orch_mcp_user_revocation.user_id    IS '用户 ID（l
 COMMENT ON COLUMN public.t_orch_mcp_user_revocation.revoked_at IS '最近一次吊销时间（只增不减）';
 COMMENT ON COLUMN public.t_orch_mcp_user_revocation.reason     IS '吊销原因（调用方填写，急停时为 kill_switch）';
 
--- 过期数据清理：运维定时任务每小时执行 SELECT public.t_orch_mcp_purge_expired();
+-- 过期数据清理：MCP 服务的内置定时任务每小时调用一次（业务账号），返回删除的行数。
 CREATE OR REPLACE FUNCTION public.t_orch_mcp_purge_expired()
 RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE n integer;
@@ -75,6 +75,8 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END $$;
+
+REVOKE ALL ON FUNCTION public.t_orch_mcp_purge_expired() FROM PUBLIC;
 
 -- 账号（由 DBA 按实际账号名执行，这里给出模板）：
 -- CREATE ROLE cmaster_mcp_app LOGIN PASSWORD '...';

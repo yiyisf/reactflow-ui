@@ -55,7 +55,7 @@ COMMENT ON COLUMN public.t_orch_mcp_run.attempt_at      IS '最近一次尝试�
 COMMENT ON COLUMN public.t_orch_mcp_run.created_at      IS '登记时间，90 天后清理';
 COMMENT ON COLUMN public.t_orch_mcp_run.started_at      IS '确认启动的时间';
 
--- 过期数据清理（替换 002 的同名函数）：运维定时任务每小时执行 SELECT public.t_orch_mcp_purge_expired();
+-- 过期数据清理（替换 002 的同名函数）：MCP 服务的内置定时任务每小时调用一次（业务账号）。
 -- 计划过期 1 天后删除；运行记录保留 90 天（之后经 MCP 查不到这次运行，Conductor 与审计里仍有）。
 CREATE OR REPLACE FUNCTION public.t_orch_mcp_purge_expired()
 RETURNS integer LANGUAGE plpgsql AS $$
@@ -69,6 +69,8 @@ BEGIN
   GET DIAGNOSTICS r = ROW_COUNT;
   RETURN n + m + r;
 END $$;
+
+REVOKE ALL ON FUNCTION public.t_orch_mcp_purge_expired() FROM PUBLIC;
 
 -- 账号（由 DBA 按实际账号名执行，这里给出模板）：
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON public.t_orch_mcp_plan, public.t_orch_mcp_run TO cmaster_mcp_app;

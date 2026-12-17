@@ -15,6 +15,8 @@ import { AlreadyConsumedError } from '../src/oauth/store.js';
 import { createAdapterFactory } from '../src/oauth/adapter.js';
 import { PgPlanStore } from '../src/plans/pgStore.js';
 import type { PlanRecord, RunRecord } from '../src/plans/store.js';
+import { PgJobStore } from '../src/jobs/store.js';
+import { auditPartitionsJob, auditVerifyJob, purgeExpiredJob } from '../src/jobs/tasks.js';
 
 let pool: pg.Pool;
 let stop: () => Promise<void> = async () => {};
@@ -38,6 +40,7 @@ beforeAll(async () => {
   await pool.query(readFileSync(new URL('../migrations/001_audit.sql', import.meta.url), 'utf8'));
   await pool.query(readFileSync(new URL('../migrations/002_oauth.sql', import.meta.url), 'utf8'));
   await pool.query(readFileSync(new URL('../migrations/003_plans.sql', import.meta.url), 'utf8'));
+  await pool.query(readFileSync(new URL('../migrations/004_jobs.sql', import.meta.url), 'utf8'));
 }, 60_000);
 
 afterAll(async () => {
@@ -286,7 +289,7 @@ describe('计划与运行记录（PostgreSQL）', () => {
 });
 
 describe('数据库命名与注释（内部规范）', () => {
-  const TABLES = ['t_orch_mcp_audit_event', 't_orch_mcp_oidc_payload', 't_orch_mcp_client_status', 't_orch_mcp_user_revocation', 't_orch_mcp_plan', 't_orch_mcp_run'];
+  const TABLES = ['t_orch_mcp_audit_event', 't_orch_mcp_oidc_payload', 't_orch_mcp_client_status', 't_orch_mcp_user_revocation', 't_orch_mcp_plan', 't_orch_mcp_run', 't_orch_mcp_job'];
 
   it('表都在 public schema，名字以 t_orch_mcp_ 开头', async () => {
     const res = await pool.query(
@@ -306,5 +309,97 @@ describe('数据库命名与注释（内部规范）', () => {
       [TABLES],
     );
     expect(missing.rows).toEqual([]);
+  });
+});
+
+describe('内置定时任务（PostgreSQL）', () => {
+  it('租约：到期的任务只有一个实例拿到；租约过期后其他实例接手，原实例的结果被丢弃', async () => {
+    const store = new PgJobStore(pool);
+    expect(await store.claim('lease_test', 'pod-a', 60_000)).toEqual({ state: {} });
+    expect(await store.claim('lease_test', 'pod-b', 60_000)).toBeNull();
+    expect(await store.finish('lease_test', 'pod-b', { status: 'success', nextDueInMs: 0 })).toBe(false);
+    expect(await store.finish('lease_test', 'pod-a', { status: 'success', state: { n: 1 }, nextDueInMs: 3_600_000 })).toBe(true);
+    // 还没到期
+    expect(await store.claim('lease_test', 'pod-b', 60_000)).toBeNull();
+
+    await pool.query(`UPDATE public.t_orch_mcp_job SET next_due_at = now() - interval '1 second' WHERE job_name = 'lease_test'`);
+    expect(await store.claim('lease_test', 'pod-a', 60_000)).toEqual({ state: { n: 1 } });
+    // pod-a 卡住，租约过期，pod-b 接手
+    await pool.query(`UPDATE public.t_orch_mcp_job SET lease_until = now() - interval '1 second' WHERE job_name = 'lease_test'`);
+    expect(await store.claim('lease_test', 'pod-b', 60_000)).toEqual({ state: { n: 1 } });
+    expect(await store.finish('lease_test', 'pod-a', { status: 'success', state: { n: 99 }, nextDueInMs: 0 })).toBe(false);
+    expect(await store.finish('lease_test', 'pod-b', { status: 'failed', error: 'x', nextDueInMs: 300_000 })).toBe(true);
+
+    const [row] = (await store.list()).filter((r) => r.jobName === 'lease_test');
+    expect(row!.lastStatus).toBe('failed');
+    // 失败不更新「最近一次完成」，保留上次成功的时间
+    expect(row!.lastCompletedAt).not.toBeNull();
+    const st = await pool.query(`SELECT state FROM public.t_orch_mcp_job WHERE job_name = 'lease_test'`);
+    expect(st.rows[0].state).toEqual({ n: 1 });
+  });
+
+  it('purge_expired 调用清理函数并返回删除行数', async () => {
+    const r = await purgeExpiredJob(pool).run({});
+    expect(r.status).toBe('success');
+    expect(typeof r.detail!.deleted).toBe('number');
+  });
+
+  it('audit_partitions 已建好的分区不重复建，往后多建时返回新建数量', async () => {
+    expect((await auditPartitionsJob(pool, 3).run({})).detail).toEqual({ created: 0, monthsAhead: 3 });
+    expect((await auditPartitionsJob(pool, 5).run({})).detail).toEqual({ created: 2, monthsAhead: 5 });
+    // 出错的语句用单独的连接：PGlite 的 socket 服务在语句出错后会断开连接（真实 PostgreSQL 不会）
+    const c = await pool.connect();
+    try {
+      await expect(auditPartitionsJob(c as unknown as pg.Pool, 13).run({})).rejects.toThrow(/months_ahead/);
+    } finally {
+      c.release(true);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  });
+
+  it('audit_verify：首次全量、之后增量；改动 checkpoint 行或更早的行都会报警', async () => {
+    let clock = Date.parse('2027-01-10T00:00:00Z');
+    const job = auditVerifyJob(pool, { fullEveryMs: 7 * 86_400_000, now: () => clock });
+    const store = new PgAuditStore(pool);
+    const w = new AuditWriter(store, { writer: 'cmaster-mcp:verify' });
+    for (let i = 0; i < 3; i++) await w.writeSync({ category: 'admin', eventType: 'verify_test', detail: { i } });
+
+    const first = await job.run({});
+    expect(first.status).toBe('success');
+    expect(first.detail).toMatchObject({ full: true, problems: 0, defaultPartitionRows: 0 });
+    const state = first.state as { checkpoints: Record<string, { writerSeq: number }> };
+    expect(state.checkpoints['cmaster-mcp:verify']!.writerSeq).toBe(3);
+
+    await w.writeSync({ category: 'admin', eventType: 'verify_test', detail: { i: 3 } });
+    clock += 86_400_000;
+    const second = await job.run(first.state!);
+    expect(second).toMatchObject({ status: 'success', detail: { full: false, rowsChecked: 1, problems: 0 } });
+
+    // 模拟有人绕过触发器改了数据（测试里用超级用户临时关掉只追加触发器）
+    const tamper = async (sql: string) => {
+      await pool.query('ALTER TABLE public.t_orch_mcp_audit_event DISABLE TRIGGER t_orch_mcp_audit_event_append_only');
+      try {
+        await pool.query(sql);
+      } finally {
+        await pool.query('ALTER TABLE public.t_orch_mcp_audit_event ENABLE TRIGGER t_orch_mcp_audit_event_append_only');
+      }
+    };
+    await tamper(`UPDATE public.t_orch_mcp_audit_event SET detail = '{"i":99}' WHERE writer = 'cmaster-mcp:verify' AND writer_seq = 1`);
+    clock += 86_400_000;
+    // 增量只核对 checkpoint 之后的行，发现不了更早的改动
+    expect((await job.run(second.state!)).status).toBe('success');
+    clock += 7 * 86_400_000;
+    const full = await job.run(second.state!);
+    expect(full.status).toBe('alert');
+    expect(full.detail).toMatchObject({ full: true });
+    expect(full.message).toMatch(/cmaster-mcp:verify#1 hash_mismatch/);
+    // 有问题的链不推进 checkpoint，下次继续报
+    expect((full.state as typeof state).checkpoints['cmaster-mcp:verify']).toBeUndefined();
+
+    await tamper(`UPDATE public.t_orch_mcp_audit_event SET hash = decode(repeat('00', 32), 'hex') WHERE writer = 'cmaster-mcp:verify' AND writer_seq = 4`);
+    clock += 86_400_000;
+    const incremental = await job.run({ ...second.state!, lastFullAt: clock });
+    expect(incremental.status).toBe('alert');
+    expect(incremental.message).toMatch(/cmaster-mcp:verify#4 checkpoint_mismatch/);
   });
 });

@@ -23,6 +23,7 @@ import type { AiStore } from './aiStore';
 import type { LibraryStore } from './libraryStore';
 import type { ToolRegistry } from '../services/ai/toolRegistry';
 import type { LibraryCatalog } from '../library/catalog';
+import type { SessionManager } from '../services/ai/sessionManager';
 
 export interface IdeStores {
     aiStore: UseBoundStore<StoreApi<AiStore>>;
@@ -30,6 +31,8 @@ export interface IdeStores {
     toolRegistry: ToolRegistry;
     /** 本实例的流程库目录（LibraryProvider 规范化后的单一数据源）；每个实例独立，不是全局单例 */
     libraryCatalog?: LibraryCatalog;
+    /** 本实例的会话管理器（支持多会话列表、IndexedDB / 宿主 Provider 存储与多标签页协调） */
+    sessionManager?: SessionManager;
 }
 
 const IdeStoresContext = createContext<IdeStores | null>(null);

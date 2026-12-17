@@ -5,6 +5,7 @@
 import type { LibraryProvider } from '../library/types';
 import type { TelemetrySink } from '../telemetry/types';
 import type { AgentGrantProvider, CapabilityExposureProvider } from '../exposure/types';
+import type { SessionStorageProvider } from '../services/ai/sessionStorage';
 
 export interface OnboardingContext {
     env: 'TEST' | 'PROD';
@@ -54,5 +55,7 @@ export interface IdeProviders {
     capabilities?: CapabilityExposureProvider;
     /** 智能体授权管理（1.4.0），接 CMASTER MCP 服务的授权管理接口 */
     agentGrants?: AgentGrantProvider;
+    /** AI 会话持久化数据源（默认浏览器端 IndexedDB；对接服务端后支持跨设备与团队共享会话） */
+    sessions?: SessionStorageProvider;
     // 预留：review?、templates?、executionSamples?（1.5.0 / 1.6.0）
 }

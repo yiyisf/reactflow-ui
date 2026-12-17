@@ -8,6 +8,7 @@ import { callAICopilotStream, CONDUCTOR_SYSTEM_PROMPT, ChatMessage, AIServiceCon
 import { generateWorkflowSuggestionPrompt } from '../../services/promptTemplates';
 import { AIChatMessage } from '../../types/workflow';
 import { applyWorkflowDiff, parseDiffFromAIResponse } from '../../utils/workflowDiff';
+import { buildModelHistory, formatSessionMemory, type HistoryMessage } from '../../services/ai/conversationMemory';
 import { TaskType } from '../../types/conductor';
 import { Check, Copy, Rocket, Sparkles, Square, Trash2 } from 'lucide-react';
 
@@ -136,19 +137,25 @@ const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
         }
     }, [messages, isOpen, streamingContent]);
 
-    // 构建多轮对话的完整消息历史
+    // 构建带预算保护与早期摘要压缩的多轮对话历史（R11：防止旧版面板长会话溢出模型窗口）
     const buildChatHistory = useCallback((userInput: string): ChatMessage[] => {
-        const history: ChatMessage[] = [
-            { role: 'system', content: CONDUCTOR_SYSTEM_PROMPT }
-        ];
+        const normalized: HistoryMessage[] = messages
+            .filter(m => m.id !== WELCOME_MESSAGE.id && m.content && !m.thinking)
+            .map(m => ({
+                id: m.id,
+                role: m.role === 'user' ? 'user' : 'assistant',
+                content: m.content ?? '',
+            }));
+        const built = buildModelHistory(normalized);
+        const memoryBlock = formatSessionMemory([], built.earlierDigest);
+        const systemContent = memoryBlock
+            ? `${CONDUCTOR_SYSTEM_PROMPT}\n\n${memoryBlock}`
+            : CONDUCTOR_SYSTEM_PROMPT;
 
-        for (const msg of messages) {
-            if (msg.role === 'user' && msg.content) {
-                history.push({ role: 'user', content: msg.content });
-            } else if (msg.role === 'ai' && msg.content && !msg.thinking) {
-                history.push({ role: 'assistant', content: msg.content });
-            }
-        }
+        const history: ChatMessage[] = [
+            { role: 'system', content: systemContent },
+            ...built.messages.map(m => ({ role: m.role as 'user' | 'assistant', content: m.content })),
+        ];
 
         const prompt = generateWorkflowSuggestionPrompt(userInput, workflowDef);
         history.push({ role: 'user', content: prompt });

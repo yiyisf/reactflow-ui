@@ -252,6 +252,7 @@ function DemoApp() {
             themeColor={themeColor}
             layoutDirection="LR"
             aiConfig={aiConfig}
+            sessionPersist={true}
             onSave={handleSave}
             onWorkflowChange={handleWorkflowChange}
             onRequestImport={() => {

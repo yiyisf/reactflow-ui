@@ -86,11 +86,18 @@ const RULES: IntentRule[] = [
 
 const VAGUE_PREFIXES = ['帮我', '做一个', '来个', '弄个', '需要一个'];
 const VAGUE_GENERIC_NOUNS = ['流程', '工作流', '自动化'];
+/** 多轮追问指代模式：依赖上一轮上下文的短句（不应在多轮中被误判为 VAGUE 弹澄清卡） */
+const FOLLOW_UP_PATTERNS = [
+    /^(继续|接着|再来|重试|好的|可以|行|没问题|确认|按刚才|按上面|照这个|就这样|对的)/,
+    /刚才|上面|之前|上一个|这一版|微调|补充一点|再改一下|顺便/,
+];
 
 /**
- * 对用户输入进行意图分类
+ * 对用户输入进行意图分类。
+ * @param input 当前用户输入
+ * @param previousIntent 上一轮有效意图（多轮追问如「继续」「按刚才说的改」时沿用上一轮上下文粒度，避免误判为 VAGUE）
  */
-export function classifyIntent(input: string): Intent {
+export function classifyIntent(input: string, previousIntent?: Intent): Intent {
     const normalized = input.toLowerCase().trim();
 
     // 先检查正则模式（更精准）
@@ -109,10 +116,19 @@ export function classifyIntent(input: string): Intent {
         }
     }
 
+    // 多轮追问检测：已有上一轮明确意图且本句为指代/延续性短语时，继承上一轮意图而非触发 VAGUE
+    if (previousIntent && previousIntent !== 'VAGUE') {
+        if (FOLLOW_UP_PATTERNS.some(p => p.test(normalized))) {
+            return previousIntent;
+        }
+    }
+
     // 意图模糊检测（在 GENERAL 兜底之前）
 
-    // 短输入（< 12 字符）且未匹配任何明确意图
-    if (normalized.length < 12) return 'VAGUE';
+    // 短输入（< 12 字符）且未匹配任何明确意图；但若处于多轮对话中（有 previousIntent），归为 GENERAL 而非强制弹澄清卡
+    if (normalized.length < 12) {
+        return previousIntent && previousIntent !== 'VAGUE' ? 'GENERAL' : 'VAGUE';
+    }
 
     // 含模糊前缀但没有清晰的领域上下文
     const hasVaguePrefix = VAGUE_PREFIXES.some(p => normalized.includes(p));

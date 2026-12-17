@@ -44,7 +44,10 @@ import type { PartialAcceptSelection } from './services/ai/toolExecutor';
 import { applyPartialProposal, describeDiff } from './services/ai/toolExecutor';
 import type { AiEvent } from './types/aiEvents';
 import type { IdeDraft } from './services/ai/draftPersistence';
-import { isMeaningfulDraft, loadDraft, saveDraft, clearDraft } from './services/ai/draftPersistence';
+import { isMeaningfulDraft, saveDraft, clearDraft } from './services/ai/draftPersistence';
+import type { MemoryBudgetConfig } from './services/ai/conversationMemory';
+import type { ConversationSessionMeta, SessionStorageProvider } from './services/ai/sessionStorage';
+import { SessionManager } from './services/ai/sessionManager';
 
 import { useOnboardingController, OnboardingToolbarButtons, OnboardingOverlays } from './components/onboarding/OnboardingController';
 import './styles/tokens.css';
@@ -304,6 +307,25 @@ export interface AiWorkflowIDEProps {
      * 集成方可用它把草稿存到自己的后端，而非（或除了）localStorage。
      */
     onDraftChange?: (draft: IdeDraft) => void;
+
+    // ── 多会话管理、浏览器端 IndexedDB 持久化与分层记忆配置 ──────────────────
+    /**
+     * 会话持久化扩展点（与 `providers.sessions` 等价，此专用 prop 优先级更高）。
+     * 缺省使用浏览器端 IndexedDB 实现；未来对接服务端跨设备存储时传入自定义实现即可。
+     */
+    sessionProvider?: SessionStorageProvider;
+    /**
+     * 是否开启浏览器端多会话持久化与多标签页独立会话协调（默认 `false`，与 `draftPersist` 一致保持向后兼容；传入 `sessionProvider` 时自动启用）。
+     * - `true` 或 `{ namespace?: string; restoreWorkflow?: boolean }`：使用 IndexedDB 持久化对话与会话记忆，支持多浏览器标签页独立会话与实时同步；
+     * - `false`：仅在当前页面内存中维护多会话，不写入浏览器存储。
+     */
+    sessionPersist?: boolean | { namespace?: string; restoreWorkflow?: boolean };
+    /** 初始打开的会话 ID（可选） */
+    defaultSessionId?: string;
+    /** 当前会话切换或新建时的回调 */
+    onSessionChange?: (session: ConversationSessionMeta) => void;
+    /** 分层记忆预算与后台自动整理配置 */
+    memory?: MemoryBudgetConfig;
 }
 
 export interface AiWorkflowIDERef {
@@ -358,13 +380,22 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         aiPermissions,
         draftPersist = false,
         onDraftChange,
+        sessionProvider: sessionProviderProp,
+        sessionPersist = false,
+        defaultSessionId,
+        onSessionChange,
+        memory,
     } = props;
 
     const workflowStore = useWorkflowStore();
 
-    // 扩展点解析：libraryProvider prop > providers prop > 外层 WorkflowIdeProvider
-    const resolvedProviders = useResolvedProviders(providersProp, { library: libraryProviderProp });
+    // 扩展点解析：专用 prop > providers prop > 外层 WorkflowIdeProvider
+    const resolvedProviders = useResolvedProviders(providersProp, {
+        library: libraryProviderProp,
+        sessions: sessionProviderProp,
+    });
     const libraryProvider = resolvedProviders.library;
+    const sessionProvider = resolvedProviders.sessions;
 
     // 接入埋点（无 telemetry sink 时为空操作；只上报事件名与简单属性，不含内容）
     const telemetrySink = resolvedProviders.telemetry;
@@ -408,13 +439,70 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     // library, and custom-tool registry instead of sharing a page-wide singleton —
     // mounting a second instance no longer stomps the first's state. workflowStore
     // (canvas/task-graph) remains a shared singleton — see ideStoresContext.tsx.
-    const [stores] = useState(() => ({
-        aiStore: createAiStore(aiConfigStorageKey ?? 'ai-workflow-config'),
-        libraryStore: createLibraryStore(),
-        toolRegistry: new ToolRegistry(),
-        // 每个实例独立的流程库目录：静态 prop 与 Provider 规范化后的唯一数据源
-        libraryCatalog: new LibraryCatalog(),
-    }));
+    const [restoredDraft, setRestoredDraft] = useState<{ savedAt: number } | null>(null);
+    const runnerResetRef = useRef<(() => void) | null>(null);
+    const registerRunnerReset = useCallback((fn: () => void) => {
+        runnerResetRef.current = fn;
+    }, []);
+    const propDefRef = useRef(propDef);
+    propDefRef.current = propDef;
+    const onSessionChangeRef = useRef(onSessionChange);
+    onSessionChangeRef.current = onSessionChange;
+
+    const sessionNamespace = typeof sessionPersist === 'object' && sessionPersist?.namespace
+        ? sessionPersist.namespace
+        : (aiConfigStorageKey || 'default');
+    const allowWorkflowRestore = typeof sessionPersist === 'object' && sessionPersist?.restoreWorkflow !== undefined
+        ? sessionPersist.restoreWorkflow
+        : true;
+    const draftKey = draftPersist ? draftPersist.key : null;
+
+    const [stores] = useState(() => {
+        const instanceAiStore = createAiStore(aiConfigStorageKey ?? 'ai-workflow-config');
+        const manager = new SessionManager({
+            aiStore: instanceAiStore,
+            provider: sessionProvider,
+            persist: Boolean(sessionProvider) || Boolean(sessionPersist),
+            namespace: sessionNamespace,
+            workflowName: propDef?.name,
+            initialSessionId: defaultSessionId,
+            // 仅在未受控画布（未传 workflowDef）时迁移/恢复旧版草稿，统一由 SessionManager 顺序接管，避免双路初始化覆盖
+            legacyDraftKey: !propDef ? draftKey : null,
+            onLegacyDraftRestored: (savedAt) => setRestoredDraft({ savedAt }),
+            restoreWorkflowOnLoad: !propDef && allowWorkflowRestore,
+            getWorkflowDef: () => useWorkflowStore.getState().getEditingWorkflowDef(),
+            onRestoreWorkflowDef: (def) => {
+                // 宿主显式受控传入 workflowDef 时不覆盖宿主画布
+                if (propDefRef.current || !def) return;
+                useWorkflowStore.getState().setWorkflow(def);
+                useWorkflowStore.getState().setMode('edit');
+            },
+            onSessionChange: (meta) => onSessionChangeRef.current?.(meta),
+            onAbortRunner: () => runnerResetRef.current?.(),
+        });
+        return {
+            aiStore: instanceAiStore,
+            libraryStore: createLibraryStore(),
+            toolRegistry: new ToolRegistry(),
+            // 每个实例独立的流程库目录：静态 prop 与 Provider 规范化后的唯一数据源
+            libraryCatalog: new LibraryCatalog(),
+            sessionManager: manager,
+        };
+    });
+
+    useEffect(() => {
+        void stores.sessionManager.initialize();
+        return () => {
+            stores.sessionManager.dispose();
+        };
+    }, [stores.sessionManager]);
+
+    useEffect(() => {
+        stores.sessionManager.updateScope({
+            namespace: sessionNamespace,
+            ...(workflowStore.workflowDef?.name ? { workflowName: workflowStore.workflowDef.name } : {}),
+        });
+    }, [stores.sessionManager, sessionNamespace, workflowStore.workflowDef?.name]);
     const libraryCatalog = stores.libraryCatalog;
     const aiStore = stores.aiStore();
     const libraryStore = stores.libraryStore();
@@ -523,33 +611,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         }
     }, [propDef]);
 
-    // ── Draft persistence（M1.4：刷新不丢工作）───────────────────────────────
-    const draftKey = draftPersist ? draftPersist.key : null;
-    const [restoredDraft, setRestoredDraft] = useState<{ savedAt: number } | null>(null);
-
-    // Restore on mount only. Skipped entirely when a `workflowDef` prop is given —
-    // loading a specific workflow by prop is an explicit intent that a stale local
-    // draft must never silently override.
-    useEffect(() => {
-        if (!draftKey || propDef) return;
-        const draft = loadDraft(draftKey);
-        if (!draft) return;
-        if (draft.workflowDef) {
-            useWorkflowStore.getState().setWorkflow(draft.workflowDef);
-            useWorkflowStore.getState().setMode('edit');
-        }
-        stores.aiStore.getState().hydrateFromDraft(
-            draft.messages ?? [],
-            draft.pendingProposal ?? null,
-            draft.durableCheckpoint ?? null,
-            draft.sessionNotes ?? null,
-        );
-        setRestoredDraft({ savedAt: draft.savedAt });
-        // Intentionally mount-only: whether to restore is decided once from the
-        // props this instance was created with, not re-evaluated on every change.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
+    // ── Draft persistence（M1.4：刷新不丢工作，恢复阶段已统一合入 SessionManager.initialize 顺序执行）─
     // Debounced auto-save: workflowDef / messages / pendingProposal / durableCheckpoint → localStorage + onDraftChange.
     const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
@@ -568,21 +630,25 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
                 pendingProposal: proposal,
                 durableCheckpoint: checkpoint,
                 sessionNotes: stores.aiStore.getState().sessionNotes,
+                rollingSummary: stores.aiStore.getState().rollingSummary,
                 savedAt: Date.now(),
             };
             if (draftKey) saveDraft(draftKey, draft);
             onDraftChange?.(draft);
         }, 500);
         return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
-    }, [workflowStore.workflowDef, aiStore.messages, aiStore.pendingProposal, aiStore.durableCheckpoint, aiStore.sessionNotes, draftKey, onDraftChange]);
+    }, [workflowStore.workflowDef, aiStore.messages, aiStore.pendingProposal, aiStore.durableCheckpoint, aiStore.sessionNotes, aiStore.rollingSummary, draftKey, onDraftChange]);
 
     const handleDiscardRestore = useCallback(() => {
-        if (draftKey) clearDraft(draftKey);
+        if (draftKey) {
+            clearDraft(draftKey);
+            void stores.sessionManager.deleteSession(`migrated_${draftKey}`);
+        }
         useWorkflowStore.getState().createBlankWorkflow();
         stores.aiStore.getState().clearMessages();
         stores.aiStore.getState().clearUndo();
         setRestoredDraft(null);
-    }, [draftKey]);
+    }, [draftKey, stores.sessionManager, stores.aiStore]);
 
     // ── Execution data ──────────────────────────────────────────────────────
     useEffect(() => {
@@ -725,7 +791,10 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         const appliedDiff = selection
             ? { ...diff, added: [...selection.added], modified: [...selection.modified], removed: [...selection.removed] }
             : diff;
-        aiStore.addSessionNote(`${selection ? '部分应用' : '应用'}了变更方案：${describeDiff(appliedDiff)}`);
+        aiStore.addSessionNote(
+            `${selection ? '部分应用' : '应用'}了变更方案：${describeDiff(appliedDiff)}`,
+            { source: 'card', category: 'decision' },
+        );
 
         // Clear proposal BEFORE setWorkflow so nodes render without diff badges in the new state.
         aiStore.recordAccept();
@@ -788,7 +857,12 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
 
     const handleReject = useCallback(() => {
         const rejected = stores.aiStore.getState().pendingProposal;
-        if (rejected) aiStore.addSessionNote(`用户拒绝了变更方案（${describeDiff(rejected.diff)}），不要原样再提`);
+        if (rejected) {
+            aiStore.addSessionNote(
+                `用户拒绝了变更方案（${describeDiff(rejected.diff)}），不要原样再提`,
+                { source: 'card', category: 'decision' },
+            );
+        }
         aiStore.recordReject();
         onAiEvent?.({ type: 'proposal:rejected', timestamp: Date.now() });
         if (onAiMetrics) onAiMetrics(aiStore.getMetrics());
@@ -848,6 +922,8 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
                     aiPermissions={aiPermissions}
                     promptCatalogLimit={promptCatalogLimit}
                     promptSchemaLimit={libraryProvider ? (promptCatalogLimit ?? DEFAULT_PROMPT_CATALOG_LIMIT) : undefined}
+                    memory={memory}
+                    onRegisterRunnerReset={registerRunnerReset}
                     canvasOpen={canvasDrawerOpen}
                     onOpenCanvas={() => setCanvasDrawerOpen(true)}
                     onCloseCanvas={() => {

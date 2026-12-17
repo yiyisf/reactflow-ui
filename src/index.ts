@@ -123,6 +123,13 @@ export type {
     StartTrialResult,
     PromotionStatus,
 } from './providers/types';
+export type {
+    SessionStorageProvider,
+    SessionScope,
+    ConversationSession,
+    ConversationSessionMeta,
+    SessionSaveOptions,
+} from './services/ai/sessionStorage';
 // v1.4.0 AI 能力开放：扩展点契约与操作用户标准字段 `_cmaster`
 export type {
     RiskLevel,

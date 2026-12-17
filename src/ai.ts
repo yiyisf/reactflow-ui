@@ -22,8 +22,41 @@ export { BASE_SYSTEM_PROMPT, buildSystemPrompt } from './services/ai/systemPromp
 // ── 传输层反转（生产环境推荐 endpoint 代理模式，取代浏览器直连模型服务商） ──
 export type { AiTransport, AgentRequest } from './services/ai/transport';
 
-// ── 草稿持久化（刷新不丢工作） ──────────────────────────────────────────────
+// ── 草稿持久化与多会话存储扩展点（IndexedDB 默认 + 服务端扩展 + 多标签同步） ──
 export type { IdeDraft } from './services/ai/draftPersistence';
+export {
+    createBrowserSessionStorageProvider,
+    createMemorySessionStorageProvider,
+    deriveSessionTitle,
+    isMeaningfulSession,
+    mergeConflictedSession,
+    SessionConflictError,
+} from './services/ai/sessionStorage';
+export type {
+    SessionStorageProvider,
+    SessionScope,
+    ConversationSession,
+    ConversationSessionMeta,
+    SessionSaveOptions,
+    BrowserSessionStorageOptions,
+} from './services/ai/sessionStorage';
+export { SessionManager } from './services/ai/sessionManager';
+export type { SessionManagerOptions } from './services/ai/sessionManager';
+export { MultiTabCoordinator, createBrowserBroadcastBus, createInMemoryTabBusHub } from './services/ai/multiTabCoordinator';
+export type { TabBroadcastBus, MultiTabMessage, MultiTabCoordinatorOptions } from './services/ai/multiTabCoordinator';
+export type {
+    MemoryBudgetConfig,
+    RollingSummaryState,
+    SessionNote,
+    ToolCallTrace,
+    TranscriptSearchHit,
+} from './services/ai/conversationMemory';
+export {
+    buildModelHistory,
+    resolveMemoryBudgets,
+    inferModelContextWindow,
+    searchConversationTranscript,
+} from './services/ai/conversationMemory';
 
 // ── 扩展点：自定义工具 / 校验规则 / Schema ──────────────────────────────────
 export type { CustomTool } from './services/ai/toolRegistry';

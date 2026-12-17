@@ -419,7 +419,22 @@ async function* streamAnthropic(
         messages: chatMessages,
         stream: true,
     };
-    if (systemMsg) body.system = systemMsg.content;
+    if (systemMsg) {
+        const boundary = '\n\n<!-- cmaster:dynamic-context -->\n\n';
+        const idx = systemMsg.content.indexOf(boundary);
+        if (idx > 0) {
+            const staticPrefix = systemMsg.content.slice(0, idx);
+            const dynamicSuffix = systemMsg.content.slice(idx + boundary.length);
+            body.system = dynamicSuffix
+                ? [
+                    { type: 'text', text: staticPrefix, cache_control: { type: 'ephemeral' } },
+                    { type: 'text', text: dynamicSuffix },
+                ]
+                : [{ type: 'text', text: staticPrefix, cache_control: { type: 'ephemeral' } }];
+        } else {
+            body.system = systemMsg.content;
+        }
+    }
     if (anthropicTools.length > 0) body.tools = anthropicTools;
 
     const response = await directFetch(`${resolved.baseUrl}/messages`, {

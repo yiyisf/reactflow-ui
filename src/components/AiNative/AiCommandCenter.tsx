@@ -2,18 +2,40 @@
  * AiCommandCenter — AI chat panel (left side of AiWorkflowIDE)
  *
  * Tabs: 对话 | 工作流库
- * Features: welcome chips, API-key onboarding, pending-proposal guard,
- *           streaming messages, tool-call pipeline.
+ * Features:
+ * - Multi-session management & multi-tab coordination (SessionHistoryPopover)
+ * - Layered conversation memory inspector & manual compaction (SessionMemoryPanel)
+ * - Smart scroll-lock with floating "回到底部" pill (R10)
+ * - Continue typing & queuing while AI is streaming
+ * - @ context mentions (canvas tasks & workflow library items) + slash commands (/new, /compact, /memory, /clear)
+ * - Message actions: pin to memory, edit & resend, regenerate, collapsible intermediate reasoning
+ * - Long-session message windowing (>120 messages)
  */
 
-import { RotateCcw, X } from 'lucide-react';
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import {
+    ArrowDown,
+    AtSign,
+    Bookmark,
+    Check,
+    Clock,
+    FolderOpen,
+    ListPlus,
+    Lock,
+    Pencil,
+    Plus,
+    RotateCcw,
+    Sparkles,
+    TriangleAlert,
+    X,
+} from 'lucide-react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import useWorkflowStore from '../../store/workflowStore';
 import { useIdeStores } from '../../store/ideStoresContext';
 import { AgentRunner, formatPlanForModel, formatClarificationAnswer } from '../../services/ai/agentRunner';
 import type { AgentRunnerOptions } from '../../services/ai/agentRunner';
+import { resolveMemoryBudgets, type MemoryBudgetConfig } from '../../services/ai/conversationMemory';
 import type { WorkflowInstance } from '../../types/conductor';
-import type { ClarificationOption, RepairAction } from '../../store/aiStore';
+import type { AiChatMessage, ClarificationOption, RepairAction } from '../../store/aiStore';
 import { isRepairActionExecutable, type RepairCapabilities } from './repairActions';
 import PlanCard from './PlanCard';
 import RepairCard from './RepairCard';
@@ -25,6 +47,8 @@ import AgentTimeline from './AgentTimeline';
 import TurnNotices from './TurnNotices';
 import FailureSummaryCard from './FailureSummaryCard';
 import WorkflowRunCard from './WorkflowRunCard';
+import { SessionHistoryPopover } from './SessionHistoryPopover';
+import { SessionMemoryPanel } from './SessionMemoryPanel';
 import type { ExecutionActions } from '../../types/workflow';
 import type { AiEvent } from '../../types/aiEvents';
 import LibraryPanel from './LibraryPanel';
@@ -38,6 +62,8 @@ interface AiCommandCenterProps {
     promptCatalogLimit?: number;
     /** 任务 Schema 注入提示词的条数上限（缺省不限制） */
     promptSchemaLimit?: number;
+    /** 分层记忆与上下文压缩配置 */
+    memory?: MemoryBudgetConfig;
     showConfigButton?: boolean;
     onShowConfig: () => void;
     executionActions?: ExecutionActions;
@@ -59,7 +85,31 @@ interface AiCommandCenterProps {
     onAccept?: () => void;
     /** Reject the pending proposal */
     onReject?: () => void;
+    /** 向宿主暴露当前 runner 的重置回调（切换会话时由 SessionManager 调用） */
+    onRegisterRunnerReset?: (resetFn: () => void) => void;
 }
+
+interface ContextAttachment {
+    kind: 'task' | 'library';
+    id: string;
+    label: string;
+    detail: string;
+}
+
+interface SlashCommandItem {
+    cmd: string;
+    label: string;
+    desc: string;
+}
+
+const SLASH_COMMANDS: SlashCommandItem[] = [
+    { cmd: '/new', label: '新建独立会话', desc: '保存当前对话并开启全新会话' },
+    { cmd: '/compact', label: '整理早期对话', desc: '将早期轮次压缩为结构化摘要，释放上下文' },
+    { cmd: '/memory', label: '查看会话记忆', desc: '查看、添加或编辑长期约定与固定事实' },
+    { cmd: '/clear', label: '清空当前对话', desc: '重置当前会话的消息与草稿状态' },
+];
+
+const INITIAL_VISIBLE_MESSAGES = 120;
 
 // ─── Markdown renderer ────────────────────────────────────────────────────────
 
@@ -134,9 +184,8 @@ function buildWelcomeChips(
                 '设计一个 CI/CD 部署流水线',
             ].slice(0, 4);
         }
-        // Library present but no L2 items: fall back to generic chips so onboarding is never blank.
         if (libraryItems.length > 0) return FALLBACK_EMPTY_CHIPS;
-        return [];  // template gallery replaces chips when canvas is empty and no library
+        return [];
     }
     return [
         '解读一下当前工作流的业务逻辑',
@@ -168,7 +217,6 @@ function getRuntimeStatus(
     return 'running';
 }
 
-/** First failed task's ref + failure reason, for FailureSummaryCard (M4.1). Task *type* comes from taskMap, not executionData. */
 function getFirstFailedTask(
     executionData?: Record<string, any> | null,
 ): { ref: string; reason?: string } | null {
@@ -208,7 +256,6 @@ function buildRuntimeChips(
             '有哪些任务耗时较长，如何优化？',
         ];
     }
-    // running
     return [
         `解释「${workflowName}」当前的执行进度`,
         '当前执行路径与预期是否一致？',
@@ -222,7 +269,6 @@ function buildNodeChips(
     taskType: string,
     executionStatus?: string,
 ): string[] {
-    // Run-mode: failure analysis chips take priority
     const isFailed = executionStatus === 'FAILED' || executionStatus === 'FAILED_WITH_TERMINAL_ERROR' || executionStatus === 'TIMED_OUT';
     if (isFailed) {
         return [
@@ -243,6 +289,19 @@ function buildNodeChips(
     return [...base, `在「${taskRef}」之后插入一个新任务`];
 }
 
+function buildTextWithAttachments(text: string, attachments: ContextAttachment[]): { display: string; modelText?: string } {
+    if (attachments.length === 0) return { display: text };
+    const tags = attachments.map(a => `@${a.label}`).join(' ');
+    const display = `${tags} ${text}`.trim();
+    const details = attachments
+        .map(a => `[引用${a.kind === 'task' ? '画布节点' : '流程库能力'} ${a.label}]\n${a.detail}`)
+        .join('\n\n');
+    return {
+        display,
+        modelText: `${text}\n\n---\n附加上下文引用：\n${details}`,
+    };
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
@@ -250,6 +309,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
     systemPromptExtra,
     promptCatalogLimit,
     promptSchemaLimit,
+    memory,
     showConfigButton = true,
     onShowConfig,
     executionActions,
@@ -262,11 +322,16 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
     onPollExecution,
     onAccept,
     onReject,
+    onRegisterRunnerReset,
 }) => {
-    const { aiStore, libraryStore, toolRegistry, libraryCatalog } = useIdeStores();
-    // 订阅目录状态：配置了 Provider 时，即使目录尚未加载完成 / 加载失败也显示「工作流库」标签页
+    const { aiStore, libraryStore, toolRegistry, libraryCatalog, sessionManager } = useIdeStores();
     useLibraryCatalogSnapshot(libraryCatalog);
     const {
+        activeSessionId,
+        activeSessionTitle,
+        sessionSaveError,
+        setSessionSaveError,
+        remoteLockedByTab,
         messages,
         isStreaming,
         streamingText,
@@ -279,6 +344,10 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
         pendingClarification,
         pendingRecommendation,
         pendingAutoSend,
+        queuedInputs,
+        enqueueInput,
+        shiftQueuedInput,
+        removeQueuedInput,
         toolStatus,
         timelineEntries,
         synthesisPhase,
@@ -289,6 +358,14 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
         retryInput,
         retryModelText,
         setRetryInput,
+        sessionNotes,
+        rollingSummary,
+        isCompacting,
+        lastPromptTokens,
+        addSessionNote,
+        updateSessionNote,
+        removeSessionNote,
+        truncateMessagesFrom,
         clearMessages,
         clearPlan,
         clearRepair,
@@ -301,7 +378,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
 
     const workflowDef = useWorkflowStore(s => s.workflowDef);
     const selectedTask = useWorkflowStore(s => s.selectedTask);
-    // 沙箱实例只在浏览器里，修复动作（重跑 / 跳过 / 重试）调宿主接口会找不到它
     const isSandboxInstance = useWorkflowStore(s => s.workflowInstance?.isSandbox === true);
     const selectTaskAction = useWorkflowStore(s => s.selectTaskAction);
     const mode = useWorkflowStore(s => s.mode);
@@ -313,37 +389,106 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
 
     const [inputValue, setInputValue] = useState('');
     const [activeTab, setActiveTab] = useState<'chat' | 'library'>('chat');
-    // Inline execution run card
     const [showRunCard, setShowRunCard] = useState(false);
-    // M4.1: FailureSummaryCard dismissal, reset per execution instance (not per render)
     const [dismissedFailureFor, setDismissedFailureFor] = useState<string | null>(null);
+    const [openDrawer, setOpenDrawer] = useState<'none' | 'sessions' | 'memory'>('none');
+    const [attachments, setAttachments] = useState<ContextAttachment[]>([]);
+    const [showMentionMenu, setShowMentionMenu] = useState(false);
+    const [mentionFilter, setMentionFilter] = useState('');
+    const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+    const [editingMsgText, setEditingMsgText] = useState('');
+    const [pinnedToastMsgId, setPinnedToastMsgId] = useState<string | null>(null);
+    const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_MESSAGES);
+    const [isNearBottom, setIsNearBottom] = useState(true);
 
+    const messagesContainerRef = useRef<HTMLDivElement>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const stickToBottomRef = useRef(true);
 
-    // AgentRunner owns the agentic loop; options can change every render (props),
-    // so a "latest" ref feeds them to the runner without recreating the instance.
-    const optionsRef = useRef<AgentRunnerOptions>({ systemPrompt, systemPromptExtra, aiPermissions, onAiEvent, promptCatalogLimit, promptSchemaLimit });
-    optionsRef.current = { systemPrompt, systemPromptExtra, aiPermissions, onAiEvent, promptCatalogLimit, promptSchemaLimit };
-    const [runner] = useState(() => new AgentRunner(() => optionsRef.current, { aiStore, libraryStore, toolRegistry, libraryCatalog }));
+    const optionsRef = useRef<AgentRunnerOptions>({
+        systemPrompt,
+        systemPromptExtra,
+        aiPermissions,
+        onAiEvent,
+        promptCatalogLimit,
+        promptSchemaLimit,
+        memory,
+    });
+    optionsRef.current = {
+        systemPrompt,
+        systemPromptExtra,
+        aiPermissions,
+        onAiEvent,
+        promptCatalogLimit,
+        promptSchemaLimit,
+        memory,
+    };
+    const [runner] = useState(() => new AgentRunner(
+        () => optionsRef.current,
+        {
+            aiStore,
+            libraryStore,
+            toolRegistry,
+            libraryCatalog,
+            acquireTurnLock: sessionManager ? () => sessionManager.acquireTurnLock() : undefined,
+        },
+    ));
 
     useEffect(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [messages, streamingText]);
+        onRegisterRunnerReset?.(() => runner.reset());
+    }, [onRegisterRunnerReset, runner]);
+
+    // R10：智能滚动跟随——只有用户原本处于底部附近时才自动滚到底部，翻看早期消息时绝不强拽回底部
+    const handleMessagesScroll = useCallback(() => {
+        const el = messagesContainerRef.current;
+        if (!el) return;
+        const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+        const near = distanceToBottom <= 72;
+        stickToBottomRef.current = near;
+        setIsNearBottom(near);
+    }, []);
+
+    const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+        stickToBottomRef.current = true;
+        setIsNearBottom(true);
+        messagesEndRef.current?.scrollIntoView({ behavior });
+    }, []);
+
+    useEffect(() => {
+        if (stickToBottomRef.current) {
+            messagesEndRef.current?.scrollIntoView({ behavior: isStreaming ? 'auto' : 'smooth' });
+        }
+    }, [messages, streamingText, isStreaming]);
+
+    useEffect(() => {
+        // 切换会话时重置可见消息窗口与底部跟随
+        setVisibleLimit(INITIAL_VISIBLE_MESSAGES);
+        stickToBottomRef.current = true;
+        setIsNearBottom(true);
+    }, [activeSessionId]);
 
     useEffect(() => {
         return () => { runner.abort(); };
     }, [runner]);
 
-    // Consume pendingAutoSend: triggered by external code (proposal acceptance, canvas click, wizard).
-    // Pending proposal/plan/clarification/recommendation cards no longer block sending — the user
-    // can always keep talking, and a follow-up message is treated as further input on whatever is
-    // currently pending (see buildSystemPrompt's proposal-context injection).
+    // Consume pendingAutoSend
     useEffect(() => {
-        if (!pendingAutoSend || isStreaming) return;
+        if (!pendingAutoSend || isStreaming || remoteLockedByTab) return;
         setPendingAutoSend(null);
-        runner.send(pendingAutoSend);
-    }, [pendingAutoSend, isStreaming, runner]);
+        scrollToBottom('smooth');
+        void runner.send(pendingAutoSend);
+    }, [pendingAutoSend, isStreaming, remoteLockedByTab, runner, setPendingAutoSend, scrollToBottom]);
+
+    // 生成中排队消息自动接续发送：上一轮流式完成且未停在异常断点时，自动发送队列首条
+    useEffect(() => {
+        if (isStreaming || remoteLockedByTab || queuedInputs.length === 0) return;
+        if (durableCheckpoint && durableCheckpoint.status !== 'completed') return;
+        const next = shiftQueuedInput();
+        if (!next) return;
+        scrollToBottom('smooth');
+        void runner.send(next.text, next.modelText ? { modelText: next.modelText } : {});
+    }, [isStreaming, remoteLockedByTab, queuedInputs.length, durableCheckpoint, shiftQueuedInput, runner, scrollToBottom]);
 
     const autoResize = () => {
         const el = textareaRef.current;
@@ -352,52 +497,203 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
         el.style.height = Math.min(el.scrollHeight, 120) + 'px';
     };
 
+    const executeSlashCommand = useCallback((cmd: string): boolean => {
+        const norm = cmd.trim().toLowerCase();
+        if (norm === '/new') {
+            if (sessionManager) {
+                void sessionManager.createNewSession();
+                onAiEvent?.({ type: 'session:created', timestamp: Date.now() });
+            } else {
+                runner.reset();
+                clearMessages();
+            }
+            return true;
+        }
+        if (norm === '/compact') {
+            setOpenDrawer('memory');
+            void runner.compactHistory({ force: true });
+            return true;
+        }
+        if (norm === '/memory') {
+            setOpenDrawer(prev => prev === 'memory' ? 'none' : 'memory');
+            return true;
+        }
+        if (norm === '/clear') {
+            runner.reset();
+            clearMessages();
+            return true;
+        }
+        return false;
+    }, [sessionManager, runner, clearMessages, onAiEvent]);
+
     const handleSend = useCallback(() => {
-        const text = inputValue.trim();
-        if (!text) return;
+        const raw = inputValue.trim();
+        if (!raw) return;
+
+        if (raw.startsWith('/') && attachments.length === 0 && executeSlashCommand(raw)) {
+            setInputValue('');
+            setShowMentionMenu(false);
+            if (textareaRef.current) textareaRef.current.style.height = 'auto';
+            return;
+        }
+
+        // 另一标签页正在此会话生成时拒绝发送，保留输入框中已编辑的内容不丢失
+        if (remoteLockedByTab) return;
+
+        const payload = buildTextWithAttachments(raw, attachments);
         setInputValue('');
+        setAttachments([]);
+        setShowMentionMenu(false);
         if (textareaRef.current) textareaRef.current.style.height = 'auto';
-        runner.send(text);
-    }, [inputValue, runner]);
+
+        // 本标签正在生成进行中时，消息进入排队队列，完成后自动发送
+        if (isStreaming) {
+            enqueueInput(payload.display, payload.modelText);
+            return;
+        }
+
+        scrollToBottom('smooth');
+        void runner.send(payload.display, payload.modelText ? { modelText: payload.modelText } : {});
+    }, [inputValue, attachments, executeSlashCommand, isStreaming, remoteLockedByTab, enqueueInput, scrollToBottom, runner]);
 
     const handleChipClick = useCallback((chip: string) => {
-        runner.send(chip);
-    }, [runner]);
+        if (remoteLockedByTab) return;
+        if (isStreaming) {
+            enqueueInput(chip);
+            return;
+        }
+        scrollToBottom('smooth');
+        void runner.send(chip);
+    }, [runner, isStreaming, remoteLockedByTab, enqueueInput, scrollToBottom]);
 
     const handleStop = () => { runner.abort(); };
 
+    const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+        const val = e.target.value;
+        setInputValue(val);
+        // 检测末尾 @ 触发节点/能力引用菜单
+        const atMatch = /(?:^|\s)@([a-zA-Z0-9_\u4e00-\u9fa5-]*)$/.exec(val);
+        if (atMatch) {
+            setMentionFilter(atMatch[1].toLowerCase());
+            setShowMentionMenu(true);
+        } else {
+            setShowMentionMenu(false);
+        }
+    };
+
+    const mentionCandidates = useMemo<ContextAttachment[]>(() => {
+        const out: ContextAttachment[] = [];
+        for (const ref of Object.keys(taskMap)) {
+            const t = taskMap[ref];
+            out.push({
+                kind: 'task',
+                id: `task:${ref}`,
+                label: ref,
+                detail: JSON.stringify({ name: t.name, taskReferenceName: t.taskReferenceName, type: t.type, inputParameters: t.inputParameters }),
+            });
+        }
+        for (const item of libraryItems.slice(0, 30)) {
+            out.push({
+                kind: 'library',
+                id: `lib:${item.workflowName}`,
+                label: item.workflowName,
+                detail: `${item.workflowName} (${item.workflowLevel}, v${item.version}): ${item.description}`,
+            });
+        }
+        if (!mentionFilter) return out.slice(0, 8);
+        return out
+            .filter(c => c.label.toLowerCase().includes(mentionFilter) || c.detail.toLowerCase().includes(mentionFilter))
+            .slice(0, 8);
+    }, [taskMap, libraryItems, mentionFilter]);
+
+    const handlePickMention = (item: ContextAttachment) => {
+        setAttachments(prev => prev.some(a => a.id === item.id) ? prev : [...prev, item]);
+        // 移除输入框末尾的 @xxx 触发词
+        setInputValue(prev => prev.replace(/(?:^|\s)@[a-zA-Z0-9_\u4e00-\u9fa5-]*$/, ' ').trimStart());
+        setShowMentionMenu(false);
+        textareaRef.current?.focus();
+    };
+
+    const matchingSlashCommands = useMemo(() => {
+        const trimmed = inputValue.trim().toLowerCase();
+        if (!trimmed.startsWith('/') || trimmed.includes(' ')) return [];
+        return SLASH_COMMANDS.filter(item => item.cmd.startsWith(trimmed));
+    }, [inputValue]);
+
     const handleKeyDown = (e: React.KeyboardEvent) => {
         if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Escape') {
+            setShowMentionMenu(false);
+            return;
+        }
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             handleSend();
         }
     };
 
-    // Execute the pending plan: clear it and re-prompt the AI to proceed
+    // 消息级操作：固定到会话记忆、编辑后从该处重发、重新生成最后一轮回复
+    const handlePinMessage = useCallback((msg: AiChatMessage) => {
+        const snippet = msg.content
+            .replace(/```[\s\S]*?```/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 220);
+        if (!snippet) return;
+        addSessionNote(snippet, { source: 'user', pinnedMessageId: msg.id });
+        onAiEvent?.({ type: 'memory:fact_saved', timestamp: Date.now() });
+        setPinnedToastMsgId(msg.id);
+        setTimeout(() => {
+            setPinnedToastMsgId(cur => cur === msg.id ? null : cur);
+        }, 1800);
+    }, [addSessionNote, onAiEvent]);
+
+    const handleStartEditMessage = useCallback((msg: AiChatMessage) => {
+        if (isStreaming || remoteLockedByTab) return;
+        setEditingMsgId(msg.id);
+        setEditingMsgText(msg.content);
+    }, [isStreaming, remoteLockedByTab]);
+
+    const handleConfirmEditResend = useCallback((msgId: string) => {
+        const trimmed = editingMsgText.trim();
+        if (!trimmed || isStreaming || remoteLockedByTab) return;
+        setEditingMsgId(null);
+        truncateMessagesFrom(msgId);
+        scrollToBottom('smooth');
+        void runner.send(trimmed);
+    }, [editingMsgText, isStreaming, remoteLockedByTab, truncateMessagesFrom, scrollToBottom, runner]);
+
+    const handleRegenerateFromAssistant = useCallback((assistantMsgId: string) => {
+        if (isStreaming || remoteLockedByTab) return;
+        const idx = messages.findIndex(m => m.id === assistantMsgId);
+        if (idx <= 0) return;
+        // 找到紧邻的上一条用户消息，截断该条用户消息及其后回复并重新发送
+        let userIdx = idx - 1;
+        while (userIdx >= 0 && messages[userIdx].role !== 'user') userIdx--;
+        if (userIdx < 0) return;
+        const userMsg = messages[userIdx];
+        truncateMessagesFrom(userMsg.id);
+        scrollToBottom('smooth');
+        void runner.send(userMsg.content, userMsg.modelContent ? { modelText: userMsg.modelContent } : {});
+    }, [isStreaming, remoteLockedByTab, messages, truncateMessagesFrom, scrollToBottom, runner]);
+
+    // Execute the pending plan
     const handleExecutePlan = useCallback(() => {
         const plan = aiStore.getState().pendingPlan;
         if (!plan) return;
         clearPlan();
-        aiStore.getState().addSessionNote(`用户确认执行计划「${plan.title}」`);
+        aiStore.getState().addSessionNote(`用户确认执行计划「${plan.title}」`, { source: 'card', category: 'decision' });
         onAiEvent?.({ type: 'plan:executed', timestamp: Date.now() });
-        // The plan's steps live only in the PlanCard, not in the chat history — send them along.
         runner.send(`执行方案：${plan.title}`, { modelText: formatPlanForModel(plan) });
-    }, [clearPlan, runner, onAiEvent]);
+    }, [clearPlan, runner, onAiEvent, aiStore]);
 
     const handleCancelPlan = useCallback(() => {
         const plan = aiStore.getState().pendingPlan;
-        if (plan) aiStore.getState().addSessionNote(`用户取消了计划「${plan.title}」，不要原样再提`);
+        if (plan) aiStore.getState().addSessionNote(`用户取消了计划「${plan.title}」，不要原样再提`, { source: 'card', category: 'decision' });
         clearPlan();
         onAiEvent?.({ type: 'plan:cancelled', timestamp: Date.now() });
     }, [clearPlan, onAiEvent, aiStore]);
 
-    // M4.1: close the loop on a dispatched repair action — poll the (already-provided)
-    // onPollExecution until a terminal status is reached and report the outcome back
-    // into the chat, instead of the card just disappearing with no follow-up. Fire-
-    // and-forget by design: executionActions callbacks are void (not Promise-returning,
-    // a pre-1.0 API contract shared with WorkflowIDE), so completion can only be
-    // observed by polling, not by awaiting the dispatch itself.
     const POLL_REPAIR_ATTEMPTS = 5;
     const POLL_REPAIR_INTERVAL_MS = 3000;
     const REPAIR_TERMINAL_STATUSES = new Set(['COMPLETED', 'FAILED', 'TIMED_OUT', 'TERMINATED']);
@@ -415,15 +711,12 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                     return;
                 }
             } catch {
-                // ignore individual poll errors — try again on the next attempt
+                // ignore individual poll errors
             }
         }
-        // Gave up after POLL_REPAIR_ATTEMPTS without reaching a terminal state — stay
-        // silent rather than guessing at an outcome we don't actually know.
     }, [onPollExecution, aiStore]);
 
     const canEditForRepair = aiPermissions?.canEdit !== false;
-    // 沙箱实例只在浏览器里：重跑 / 跳过 / 重试要调宿主接口，对它不可用（修改定义仍可用）
     const hostActions = isSandboxInstance ? undefined : executionActions;
     const repairCapabilities: RepairCapabilities = {
         onRerunFromTask: hostActions?.onRerunFromTask,
@@ -433,16 +726,12 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
     };
 
     const handleRepairAction = useCallback((action: RepairAction) => {
-        // Each action is judged by its own callback; a non-executable one does nothing and
-        // reports nothing (no repair:executed, no polling).
         if (!isRepairActionExecutable(action, {
             onRerunFromTask: useWorkflowStore.getState().workflowInstance?.isSandbox ? undefined : executionActions?.onRerunFromTask,
             onSkipTask: useWorkflowStore.getState().workflowInstance?.isSandbox ? undefined : executionActions?.onSkipTask,
             onRetry: useWorkflowStore.getState().workflowInstance?.isSandbox ? undefined : executionActions?.onRetry,
             canEditDefinition: canEditForRepair,
         })) return;
-        // RepairCard only calls runtime actions after the user's inline second-click confirmation —
-        // record that confirmation distinctly from the dispatch below for a complete audit trail.
         onAiEvent?.({ type: 'repair:confirmed', timestamp: Date.now(), repairActionType: action.type });
         const instance = useWorkflowStore.getState().workflowInstance;
         const wfId = instance?.workflowId ?? '';
@@ -461,8 +750,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                 pollRepairOutcome(wfId, '重试整个工作流');
                 break;
             case 'modify_def': {
-                // Definition changes need the edit-mode tools: switch to edit mode and ask the AI
-                // for a reviewable proposal (nothing is applied until the user accepts it).
                 clearRepair();
                 useWorkflowStore.getState().setMode('edit');
                 const modelText = `请根据下面的故障诊断修改工作流定义，并生成变更方案供我确认：\n诊断：${diagnosis}\n修改建议：${action.label}${action.description ? `（${action.description}）` : ''}`;
@@ -470,7 +757,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                 break;
             }
         }
-        aiStore.getState().addSessionNote(`用户执行了修复操作：${action.label}`);
+        aiStore.getState().addSessionNote(`用户执行了修复操作：${action.label}`, { source: 'card', category: 'decision' });
         onAiEvent?.({ type: 'repair:executed', timestamp: Date.now(), repairActionType: action.type });
         clearRepair();
     }, [executionActions, clearRepair, onAiEvent, pollRepairOutcome, canEditForRepair, aiStore, runner]);
@@ -480,7 +767,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
         onAiEvent?.({ type: 'repair:dismissed', timestamp: Date.now() });
     }, [clearRepair, onAiEvent]);
 
-    // Undo handler: restores the previous workflow before the last AI accept
     const handleUndo = useCallback(() => {
         const prev = popUndo();
         if (!prev) return;
@@ -492,16 +778,13 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
     const welcomeChips = buildWelcomeChips(!!workflowDef, libraryItems);
     const hasLibrary = libraryItems.length > 0 || !!libraryCatalog?.hasProvider();
     const noApiKey = !config.apiKey && !config.transport && showConfigButton;
-    // D3: show template gallery when canvas is empty and only welcome msg exists
     const showTemplates = !workflowDef && messages.length === 1 && messages[0].id === 'welcome' && libraryItems.length === 0;
-    // Staleness: proposal was generated against an older version of the workflow
     const isProposalStale = !!(pendingProposal && pendingProposal.baselineHash !== JSON.stringify(workflowDef));
 
     const handleClarificationSelect = useCallback((option: ClarificationOption) => {
         const clarification = aiStore.getState().pendingClarification;
         clearClarification();
-        if (clarification) aiStore.getState().addSessionNote(`关于「${clarification.question}」，用户选择了「${option.label}」`);
-        // Send the question along with the answer — the label alone means nothing to the model.
+        if (clarification) aiStore.getState().addSessionNote(`关于「${clarification.question}」，用户选择了「${option.label}」`, { source: 'card', category: 'decision' });
         runner.send(option.label, clarification ? { modelText: formatClarificationAnswer(clarification, option) } : {});
     }, [clearClarification, runner, aiStore]);
 
@@ -512,40 +795,54 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
 
     const handleUseWorkflow = useCallback((workflowName: string) => {
         clearRecommendation();
-        // Load the library definition straight into a reviewable proposal (no model round-trip).
         void runner.useLibraryWorkflow(workflowName);
     }, [clearRecommendation, runner]);
 
     const handleModifyWorkflow = useCallback((workflowName: string) => {
         clearRecommendation();
-        aiStore.getState().addSessionNote(`用户选择以流程库中的「${workflowName}」为基础修改`);
+        aiStore.getState().addSessionNote(`用户选择以流程库中的「${workflowName}」为基础修改`, { source: 'card', category: 'decision' });
         runner.send(`以「${workflowName}」为基础，按照我的需求修改`);
     }, [clearRecommendation, runner, aiStore]);
 
     const handleCreateNew = useCallback(() => {
         clearRecommendation();
-        aiStore.getState().addSessionNote('用户不使用流程库中的推荐，要求从头创建');
+        aiStore.getState().addSessionNote('用户不使用流程库中的推荐，要求从头创建', { source: 'card', category: 'decision' });
         runner.send('不使用现有工作流，从头创建新工作流');
     }, [clearRecommendation, runner, aiStore]);
 
-    // Error-node chips: when selected task has validation errors, surface fix chip
     const selectedTaskErrors = selectedTask
         ? validationResults.errors.filter(e => e.ref === selectedTask.taskReferenceName)
         : [];
     const canEdit = aiPermissions?.canEdit !== false;
     const isRestricted = !canEdit;
     const restrictionMessage = aiPermissions?.restrictionMessage ?? 'AI 当前处于只读模式，无法修改工作流';
-    // F2: runtime status & chips
     const runtimeStatus = getRuntimeStatus(mode, workflowInstance?.status, executionData);
     const runtimeChips = buildRuntimeChips(runtimeStatus, workflowDef?.name ?? '', executionData);
 
-    // M4.1: proactive failure card — shown wherever the user currently is, not just
-    // near the welcome message. Suppressed once a RepairCard already exists for this
-    // failure (avoids showing two "please diagnose this" prompts at once) or once the
-    // user dismisses it for this specific execution instance.
     const firstFailedTask = runtimeStatus === 'failed' ? getFirstFailedTask(executionData) : null;
     const currentExecutionId = workflowInstance?.workflowId ?? '';
     const showFailureCard = !!firstFailedTask && !pendingRepair && !isStreaming && dismissedFailureFor !== currentExecutionId;
+
+    // 上下文预算与窗口计算
+    const resolvedBudgets = useMemo(
+        () => resolveMemoryBudgets(memory, config.model),
+        [memory, config.model],
+    );
+    const contextUsagePct = resolvedBudgets.contextWindow > 0
+        ? Math.min(100, Math.round((lastPromptTokens / resolvedBudgets.contextWindow) * 100))
+        : 0;
+    const memoryBadgeCount = sessionNotes.length + (rollingSummary ? 1 : 0);
+    const nonWelcomeMessages = useMemo(() => messages.filter(m => m.id !== 'welcome'), [messages]);
+    const lastAssistantId = useMemo(() => {
+        for (let i = messages.length - 1; i >= 0; i--) {
+            if (messages[i].role === 'assistant' && messages[i].id !== 'welcome') return messages[i].id;
+        }
+        return null;
+    }, [messages]);
+
+    // 长列表窗口化渲染（超过 visibleLimit 条时按需展开更早消息）
+    const hiddenMessageCount = Math.max(0, messages.length - visibleLimit);
+    const visibleMessages = hiddenMessageCount > 0 ? messages.slice(hiddenMessageCount) : messages;
 
     return (
         <>
@@ -581,7 +878,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                     <div className="ai-cc-header">
                         <div className="ai-cc-title">
                             <span className="ai-cc-title-icon"><CmIcon name="sparkles" size={16} /></span>
-                            AI 工作流助手
+                            <span>AI 工作流助手</span>
                             {workflowDef && (
                                 <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 400, marginLeft: 4 }}>
                                     · {workflowDef.name}
@@ -589,7 +886,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             )}
                         </div>
                         <div className="ai-cc-actions">
-                            {/* Run workflow button — only when workflow loaded and execution wired */}
                             {workflowDef && onTriggerExecution && onPollExecution && !showRunCard && (
                                 <button
                                     className="ai-run-header-btn"
@@ -600,6 +896,40 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                     <CmIcon name="play" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />执行
                                 </button>
                             )}
+                            {sessionManager && (
+                                <>
+                                    <button
+                                        onClick={() => {
+                                            void sessionManager.createNewSession();
+                                            onAiEvent?.({ type: 'session:created', timestamp: Date.now() });
+                                        }}
+                                        disabled={isStreaming}
+                                        title="新建独立会话"
+                                        aria-label="新建独立会话"
+                                    >
+                                        <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+                                    </button>
+                                    <button
+                                        onClick={() => setOpenDrawer(d => d === 'sessions' ? 'none' : 'sessions')}
+                                        title={`切换或管理会话（当前：${activeSessionTitle}）`}
+                                        aria-label="会话列表"
+                                        className={openDrawer === 'sessions' ? 'active' : ''}
+                                    >
+                                        <FolderOpen size={16} strokeWidth={1.75} aria-hidden="true" />
+                                    </button>
+                                </>
+                            )}
+                            <button
+                                onClick={() => setOpenDrawer(d => d === 'memory' ? 'none' : 'memory')}
+                                title="查看与编辑会话记忆"
+                                aria-label="会话记忆"
+                                className={`ai-memory-toggle-btn${openDrawer === 'memory' ? ' active' : ''}`}
+                            >
+                                <Bookmark size={16} strokeWidth={1.75} aria-hidden="true" />
+                                {memoryBadgeCount > 0 && (
+                                    <span className="ai-header-badge">{memoryBadgeCount}</span>
+                                )}
+                            </button>
                             {(onOpenCanvas || onCloseCanvas) && (
                                 <button
                                     onClick={canvasOpen ? onCloseCanvas : onOpenCanvas}
@@ -621,6 +951,72 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                         </div>
                     </div>
 
+                    {/* 会话列表抽屉 */}
+                    {openDrawer === 'sessions' && sessionManager && (
+                        <SessionHistoryPopover
+                            sessionManager={sessionManager}
+                            activeSessionId={activeSessionId}
+                            activeSessionTitle={activeSessionTitle}
+                            currentWorkflowName={workflowDef?.name}
+                            isStreaming={isStreaming}
+                            onClose={() => setOpenDrawer('none')}
+                        />
+                    )}
+
+                    {/* 会话记忆与上下文抽屉 */}
+                    {openDrawer === 'memory' && (
+                        <SessionMemoryPanel
+                            sessionNotes={sessionNotes}
+                            rollingSummary={rollingSummary}
+                            isCompacting={isCompacting}
+                            isStreaming={isStreaming}
+                            lastPromptTokens={lastPromptTokens}
+                            contextWindow={resolvedBudgets.contextWindow}
+                            messageCount={nonWelcomeMessages.length}
+                            onAddNote={text => {
+                                addSessionNote(text, { source: 'user' });
+                                onAiEvent?.({ type: 'memory:fact_saved', timestamp: Date.now() });
+                            }}
+                            onUpdateNote={updateSessionNote}
+                            onRemoveNote={removeSessionNote}
+                            onCompactNow={() => { void runner.compactHistory({ force: true }); }}
+                            onClose={() => setOpenDrawer('none')}
+                        />
+                    )}
+
+                    {/* 会话持久化异常横幅（R2：不再静默丢数据） */}
+                    {sessionSaveError && (
+                        <div className="ai-storage-error-banner" role="alert">
+                            <TriangleAlert size={14} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{sessionSaveError}</span>
+                            <button
+                                type="button"
+                                onClick={() => setSessionSaveError(null)}
+                                title="关闭提示"
+                                aria-label="关闭存储错误提示"
+                            >
+                                <X size={13} strokeWidth={1.75} aria-hidden="true" />
+                            </button>
+                        </div>
+                    )}
+
+                    {/* 多标签页并发锁提示横幅（R3） */}
+                    {remoteLockedByTab && (
+                        <div className="ai-multitab-lock-banner" role="status">
+                            <Lock size={14} strokeWidth={1.75} aria-hidden="true" />
+                            <span>另一浏览器标签页正在此会话中生成回复，完成后自动同步</span>
+                            {sessionManager && (
+                                <button
+                                    type="button"
+                                    className="ai-multitab-fork-btn"
+                                    onClick={() => { void sessionManager.createNewSession(); }}
+                                >
+                                    新建独立会话
+                                </button>
+                            )}
+                        </div>
+                    )}
+
                     {/* F2: Runtime status banner */}
                     {mode === 'run' && runtimeStatus !== 'none' && (
                         <div className={`ai-runtime-banner ai-runtime-banner-${runtimeStatus}`}>
@@ -635,8 +1031,14 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                         </div>
                     )}
 
-                    <div className="ai-cc-messages" role="log" aria-live="polite" aria-relevant="additions">
-                        {/* Permission restriction banner */}
+                    <div
+                        ref={messagesContainerRef}
+                        onScroll={handleMessagesScroll}
+                        className="ai-cc-messages"
+                        role="log"
+                        aria-live="polite"
+                        aria-relevant="additions"
+                    >
                         {isRestricted && (
                             <div className="ai-permission-banner" role="alert">
                                 <span className="ai-permission-icon"><CmIcon name="lock" size={16} /></span>
@@ -644,7 +1046,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             </div>
                         )}
 
-                        {/* A1: Onboarding card when no API key */}
                         {noApiKey && (
                             <div className="ai-onboarding-card">
                                 <div className="ai-onboarding-icon"><CmIcon name="sparkles" size={16} /></div>
@@ -658,79 +1059,172 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             </div>
                         )}
 
+                        {/* 超长会话按需展开更早消息按钮 */}
+                        {hiddenMessageCount > 0 && (
+                            <div className="ai-load-older-row">
+                                <button
+                                    type="button"
+                                    className="ai-load-older-btn"
+                                    onClick={() => setVisibleLimit(n => n + 100)}
+                                >
+                                    加载更早的 {Math.min(100, hiddenMessageCount)} 条消息（共隐藏 {hiddenMessageCount} 条）
+                                </button>
+                            </div>
+                        )}
+
                         {/* Messages */}
-                        {messages.map(msg => (
-                            <React.Fragment key={msg.id}>
-                                <div className={`ai-cc-msg ${msg.role}`}>
-                                    {msg.role === 'assistant'
-                                        ? renderMarkdown(msg.content)
-                                        : msg.content
-                                    }
-                                </div>
-                                {msg.role === 'assistant' && <TurnNotices notices={msg.notices} />}
-                                {/* A2: Welcome chips / D3: Template gallery below welcome msg */}
-                                {msg.id === 'welcome' && (
-                                    <>
-                                        {/* D3: Template gallery replaces chips when canvas is empty */}
-                                        {showTemplates && (
-                                            <div className="ai-template-gallery">
-                                                <div className="ai-template-gallery-label">快速开始 — 选择一个场景模板</div>
-                                                <div className="ai-template-grid">
-                                                    {WORKFLOW_TEMPLATES.map(t => (
+                        {visibleMessages.map(msg => {
+                            const isWelcome = msg.id === 'welcome';
+                            const isEditingThis = editingMsgId === msg.id;
+                            const isPinnedToast = pinnedToastMsgId === msg.id;
+                            return (
+                                <React.Fragment key={msg.id}>
+                                    <div className={`ai-cc-msg-wrap ${msg.role}`}>
+                                        {isEditingThis ? (
+                                            <div className="ai-cc-msg-editor">
+                                                <textarea
+                                                    value={editingMsgText}
+                                                    onChange={e => setEditingMsgText(e.target.value)}
+                                                    rows={3}
+                                                    aria-label="编辑消息并重发"
+                                                />
+                                                <div className="ai-cc-msg-editor-actions">
+                                                    <button
+                                                        type="button"
+                                                        className="ai-msg-edit-confirm"
+                                                        onClick={() => handleConfirmEditResend(msg.id)}
+                                                    >
+                                                        <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                                                        <span>重发并从此处继续</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="ai-msg-edit-cancel"
+                                                        onClick={() => setEditingMsgId(null)}
+                                                    >
+                                                        取消
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className={`ai-cc-msg ${msg.role}`}>
+                                                {/* R4：中间推理步骤默认折叠展示，不丢过程也不喧宾夺主 */}
+                                                {msg.role === 'assistant' && msg.stepNotes && msg.stepNotes.length > 0 && (
+                                                    <details className="ai-step-notes-disclosure">
+                                                        <summary>查看中间分析过程（{msg.stepNotes.length} 步）</summary>
+                                                        <div className="ai-step-notes-list">
+                                                            {msg.stepNotes.map((note, idx) => (
+                                                                <div key={idx} className="ai-step-note-item">
+                                                                    {renderMarkdown(note)}
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </details>
+                                                )}
+                                                {msg.role === 'assistant'
+                                                    ? renderMarkdown(msg.content)
+                                                    : msg.content
+                                                }
+                                            </div>
+                                        )}
+
+                                        {/* 消息悬浮操作条：固定到记忆 / 编辑重发 / 重新生成 */}
+                                        {!isWelcome && !isEditingThis && !isStreaming && !remoteLockedByTab && (
+                                            <div className="ai-cc-msg-toolbar">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handlePinMessage(msg)}
+                                                    title="固定到会话记忆（长对话压缩时不丢失）"
+                                                    aria-label="固定到会话记忆"
+                                                >
+                                                    <Bookmark size={12} strokeWidth={1.75} aria-hidden="true" />
+                                                    <span>{isPinnedToast ? '已记入记忆' : '记住'}</span>
+                                                </button>
+                                                {msg.role === 'user' && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleStartEditMessage(msg)}
+                                                        title="编辑此消息并从该处重新对话"
+                                                        aria-label="编辑并重发"
+                                                    >
+                                                        <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
+                                                        <span>编辑重发</span>
+                                                    </button>
+                                                )}
+                                                {msg.role === 'assistant' && msg.id === lastAssistantId && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleRegenerateFromAssistant(msg.id)}
+                                                        title="重新生成本轮回复"
+                                                        aria-label="重新生成"
+                                                    >
+                                                        <RotateCcw size={12} strokeWidth={1.75} aria-hidden="true" />
+                                                        <span>重新生成</span>
+                                                    </button>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                    {msg.role === 'assistant' && <TurnNotices notices={msg.notices} />}
+                                    {isWelcome && (
+                                        <>
+                                            {showTemplates && (
+                                                <div className="ai-template-gallery">
+                                                    <div className="ai-template-gallery-label">快速开始 — 选择一个场景模板</div>
+                                                    <div className="ai-template-grid">
+                                                        {WORKFLOW_TEMPLATES.map(t => (
+                                                            <button
+                                                                key={t.name}
+                                                                className="ai-template-card"
+                                                                onClick={() => handleChipClick(t.prompt)}
+                                                                disabled={isStreaming}
+                                                                title={t.prompt}
+                                                            >
+                                                                <span className="ai-template-icon"><CmIcon name={t.icon} size={18} /></span>
+                                                                <span className="ai-template-name">{t.name}</span>
+                                                                <span className="ai-template-desc">{t.desc}</span>
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            )}
+                                            {welcomeChips.length > 0 && (
+                                                <div className="ai-welcome-chips">
+                                                    {welcomeChips.map(chip => (
                                                         <button
-                                                            key={t.name}
-                                                            className="ai-template-card"
-                                                            onClick={() => handleChipClick(t.prompt)}
+                                                            key={chip}
+                                                            className="ai-welcome-chip"
+                                                            onClick={() => handleChipClick(chip)}
                                                             disabled={isStreaming}
-                                                            title={t.prompt}
                                                         >
-                                                            <span className="ai-template-icon"><CmIcon name={t.icon} size={18} /></span>
-                                                            <span className="ai-template-name">{t.name}</span>
-                                                            <span className="ai-template-desc">{t.desc}</span>
+                                                            {chip}
                                                         </button>
                                                     ))}
                                                 </div>
-                                            </div>
-                                        )}
-                                        {/* Regular chips (library-driven or has-workflow) */}
-                                        {welcomeChips.length > 0 && (
-                                            <div className="ai-welcome-chips">
-                                                {welcomeChips.map(chip => (
-                                                    <button
-                                                        key={chip}
-                                                        className="ai-welcome-chip"
-                                                        onClick={() => handleChipClick(chip)}
-                                                        disabled={isStreaming}
-                                                    >
-                                                        {chip}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        )}
-                                        {/* F2: Runtime analysis chips */}
-                                        {runtimeChips.length > 0 && (
-                                            <div className="ai-follow-up-chips">
-                                                <div className="ai-follow-up-label">
-                                                    {runtimeStatus === 'failed' ? '失败分析' : runtimeStatus === 'completed' ? '执行报告' : '执行洞察'}
+                                            )}
+                                            {runtimeChips.length > 0 && (
+                                                <div className="ai-follow-up-chips">
+                                                    <div className="ai-follow-up-label">
+                                                        {runtimeStatus === 'failed' ? '失败分析' : runtimeStatus === 'completed' ? '执行报告' : '执行洞察'}
+                                                    </div>
+                                                    {runtimeChips.map(chip => (
+                                                        <button
+                                                            key={chip}
+                                                            className={`ai-welcome-chip follow-up runtime-${runtimeStatus}`}
+                                                            onClick={() => handleChipClick(chip)}
+                                                            disabled={isStreaming}
+                                                        >
+                                                            {chip}
+                                                        </button>
+                                                    ))}
                                                 </div>
-                                                {runtimeChips.map(chip => (
-                                                    <button
-                                                        key={chip}
-                                                        className={`ai-welcome-chip follow-up runtime-${runtimeStatus}`}
-                                                        onClick={() => handleChipClick(chip)}
-                                                        disabled={isStreaming}
-                                                    >
-                                                        {chip}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </>
-                                )}
-                            </React.Fragment>
-                        ))}
+                                            )}
+                                        </>
+                                    )}
+                                </React.Fragment>
+                            );
+                        })}
 
-                        {/* Inline execution run card */}
                         {showRunCard && workflowDef && onTriggerExecution && onPollExecution && (
                             <WorkflowRunCard
                                 workflowDef={workflowDef}
@@ -740,7 +1234,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             />
                         )}
 
-                        {/* Proposal preview: business step list, accept / reject without opening canvas */}
                         {pendingProposal && !isStreaming && onAccept && onReject && (
                             <ProposalPreviewCard
                                 proposal={pendingProposal}
@@ -751,7 +1244,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             />
                         )}
 
-                        {/* PlanCard: pending AI plan awaiting user confirmation */}
                         {pendingPlan && !isStreaming && (
                             <PlanCard
                                 plan={pendingPlan}
@@ -760,7 +1252,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             />
                         )}
 
-                        {/* FailureSummaryCard: proactive failure surface (M4.1) */}
                         {showFailureCard && firstFailedTask && (
                             <FailureSummaryCard
                                 taskRef={firstFailedTask.ref}
@@ -771,7 +1262,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             />
                         )}
 
-                        {/* RepairCard: runtime failure diagnosis + repair actions */}
                         {pendingRepair && !isStreaming && (
                             <RepairCard
                                 repair={pendingRepair}
@@ -781,7 +1271,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             />
                         )}
 
-                        {/* ClarificationCard: intent mining — ask user to clarify vague input */}
                         {pendingClarification && !isStreaming && (
                             <ClarificationCard
                                 clarification={pendingClarification}
@@ -790,7 +1279,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             />
                         )}
 
-                        {/* RecommendationCard: recommend existing workflows before creating new */}
                         {pendingRecommendation && !isStreaming && (
                             <RecommendationCard
                                 recommendation={pendingRecommendation}
@@ -800,7 +1288,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             />
                         )}
 
-                        {/* Agent timeline: 4-phase stepper + completed steps + current in-flight step */}
                         {isStreaming && (
                             <AgentTimeline
                                 entries={timelineEntries}
@@ -810,7 +1297,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             />
                         )}
 
-                        {/* Streaming text */}
                         {isStreaming && streamingText && (
                             <div className="ai-cc-streaming">
                                 {renderMarkdown(streamingText)}
@@ -818,7 +1304,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             </div>
                         )}
 
-                        {/* Thinking skeleton — only before the timeline has anything to show */}
                         {isStreaming && !streamingText && !toolStatus && timelineEntries.length === 0 && (
                             <div className="ai-cc-thinking">
                                 <div className="ai-skeleton-line" style={{ width: '80%' }} />
@@ -827,7 +1312,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             </div>
                         )}
 
-                        {/* D1: Follow-up chips after proposal acceptance */}
                         {followUpChips && followUpChips.length > 0 && !isStreaming && (
                             <div className="ai-follow-up-chips">
                                 <div className="ai-follow-up-label">继续优化</div>
@@ -843,8 +1327,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                             </div>
                         )}
 
-                        {/* PI Durable Session Recovery Card: resume interrupted or failed multi-stage synthesis */}
-                        {/* "running" while not streaming = interrupted (e.g. restored from a draft after reload) */}
                         {durableCheckpoint && durableCheckpoint.status !== 'completed' && !isStreaming && (
                             <div className={`ai-checkpoint-card ${durableCheckpoint.status}`} role="region" aria-label="断点续跑恢复">
                                 <div className="ai-checkpoint-header">
@@ -880,7 +1362,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                         <span>原因：{durableCheckpoint.lastError}</span>
                                     )}
                                 </div>
-                                {/* A18：断点还在时用户又发了消息：先问清楚，不静默丢弃断点 */}
                                 {pendingSend && (
                                     <div className="ai-checkpoint-pending" role="status">
                                         <span>
@@ -909,34 +1390,33 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                     </div>
                                 )}
                                 {!pendingSend && (
-                                <div className="ai-checkpoint-actions">
-                                    <button
-                                        className="ai-checkpoint-btn resume"
-                                        onClick={() => runner.resume()}
-                                    >
-                                        <CmIcon name="play" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />从断点继续生成
-                                    </button>
-                                    {durableCheckpoint.workingDraft && Array.isArray(durableCheckpoint.workingDraft.tasks) && durableCheckpoint.workingDraft.tasks.length > 0 && (
+                                    <div className="ai-checkpoint-actions">
                                         <button
-                                            className="ai-checkpoint-btn commit"
-                                            onClick={() => runner.commitDraftNow()}
-                                            title="对当前已生成的草稿立即执行语义校验并生成变更方案"
+                                            className="ai-checkpoint-btn resume"
+                                            onClick={() => runner.resume()}
                                         >
-                                            <CmIcon name="approval" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />校验并采用当前草稿
+                                            <CmIcon name="play" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />从断点继续生成
                                         </button>
-                                    )}
-                                    <button
-                                        className="ai-checkpoint-btn discard"
-                                        onClick={() => clearCheckpoint()}
-                                    >
-                                        <X size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />放弃断点
-                                    </button>
-                                </div>
+                                        {durableCheckpoint.workingDraft && Array.isArray(durableCheckpoint.workingDraft.tasks) && durableCheckpoint.workingDraft.tasks.length > 0 && (
+                                            <button
+                                                className="ai-checkpoint-btn commit"
+                                                onClick={() => runner.commitDraftNow()}
+                                                title="对当前已生成的草稿立即执行语义校验并生成变更方案"
+                                            >
+                                                <CmIcon name="approval" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />校验并采用当前草稿
+                                            </button>
+                                        )}
+                                        <button
+                                            className="ai-checkpoint-btn discard"
+                                            onClick={() => clearCheckpoint()}
+                                        >
+                                            <X size={14} strokeWidth={1.75} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />放弃断点
+                                        </button>
+                                    </div>
                                 )}
                             </div>
                         )}
 
-                        {/* D2: Retry button after AI error */}
                         {retryInput && !isStreaming && !durableCheckpoint && (
                             <div className="ai-retry-row">
                                 <button
@@ -945,7 +1425,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                         const t = retryInput;
                                         const modelText = retryModelText ?? undefined;
                                         setRetryInput(null);
-                                        // A19：聊天里显示原来的文本，模型收到原来的模型文本
                                         runner.send(t, modelText ? { modelText } : {});
                                     }}
                                 >
@@ -957,7 +1436,21 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                         <div ref={messagesEndRef} />
                     </div>
 
-                    {/* Undo button: visible when there's an AI change to undo */}
+                    {/* R10：用户向上滚动浏览历史时出现的悬浮「回到底部」胶囊 */}
+                    {!isNearBottom && (
+                        <div className="ai-scroll-bottom-row">
+                            <button
+                                type="button"
+                                className="ai-scroll-bottom-btn"
+                                onClick={() => scrollToBottom('smooth')}
+                            >
+                                <ArrowDown size={13} strokeWidth={1.75} aria-hidden="true" />
+                                <span>{isStreaming ? '查看最新生成' : '回到底部'}</span>
+                            </button>
+                        </div>
+                    )}
+
+                    {/* Undo button */}
                     {undoStack.length > 0 && !isStreaming && !pendingProposal && (
                         <div className="ai-undo-row">
                             <button className="ai-undo-btn" onClick={handleUndo} title="撤销最近一次 AI 变更，恢复到变更前的状态">
@@ -985,7 +1478,6 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                 </button>
                             </div>
                             <div className="ai-node-context-chips">
-                                {/* Error-fix chip: shown first when node has validation errors */}
                                 {selectedTaskErrors.length > 0 && canEdit && (
                                     <button
                                         className="ai-node-context-chip error-fix"
@@ -1011,27 +1503,153 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                         </div>
                     )}
 
+                    {/* 生成中排队消息条 */}
+                    {queuedInputs.length > 0 && (
+                        <div className="ai-queued-inputs-bar" role="status">
+                            {queuedInputs.map(item => (
+                                <div key={item.id} className="ai-queued-input-pill">
+                                    <Clock size={12} strokeWidth={1.75} aria-hidden="true" />
+                                    <span className="ai-queued-status-word">排队中</span>
+                                    <span className="ai-queued-text">{item.text}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => removeQueuedInput(item.id)}
+                                        title="取消发送此排队消息"
+                                        aria-label="移除排队消息"
+                                    >
+                                        <X size={12} strokeWidth={1.75} aria-hidden="true" />
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+
                     <div className="ai-cc-input-area">
+                        {/* 斜杠快捷命令建议浮层 */}
+                        {matchingSlashCommands.length > 0 && (
+                            <div className="ai-popup-menu" role="listbox" aria-label="快捷命令">
+                                {matchingSlashCommands.map(sc => (
+                                    <button
+                                        key={sc.cmd}
+                                        type="button"
+                                        className="ai-popup-menu-item"
+                                        onClick={() => {
+                                            setInputValue('');
+                                            executeSlashCommand(sc.cmd);
+                                        }}
+                                    >
+                                        <code className="ai-popup-cmd-code">{sc.cmd}</code>
+                                        <span className="ai-popup-cmd-label">{sc.label}</span>
+                                        <span className="ai-popup-cmd-desc">{sc.desc}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+
+                        {/* @ 节点与能力引用菜单 */}
+                        {showMentionMenu && mentionCandidates.length > 0 && (
+                            <div className="ai-popup-menu" role="listbox" aria-label="引用节点或能力">
+                                {mentionCandidates.map(cand => (
+                                    <button
+                                        key={cand.id}
+                                        type="button"
+                                        className="ai-popup-menu-item"
+                                        onClick={() => handlePickMention(cand)}
+                                    >
+                                        <span className={`ai-mention-kind-tag ${cand.kind}`}>
+                                            {cand.kind === 'task' ? '节点' : '能力'}
+                                        </span>
+                                        <code className="ai-popup-cmd-code">@{cand.label}</code>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+
+                        {/* 已附加的 @ 引用标签 + 上下文用量状态条（仅在已有附件、对话已开始或后台整理记忆时呈现） */}
+                        {(attachments.length > 0 || lastPromptTokens > 0 || isCompacting) && (
+                            <div className="ai-input-meta-strip">
+                                <div className="ai-attached-chips">
+                                    {attachments.map(att => (
+                                        <span key={att.id} className="ai-attached-chip">
+                                            <AtSign size={11} strokeWidth={1.75} aria-hidden="true" />
+                                            <code>{att.label}</code>
+                                            <button
+                                                type="button"
+                                                onClick={() => setAttachments(prev => prev.filter(a => a.id !== att.id))}
+                                                title="移除引用"
+                                                aria-label={`移除引用 ${att.label}`}
+                                            >
+                                                <X size={11} strokeWidth={1.75} aria-hidden="true" />
+                                            </button>
+                                        </span>
+                                    ))}
+                                </div>
+                                {(lastPromptTokens > 0 || isCompacting) && (
+                                    <button
+                                        type="button"
+                                        className={`ai-context-usage-pill${contextUsagePct >= 65 ? ' warning' : ''}`}
+                                        onClick={() => setOpenDrawer(d => d === 'memory' ? 'none' : 'memory')}
+                                        title="点击查看会话记忆与上下文详情"
+                                    >
+                                        <Sparkles size={11} strokeWidth={1.75} aria-hidden="true" />
+                                        <span>
+                                            {isCompacting
+                                                ? '正在整理早期对话…'
+                                                : `上下文 ${contextUsagePct}%`}
+                                        </span>
+                                    </button>
+                                )}
+                            </div>
+                        )}
+
                         <div className="ai-cc-input-container">
                             <textarea
                                 ref={textareaRef}
                                 value={inputValue}
-                                onChange={e => setInputValue(e.target.value)}
+                                onChange={handleInputChange}
                                 onInput={autoResize}
                                 onKeyDown={handleKeyDown}
                                 placeholder={
-                                    isStreaming ? 'AI 正在思考...'
-                                        : pendingProposal ? '继续描述修改意见，或点击上方"应用变更"…'
-                                            : '描述你想要的工作流...（Shift+Enter 换行）'
+                                    remoteLockedByTab ? '另一标签页正在生成回复…'
+                                        : isStreaming ? 'AI 正在生成，可继续输入下一条消息排队…'
+                                            : pendingProposal ? '继续描述修改意见，或点击上方"应用变更"…'
+                                                : '描述你想要的工作流...（Shift+Enter 换行）'
                                 }
                                 aria-label="向 AI 描述你想要的工作流"
-                                disabled={isStreaming}
+                                disabled={remoteLockedByTab}
                                 rows={1}
                             />
                             {isStreaming ? (
-                                <button className="ai-cc-send-btn stop" onClick={handleStop} title="停止" aria-label="停止生成"><CmIcon name="stop" size={16} /></button>
+                                <div className="ai-streaming-btn-group">
+                                    {inputValue.trim() && (
+                                        <button
+                                            className="ai-cc-send-btn queue"
+                                            onClick={handleSend}
+                                            title="加入发送队列（当前回复完成后自动发送）"
+                                            aria-label="加入发送队列"
+                                        >
+                                            <ListPlus size={16} strokeWidth={1.75} aria-hidden="true" />
+                                        </button>
+                                    )}
+                                    <button
+                                        className="ai-cc-send-btn stop"
+                                        onClick={handleStop}
+                                        title="停止"
+                                        aria-label="停止生成"
+                                    >
+                                        <CmIcon name="stop" size={16} />
+                                    </button>
+                                </div>
                             ) : (
-                                <button className="ai-cc-send-btn" onClick={handleSend} title="发送（Enter）" aria-label="发送消息"><CmIcon name="send" size={16} /></button>
+                                <button
+                                    className="ai-cc-send-btn"
+                                    onClick={handleSend}
+                                    disabled={remoteLockedByTab}
+                                    title="发送（Enter）"
+                                    aria-label="发送消息"
+                                >
+                                    <CmIcon name="send" size={16} />
+                                </button>
                             )}
                         </div>
                     </div>

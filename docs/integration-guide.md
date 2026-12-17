@@ -105,6 +105,8 @@ export function AiWorkflowPage() {
 | `onAiEvent` / `onAiMetrics` | A | AI 审计事件、用量指标 | 治理服务事件接口 / 日志 |
 | `aiPermissions` | A | 控制 AI 能否改动工作流 / 修复 | 由宿主按用户角色计算 |
 | `draftPersist` / `onDraftChange` | A | 草稿自动保存 | localStorage 或你们的后端 |
+| `sessionPersist` / `sessionProvider`（v1.4.0） | A | AI 多会话持久化与多标签页独立会话（见 4.3） | 浏览器 IndexedDB 或你们的后端 |
+| `memory`（v1.4.0） | A | AI 会话记忆的预算与后台整理（见 4.3） | — |
 
 另有 `actions`（W，自定义业务动作）、`workflowLibrary` / `taskSchemas` / `customTools` / `validationRules`（A，静态数据与自定义工具 / 规则）、`systemPromptExtra`（A，追加提示词）等，详见源码 TSDoc；接了 `libraryProvider` 之后，一般不再需要单独传 `actions` / `workflowLibrary` / `taskSchemas`。
 
@@ -202,6 +204,27 @@ export function AiWorkflowPage() {
 - `onAiMetrics`：提案接受 / 拒绝计数与 token 用量（模型服务商返回 usage 时才计入，尽力而为）。
 - `draftPersist`：默认关闭；开启后写入宿主页面的 localStorage，**仅在未传 `workflowDef` 时恢复**。需要存到后端时用 `onDraftChange`（可与 `draftPersist` 同时使用）。
 - `promptCatalogLimit`：流程库很大（治理平台 1000+ 工作流）时务必保持较小的值，让 AI 通过检索工具按需查找，而不是把全部目录塞进提示词。
+
+**AI 会话持久化与记忆（v1.4.0）**
+
+默认（`sessionPersist={false}`）对话只保存在内存里，与 1.3.3 一致。开启后，每个会话的消息、会话记忆、待确认方案与流程草稿都会保存下来：
+
+```tsx
+// 存在浏览器 IndexedDB；namespace 用来隔离同一域名下的多个应用
+<AiWorkflowIDE sessionPersist={{ namespace: 'my-app' }} />
+
+// 存到你们的后端（跨设备）：实现 SessionStorageProvider，传入后自动开启持久化
+<AiWorkflowIDE sessionProvider={mySessionProvider} onSessionChange={(s) => track(s.id)} />
+```
+
+- `sessionPersist`：`true` 或 `{ namespace?, restoreWorkflow? }`。`restoreWorkflow` 默认 `true`：未受控画布（没传 `workflowDef`）切换或恢复会话时，一并恢复会话里保存的流程草稿；传了 `workflowDef` 时永远不会覆盖宿主的画布。
+- `sessionProvider` / `providers.sessions`：`SessionStorageProvider` 只有四个方法：`list`、`get`、`save`、`remove`。`save` 支持 `expectedRevision`：服务端的版本号比它新时抛出 `SessionConflictError`（带上服务端当前内容），SDK 会合并双方内容后重试。`list` 只需返回列表用的元数据，不要带完整消息。
+- 多标签页：新开或复制浏览器标签页时，SDK 自动开启独立会话；刷新当前标签恢复本标签的会话；同一会话同一时刻只有一个标签页能生成回复。这部分依赖 `BroadcastChannel` 与 Web Locks，不需要宿主做任何事。
+- 保存失败（例如浏览器存储已满、后端返回错误）时，对话面板顶部会显示原因，不会静默丢失。
+- `defaultSessionId`：初始打开的会话（例如从深链接进入）。`onSessionChange`：新建或切换会话时回调。
+- `memory`（`MemoryBudgetConfig`）：一般不用设置，SDK 会按模型名推断上下文窗口。内部模型名称无法识别时设置 `contextWindow`；不想在后台调用模型整理早期对话时设 `autoCompact: false`；想用更便宜的模型做整理时设 `compactModel`。
+- AI 新增两个只作用于当前会话的工具：`remember_session_fact`（记住一条约定）与 `search_conversation`（在完整对话记录里查原文）。它们不访问宿主后端，`onAiEvent` 的 `tool:called` 里会出现这两个名字。
+- 与 `draftPersist` 同时开启时，旧草稿会一次性迁移为一个会话，之后以会话为准。
 
 ### 4.4 流程库：`libraryProvider` / `currentWorkflowLevel`
 

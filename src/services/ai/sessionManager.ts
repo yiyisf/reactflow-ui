@@ -92,6 +92,7 @@ export class SessionManager {
     private disposed = false;
     private initialized = false;
     private initRunId = 0;
+    private acquiringTurnLock = false;
     private activeTurnLockRelease: (() => void) | null = null;
 
     constructor(private readonly options: SessionManagerOptions) {
@@ -147,31 +148,41 @@ export class SessionManager {
     }
 
     /**
-     * 供 AgentRunner 在发送/续跑入口统一调用的跨标签互斥锁：
-     * 拿不到锁时置 `remoteLockedByTab = true` 并返回 null，阻止双标签同时往同一会话生成回复。
+     * 供 AgentRunner 在发送/续跑入口统一调用的生成互斥锁（同标签不可重入 + 跨标签互斥）：
+     * - 本标签已有正在拿锁或运行中的生成轮次时，不可重入，直接返回 null（不触发 remoteLockedByTab）；
+     * - 其他浏览器标签页持有锁时，置 `remoteLockedByTab = true` 并返回 null。
      */
     async acquireTurnLock(): Promise<(() => void) | null> {
         const sessionId = this.aiStore.getState().activeSessionId;
         if (!sessionId) return () => {};
-        if (this.activeTurnLockRelease) {
-            return this.activeTurnLockRelease;
-        }
-        const release = await this.coordinator.tryAcquireTurnLock(sessionId);
-        if (!release) {
-            this.aiStore.getState().setRemoteLockedByTab(true);
+        if (this.acquiringTurnLock || this.activeTurnLockRelease) {
             return null;
         }
-        let released = false;
-        const wrappedRelease = () => {
-            if (released) return;
-            released = true;
-            if (this.activeTurnLockRelease === wrappedRelease) {
-                this.activeTurnLockRelease = null;
+        this.acquiringTurnLock = true;
+        try {
+            const release = await this.coordinator.tryAcquireTurnLock(sessionId);
+            if (!release) {
+                this.aiStore.getState().setRemoteLockedByTab(true);
+                return null;
             }
-            release();
-        };
-        this.activeTurnLockRelease = wrappedRelease;
-        return wrappedRelease;
+            if (this.disposed || this.aiStore.getState().activeSessionId !== sessionId) {
+                release();
+                return null;
+            }
+            let released = false;
+            const wrappedRelease = () => {
+                if (released) return;
+                released = true;
+                if (this.activeTurnLockRelease === wrappedRelease) {
+                    this.activeTurnLockRelease = null;
+                }
+                release();
+            };
+            this.activeTurnLockRelease = wrappedRelease;
+            return wrappedRelease;
+        } finally {
+            this.acquiringTurnLock = false;
+        }
     }
 
     /**
@@ -642,6 +653,7 @@ export class SessionManager {
     }
 
     private releaseTurnLockIfHeld(): void {
+        this.acquiringTurnLock = false;
         if (this.activeTurnLockRelease) {
             const fn = this.activeTurnLockRelease;
             this.activeTurnLockRelease = null;

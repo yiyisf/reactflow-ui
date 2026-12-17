@@ -351,6 +351,79 @@ describe('SessionManager & Multi-Tab Session Isolation', () => {
         mgrB.dispose();
     });
 
+    it('[Review #11] prevents concurrent duplicate turns within the same tab when send() is called back-to-back before acquireTurnLock resolves', async () => {
+        const sharedProvider = createMemorySessionStorageProvider();
+        const hub = createInMemoryTabBusHub();
+        const store = createAiStore(false);
+        const mgr = new SessionManager({
+            aiStore: store,
+            provider: sharedProvider,
+            tabBus: hub.createBus(),
+            tabStorage: createTabStorage(),
+            probeTimeoutMs: 0,
+        });
+        await mgr.initialize();
+
+        let modelCallCount = 0;
+        store.getState().setConfig({
+            apiKey: '',
+            transport: {
+                type: 'custom',
+                stream: async function* () {
+                    modelCallCount++;
+                    await new Promise(r => setTimeout(r, 25));
+                    yield { type: 'text', content: `回复 #${modelCallCount}` };
+                    yield { type: 'done' };
+                },
+            },
+        });
+
+        // 模拟真实浏览器 navigator.locks 异步延迟一个宏任务才授予锁
+        const delayedAcquire = async () => {
+            await new Promise(r => setTimeout(r, 15));
+            return mgr.acquireTurnLock();
+        };
+
+        const runner = new AgentRunner(
+            () => ({}),
+            {
+                aiStore: store,
+                libraryStore: createLibraryStore(),
+                toolRegistry: new ToolRegistry(),
+                acquireTurnLock: delayedAcquire,
+            },
+        );
+
+        // 同一事件循环内连续触发两次 send（如双击追问芯片、或排队自动发送与手动发送撞车）
+        await Promise.all([
+            runner.send('快速双击第一下'),
+            runner.send('快速双击第二下'),
+        ]);
+
+        const userMessages = store.getState().messages.filter(m => m.role === 'user');
+        expect(userMessages).toHaveLength(1);
+        expect(userMessages[0].content).toBe('快速双击第一下');
+        expect(modelCallCount).toBe(1);
+        // 本标签并发拦截不应误触发「另一浏览器标签页正在生成」提示
+        expect(store.getState().remoteLockedByTab).toBe(false);
+
+        // 第一轮正常结束后，下一轮依然可以正常发起（锁已被干净释放）
+        await runner.send('第一轮结束后的正常第二轮');
+        expect(store.getState().messages.filter(m => m.role === 'user')).toHaveLength(2);
+        expect(modelCallCount).toBe(2);
+
+        // 直接验证 SessionManager.acquireTurnLock 本身不可重入（防止同标签多调用方复用同一个 release 句柄）
+        const [lock1, lock2] = await Promise.all([mgr.acquireTurnLock(), mgr.acquireTurnLock()]);
+        expect(lock1).not.toBeNull();
+        expect(lock2).toBeNull();
+        const lockWhileHeld = await mgr.acquireTurnLock();
+        expect(lockWhileHeld).toBeNull();
+        expect(store.getState().remoteLockedByTab).toBe(false);
+        lock1?.();
+
+        mgr.dispose();
+    });
+
     it('[Review #5] merges local unsaved edits on SessionConflictError and never leaks revision after session switch', async () => {
         const local: ConversationSession = {
             id: 's_merge',

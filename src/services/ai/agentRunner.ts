@@ -172,6 +172,8 @@ function snapshotWorkflow(): WorkflowSnapshot {
 export class AgentRunner {
     private controller: AbortController | null = null;
     private compactController: AbortController | null = null;
+    /** 同步重入守卫：覆盖从调用 send/resume/useLibraryWorkflow 到异步 acquireTurnLock 完成并进入 isStreaming 之间的窗口 */
+    private turnStarting = false;
     /** reset() 之后，仍在收尾的旧会话不能再写断点 / 消息（否则"清空对话"后断点卡片又回来了） */
     private generation = 0;
 
@@ -187,6 +189,7 @@ export class AgentRunner {
     /** 中止当前会话并丢弃它的收尾写入（断点、消息、流式状态）。用于"清空对话"或切换会话。 */
     reset(): void {
         this.generation++;
+        this.turnStarting = false;
         this.controller?.abort();
         this.controller = null;
         this.compactController?.abort();
@@ -439,10 +442,13 @@ export class AgentRunner {
      */
     async useLibraryWorkflow(name: string): Promise<boolean> {
         const ai = this.stores.aiStore;
-        if (ai.getState().isStreaming || ai.getState().remoteLockedByTab) return false;
-        const releaseLock = this.stores.acquireTurnLock ? await this.stores.acquireTurnLock() : () => {};
-        if (!releaseLock) return false;
+        if (this.turnStarting || ai.getState().isStreaming || ai.getState().remoteLockedByTab) return false;
+        const entryGen = this.generation;
+        this.turnStarting = true;
+        let releaseLock: (() => void) | null = null;
         try {
+            releaseLock = this.stores.acquireTurnLock ? await this.stores.acquireTurnLock() : () => {};
+            if (!releaseLock || entryGen !== this.generation) return false;
             const { aiPermissions } = this.getOptions();
             if (aiPermissions?.canEdit === false) {
                 ai.getState().addMessage({ role: 'assistant', content: 'AI 当前处于只读模式，不能把流程库中的工作流加入画布。' });
@@ -450,6 +456,7 @@ export class AgentRunner {
             }
             ai.getState().addMessage({ role: 'user', content: `直接使用流程库中的「${name}」` });
             const def = await this.fetchLibraryDefinition(name);
+            if (entryGen !== this.generation) return false;
             const ctx = { ...this.toolExecutionContext(ai.getState().pendingProposal?.proposedDef ?? null), libraryWorkflowDef: def };
             let result = executeToolCall('load_library_workflow', { name, mode: 'open' }, ctx);
             let mode: 'open' | 'reference' = 'open';
@@ -469,7 +476,8 @@ export class AgentRunner {
             ai.getState().addMessage({ role: 'assistant', content: result.text ?? `无法加载「${name}」。请在工作流库标签页确认它是否存在。` });
             return false;
         } finally {
-            releaseLock();
+            this.turnStarting = false;
+            releaseLock?.();
         }
     }
 
@@ -501,13 +509,30 @@ export class AgentRunner {
      */
     async resume(steerInput?: string): Promise<void> {
         const ai = this.stores.aiStore;
+        const initialStore = ai.getState();
+        const checkpoint = initialStore.durableCheckpoint;
+        if (!checkpoint || this.turnStarting || initialStore.isStreaming || initialStore.remoteLockedByTab) return;
+
+        const entryGen = this.generation;
+        this.turnStarting = true;
+        let releaseLock: (() => void) | null = null;
+        try {
+            releaseLock = this.stores.acquireTurnLock ? await this.stores.acquireTurnLock() : () => {};
+            if (!releaseLock) return;
+            if (entryGen !== this.generation || ai.getState().isStreaming || ai.getState().remoteLockedByTab) {
+                releaseLock();
+                releaseLock = null;
+                return;
+            }
+            ai.getState().setStreaming(true);
+        } catch (err) {
+            releaseLock?.();
+            throw err;
+        } finally {
+            this.turnStarting = false;
+        }
+
         const store = ai.getState();
-        const checkpoint = store.durableCheckpoint;
-        if (!checkpoint || store.isStreaming || store.remoteLockedByTab) return;
-
-        const releaseLock = this.stores.acquireTurnLock ? await this.stores.acquireTurnLock() : () => {};
-        if (!releaseLock) return;
-
         const { onAiEvent } = this.getOptions();
         onAiEvent?.({ type: 'session:resumed', timestamp: Date.now(), phase: checkpoint.phase });
 
@@ -557,30 +582,47 @@ export class AgentRunner {
 
     async send(text: string, options: SendOptions = {}): Promise<void> {
         const ai = this.stores.aiStore;
-        const store = ai.getState();
-        if (!text.trim() || store.isStreaming || store.remoteLockedByTab) return;
+        const initialStore = ai.getState();
+        if (!text.trim() || this.turnStarting || initialStore.isStreaming || initialStore.remoteLockedByTab) return;
         const modelText = options.modelText?.trim() ? options.modelText : text;
 
         // A18：先检查配置。原来先清断点再检查，没配 API Key 时发一条消息，上次暂停的会话断点就没了
-        const config = ai.getState().config;
+        const config = initialStore.config;
         // apiKey is only required in direct mode — endpoint/custom transports don't need one.
         if (!config.apiKey && !config.transport) {
-            store.addMessage({ role: 'user', content: text });
-            store.addMessage({ role: 'assistant', content: '未配置 API Key。请点击对话面板右上角的设置按钮配置 AI 服务后重试。' });
+            initialStore.addMessage({ role: 'user', content: text });
+            initialStore.addMessage({ role: 'assistant', content: '未配置 API Key。请点击对话面板右上角的设置按钮配置 AI 服务后重试。' });
             return;
         }
 
         // A18：有未完成的断点时先不发送，由界面让用户选「继续上次」还是「放弃断点并发送」
-        const checkpoint = store.durableCheckpoint;
+        const checkpoint = initialStore.durableCheckpoint;
         if (checkpoint && checkpoint.status !== 'completed' && !options.discardCheckpoint) {
-            store.setPendingSend({ text, ...(options.modelText ? { modelText: options.modelText } : {}) });
+            initialStore.setPendingSend({ text, ...(options.modelText ? { modelText: options.modelText } : {}) });
             return;
         }
 
-        // 集中式跨标签生成互斥锁检查：拿不到锁时拒绝发送，不修改消息历史也不清空断点
-        const releaseLock = this.stores.acquireTurnLock ? await this.stores.acquireTurnLock() : () => {};
-        if (!releaseLock) return;
+        // 同步置位 turnStarting，防止 await acquireTurnLock 窗口期内同标签双击或自动发送并发穿透
+        const entryGen = this.generation;
+        this.turnStarting = true;
+        let releaseLock: (() => void) | null = null;
+        try {
+            releaseLock = this.stores.acquireTurnLock ? await this.stores.acquireTurnLock() : () => {};
+            if (!releaseLock) return;
+            if (entryGen !== this.generation || ai.getState().isStreaming || ai.getState().remoteLockedByTab) {
+                releaseLock();
+                releaseLock = null;
+                return;
+            }
+            ai.getState().setStreaming(true);
+        } catch (err) {
+            releaseLock?.();
+            throw err;
+        } finally {
+            this.turnStarting = false;
+        }
 
+        const store = ai.getState();
         store.setPendingSend(null);
 
         // 新对话开始时中止正在后台运行的早期压缩，避免占用连接或竞争写入

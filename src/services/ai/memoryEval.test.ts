@@ -223,6 +223,45 @@ describe('长会话记忆修复验证（40 轮高压压缩 & 100 轮超长对话
         expect(lastPrompt).toContain('notify_v2');
     });
 
+    it('[Review #8] 强制压缩（force=true）自动跳过 error / 空中止消息，确保 boundaryMessageId 始终命中有效历史', async () => {
+        const { transport, seen } = scripted((_t, req) => {
+            const sys = req.messages[0]?.content ?? '';
+            if (sys.includes('会话记忆压缩器')) {
+                return [
+                    '#### 业务目标与范围\n含错误插曲的订单流归档',
+                    '#### 关键约束与命名约定\n- 失败重试上限 3 次',
+                    '#### 已确定的技术细节与参数\n无',
+                    '#### 已应用的变更与被拒绝的方案\n无',
+                    '#### 待办与未决问题\n无',
+                ].join('\n');
+            }
+            return '正常回复';
+        });
+
+        useAiStore.getState().setConfig({ apiKey: '', transport });
+        const runner = new AgentRunner(() => ({ historyTokenBudget: 4000 }), stores);
+
+        // 先构造 3 轮有效对话（6 条有效消息），紧接着插入一条失败占位消息，再补 2 轮有效对话（共 10 条有效消息）
+        // 若按未过滤列表切片，第 (total - 4 - 1) 个位置恰好落在 status='error' 消息上！
+        for (let i = 0; i < 3; i++) await runner.send(`早期需求 ${i}`);
+        const errId = useAiStore.getState().addMessage({
+            role: 'assistant',
+            content: '**出错了**：网关超时',
+            status: 'error',
+        });
+        for (let i = 3; i < 5; i++) await runner.send(`近期需求 ${i}`);
+
+        const compacted = await runner.compactHistory({ force: true });
+        expect(compacted).toBe(true);
+        const rolling = useAiStore.getState().rollingSummary;
+        expect(rolling?.boundaryMessageId).not.toBe(errId);
+
+        await runner.send('验证归档摘要是否正常注入');
+        const lastPrompt = payloadText(seen[seen.length - 1]);
+        expect(lastPrompt).toContain('含错误插曲的订单流归档');
+        expect(lastPrompt).toContain('失败重试上限 3 次');
+    });
+
     it('[FIXED R4/R5/R6/R7/R8] 保留多步中间分析与工具痕迹、总预算防溢出、追问继承意图、静态前缀缓存分界', async () => {
         let call = 0;
         const { transport, seen } = scripted(() => {

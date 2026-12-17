@@ -44,7 +44,7 @@ import type { PartialAcceptSelection } from './services/ai/toolExecutor';
 import { applyPartialProposal, describeDiff } from './services/ai/toolExecutor';
 import type { AiEvent } from './types/aiEvents';
 import type { IdeDraft } from './services/ai/draftPersistence';
-import { isMeaningfulDraft, loadDraft, saveDraft, clearDraft } from './services/ai/draftPersistence';
+import { isMeaningfulDraft, saveDraft, clearDraft } from './services/ai/draftPersistence';
 import type { MemoryBudgetConfig } from './services/ai/conversationMemory';
 import type { ConversationSessionMeta, SessionStorageProvider } from './services/ai/sessionStorage';
 import { SessionManager } from './services/ai/sessionManager';
@@ -315,11 +315,11 @@ export interface AiWorkflowIDEProps {
      */
     sessionProvider?: SessionStorageProvider;
     /**
-     * 是否开启浏览器端多会话持久化与多标签页独立会话协调（默认 `true`）。
-     * - `true` 或 `{ namespace: 'app-a' }`：使用 IndexedDB 持久化对话与会话记忆，支持多浏览器标签页独立会话与实时同步；
+     * 是否开启浏览器端多会话持久化与多标签页独立会话协调（默认 `false`，与 `draftPersist` 一致保持向后兼容；传入 `sessionProvider` 时自动启用）。
+     * - `true` 或 `{ namespace?: string; restoreWorkflow?: boolean }`：使用 IndexedDB 持久化对话与会话记忆，支持多浏览器标签页独立会话与实时同步；
      * - `false`：仅在当前页面内存中维护多会话，不写入浏览器存储。
      */
-    sessionPersist?: boolean | { namespace?: string };
+    sessionPersist?: boolean | { namespace?: string; restoreWorkflow?: boolean };
     /** 初始打开的会话 ID（可选） */
     defaultSessionId?: string;
     /** 当前会话切换或新建时的回调 */
@@ -381,7 +381,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         draftPersist = false,
         onDraftChange,
         sessionProvider: sessionProviderProp,
-        sessionPersist = true,
+        sessionPersist = false,
         defaultSessionId,
         onSessionChange,
         memory,
@@ -439,6 +439,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     // library, and custom-tool registry instead of sharing a page-wide singleton —
     // mounting a second instance no longer stomps the first's state. workflowStore
     // (canvas/task-graph) remains a shared singleton — see ideStoresContext.tsx.
+    const [restoredDraft, setRestoredDraft] = useState<{ savedAt: number } | null>(null);
     const runnerResetRef = useRef<(() => void) | null>(null);
     const registerRunnerReset = useCallback((fn: () => void) => {
         runnerResetRef.current = fn;
@@ -451,6 +452,9 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     const sessionNamespace = typeof sessionPersist === 'object' && sessionPersist?.namespace
         ? sessionPersist.namespace
         : (aiConfigStorageKey || 'default');
+    const allowWorkflowRestore = typeof sessionPersist === 'object' && sessionPersist?.restoreWorkflow !== undefined
+        ? sessionPersist.restoreWorkflow
+        : true;
     const draftKey = draftPersist ? draftPersist.key : null;
 
     const [stores] = useState(() => {
@@ -458,13 +462,14 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         const manager = new SessionManager({
             aiStore: instanceAiStore,
             provider: sessionProvider,
-            persist: sessionPersist !== false,
-            scope: {
-                namespace: sessionNamespace,
-                ...(propDef?.name ? { workflowName: propDef.name } : {}),
-            },
+            persist: Boolean(sessionProvider) || Boolean(sessionPersist),
+            namespace: sessionNamespace,
+            workflowName: propDef?.name,
             initialSessionId: defaultSessionId,
-            legacyDraftKey: draftKey,
+            // 仅在未受控画布（未传 workflowDef）时迁移/恢复旧版草稿，统一由 SessionManager 顺序接管，避免双路初始化覆盖
+            legacyDraftKey: !propDef ? draftKey : null,
+            onLegacyDraftRestored: (savedAt) => setRestoredDraft({ savedAt }),
+            restoreWorkflowOnLoad: !propDef && allowWorkflowRestore,
             getWorkflowDef: () => useWorkflowStore.getState().getEditingWorkflowDef(),
             onRestoreWorkflowDef: (def) => {
                 // 宿主显式受控传入 workflowDef 时不覆盖宿主画布
@@ -606,33 +611,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         }
     }, [propDef]);
 
-    // ── Draft persistence（M1.4：刷新不丢工作，兼容显式开启 draftPersist 的宿主）─
-    const [restoredDraft, setRestoredDraft] = useState<{ savedAt: number } | null>(null);
-
-    // Restore on mount only. Skipped entirely when a `workflowDef` prop is given —
-    // loading a specific workflow by prop is an explicit intent that a stale local
-    // draft must never silently override.
-    useEffect(() => {
-        if (!draftKey || propDef) return;
-        const draft = loadDraft(draftKey);
-        if (!draft) return;
-        if (draft.workflowDef) {
-            useWorkflowStore.getState().setWorkflow(draft.workflowDef);
-            useWorkflowStore.getState().setMode('edit');
-        }
-        stores.aiStore.getState().hydrateFromDraft(
-            draft.messages ?? [],
-            draft.pendingProposal ?? null,
-            draft.durableCheckpoint ?? null,
-            draft.sessionNotes ?? null,
-            draft.rollingSummary ?? null,
-        );
-        setRestoredDraft({ savedAt: draft.savedAt });
-        // Intentionally mount-only: whether to restore is decided once from the
-        // props this instance was created with, not re-evaluated on every change.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
+    // ── Draft persistence（M1.4：刷新不丢工作，恢复阶段已统一合入 SessionManager.initialize 顺序执行）─
     // Debounced auto-save: workflowDef / messages / pendingProposal / durableCheckpoint → localStorage + onDraftChange.
     const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
@@ -661,12 +640,15 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     }, [workflowStore.workflowDef, aiStore.messages, aiStore.pendingProposal, aiStore.durableCheckpoint, aiStore.sessionNotes, aiStore.rollingSummary, draftKey, onDraftChange]);
 
     const handleDiscardRestore = useCallback(() => {
-        if (draftKey) clearDraft(draftKey);
+        if (draftKey) {
+            clearDraft(draftKey);
+            void stores.sessionManager.deleteSession(`migrated_${draftKey}`);
+        }
         useWorkflowStore.getState().createBlankWorkflow();
         stores.aiStore.getState().clearMessages();
         stores.aiStore.getState().clearUndo();
         setRestoredDraft(null);
-    }, [draftKey]);
+    }, [draftKey, stores.sessionManager, stores.aiStore]);
 
     // ── Execution data ──────────────────────────────────────────────────────
     useEffect(() => {

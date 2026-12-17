@@ -1,6 +1,16 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createAiStore } from '../../store/aiStore';
-import { createMemorySessionStorageProvider, SessionConflictError, type SessionStorageProvider } from './sessionStorage';
+import { createLibraryStore } from '../../store/libraryStore';
+import { ToolRegistry } from './toolRegistry';
+import { AgentRunner } from './agentRunner';
+import {
+    createBrowserSessionStorageProvider,
+    createMemorySessionStorageProvider,
+    mergeConflictedSession,
+    SessionConflictError,
+    type ConversationSession,
+    type SessionStorageProvider,
+} from './sessionStorage';
 import { createInMemoryTabBusHub, type TabSessionStorageLike } from './multiTabCoordinator';
 import { SessionManager } from './sessionManager';
 import { saveDraft, clearDraft } from './draftPersistence';
@@ -15,11 +25,14 @@ function createTabStorage(initial?: Record<string, string>): TabSessionStorageLi
 }
 
 describe('SessionManager & Multi-Tab Session Isolation', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
     it('cold reopen restores the latest persisted session (messages + memory notes + rollingSummary)', async () => {
         const sharedProvider = createMemorySessionStorageProvider();
         const hub = createInMemoryTabBusHub();
 
-        // 第一次打开浏览器标签：写入对话与记忆并落盘
         const store1 = createAiStore(false);
         const tabStorage1 = createTabStorage();
         const mgr1 = new SessionManager({
@@ -46,7 +59,6 @@ describe('SessionManager & Multi-Tab Session Isolation', () => {
         expect(store1.getState().activeSessionTitle).toContain('创建跨境退款审批流程');
         mgr1.dispose();
 
-        // 模拟关闭浏览器后重新打开一个新标签（全新 sessionStorage）：自动恢复刚才的会话与全部记忆
         const store2 = createAiStore(false);
         const mgr2 = new SessionManager({
             aiStore: store2,
@@ -68,7 +80,6 @@ describe('SessionManager & Multi-Tab Session Isolation', () => {
         const sharedProvider = createMemorySessionStorageProvider();
         const hub = createInMemoryTabBusHub();
 
-        // 标签页 A 打开并进行了对话
         const storeA = createAiStore(false);
         const tabStorageA = createTabStorage();
         const mgrA = new SessionManager({
@@ -83,7 +94,6 @@ describe('SessionManager & Multi-Tab Session Isolation', () => {
         storeA.getState().addMessage({ role: 'user', content: '标签 A 的订单流程' });
         await mgrA.flushSave();
 
-        // 标签页 B 同时新开（全新空白 sessionStorage）：探测到标签 A 存活并占用 sessionIdA，自动开启独立会话 B
         const storeB = createAiStore(false);
         const mgrB = new SessionManager({
             aiStore: storeB,
@@ -95,9 +105,8 @@ describe('SessionManager & Multi-Tab Session Isolation', () => {
         await mgrB.initialize();
         const sessionIdB = storeB.getState().activeSessionId;
         expect(sessionIdB).not.toBe(sessionIdA);
-        expect(storeB.getState().messages).toHaveLength(1); // 仅欢迎语，不混入标签 A 的对话
+        expect(storeB.getState().messages).toHaveLength(1);
 
-        // 标签页 C 通过浏览器「复制标签页」从标签 A 复制（携带了标签 A 的 sessionStorage 键！）
         const clonedStorageC = createTabStorage({
             'cmaster_tab_active_session:default': sessionIdA,
         });
@@ -111,18 +120,15 @@ describe('SessionManager & Multi-Tab Session Isolation', () => {
         });
         await mgrC.initialize();
         const sessionIdC = storeC.getState().activeSessionId;
-        // 因为标签 A 仍然存活占用 sessionIdA，复制出的标签 C 自动分叉出独立会话，绝不篡改标签 A！
         expect(sessionIdC).not.toBe(sessionIdA);
         expect(sessionIdC).not.toBe(sessionIdB);
 
-        // 标签 B 独立写入自己的会话，与标签 A 互不覆盖，且两边都能在会话目录中看到彼此
         storeB.getState().addMessage({ role: 'user', content: '标签 B 的风控流程' });
         await mgrB.flushSave();
 
         expect(storeA.getState().messages.some(m => m.content.includes('标签 B'))).toBe(false);
         expect(mgrA.getSessions().map(s => s.id)).toEqual(expect.arrayContaining([sessionIdA, sessionIdB]));
 
-        // 模拟标签 A 原地刷新（F5）：先卸载旧 mgrA，再用同一个 tabStorageA 重新挂载 -> 恢复自己的 sessionIdA！
         mgrA.dispose();
         const storeAReloaded = createAiStore(false);
         const mgrAReloaded = new SessionManager({
@@ -141,7 +147,7 @@ describe('SessionManager & Multi-Tab Session Isolation', () => {
         mgrC.dispose();
     });
 
-    it('synchronizes updates and turn locks live when two tabs explicitly view the same session', async () => {
+    it('[Review #1] deleting the active session never re-saves or resurrects it locally or in peer tabs', async () => {
         const sharedProvider = createMemorySessionStorageProvider();
         const hub = createInMemoryTabBusHub();
 
@@ -154,10 +160,12 @@ describe('SessionManager & Multi-Tab Session Isolation', () => {
             probeTimeoutMs: 5,
         });
         await mgrA.initialize();
-        const sharedId = storeA.getState().activeSessionId;
-        storeA.getState().addMessage({ role: 'user', content: '初始需求' });
+        const doomedId = storeA.getState().activeSessionId;
+        storeA.getState().addMessage({ role: 'user', content: '即将被删除的会话' });
         await mgrA.flushSave();
+        expect(await sharedProvider.get(doomedId)).not.toBeNull();
 
+        // 另一标签 B 也正在查看同一个 doomedId
         const storeB = createAiStore(false);
         const mgrB = new SessionManager({
             aiStore: storeB,
@@ -167,26 +175,415 @@ describe('SessionManager & Multi-Tab Session Isolation', () => {
             probeTimeoutMs: 5,
         });
         await mgrB.initialize();
-        // 用户在标签 B 中主动点击切换到与标签 A 相同的会话
-        await mgrB.switchSession(sharedId);
-        expect(storeB.getState().activeSessionId).toBe(sharedId);
+        await mgrB.switchSession(doomedId);
+        expect(storeB.getState().activeSessionId).toBe(doomedId);
 
-        // 标签 A 开始流式生成 -> 标签 B 立即收到 remoteLockedByTab = true
-        storeA.getState().setStreaming(true);
-        await new Promise(r => setTimeout(r, 10));
-        expect(storeB.getState().remoteLockedByTab).toBe(true);
+        // 标签 A 删除当前激活会话 -> 本地切换新会话且远端标签 B 收到通知切换新会话，存储中绝不复活 doomedId
+        await mgrA.deleteSession(doomedId);
+        await new Promise(r => setTimeout(r, 20));
 
-        // 标签 A 完成回复并落盘 -> 标签 B 释放锁并热更新最新消息
-        storeA.getState().addMessage({ role: 'assistant', content: '来自标签 A 的新回复' });
-        storeA.getState().setStreaming(false);
-        await mgrA.flushSave();
-        await new Promise(r => setTimeout(r, 15));
-
-        expect(storeB.getState().remoteLockedByTab).toBe(false);
-        expect(storeB.getState().messages.some(m => m.content === '来自标签 A 的新回复')).toBe(true);
+        expect(await sharedProvider.get(doomedId)).toBeNull();
+        expect((await sharedProvider.list()).some(s => s.id === doomedId)).toBe(false);
+        expect(storeA.getState().activeSessionId).not.toBe(doomedId);
+        expect(storeB.getState().activeSessionId).not.toBe(doomedId);
 
         mgrA.dispose();
         mgrB.dispose();
+    });
+
+    it('[Review #2] survives React StrictMode mount -> dispose -> remount without losing auto-save or cross-tab sync', async () => {
+        const sharedProvider = createMemorySessionStorageProvider();
+        const hub = createInMemoryTabBusHub();
+
+        const store = createAiStore(false);
+        const mgr = new SessionManager({
+            aiStore: store,
+            provider: sharedProvider,
+            tabBus: hub.createBus(),
+            tabStorage: createTabStorage(),
+            probeTimeoutMs: 5,
+            debounceMs: 10,
+        });
+
+        // 模拟 StrictMode：首次挂载立即 cleanup dispose，随即二次挂载 initialize
+        const firstInit = mgr.initialize();
+        mgr.dispose();
+        await firstInit;
+        await mgr.initialize();
+
+        const activeId = store.getState().activeSessionId;
+        store.getState().addMessage({ role: 'user', content: 'StrictMode 二次挂载后的新消息' });
+        // 等待防抖自动落盘生效（验证 store 订阅已重新激活）
+        await new Promise(r => setTimeout(r, 35));
+
+        const persisted = await sharedProvider.get(activeId);
+        expect(persisted).not.toBeNull();
+        expect(persisted?.messages.some(m => m.content.includes('StrictMode 二次挂载'))).toBe(true);
+        mgr.dispose();
+    });
+
+    it('[Review #3] persist=false stays ephemeral across mounts, while legacyDraftKey restores once without race overwrite', async () => {
+        const hub = createInMemoryTabBusHub();
+        const store = createAiStore(false);
+        const ephemeralMgr = new SessionManager({
+            aiStore: store,
+            persist: false,
+            tabBus: hub.createBus(),
+            tabStorage: createTabStorage(),
+            probeTimeoutMs: 0,
+        });
+        await ephemeralMgr.initialize();
+        expect(store.getState().messages).toHaveLength(1);
+        ephemeralMgr.dispose();
+
+        // 开启 legacyDraftKey（即便 persist=false，即经典 draftPersist 模式）：顺序恢复一次且触发横幅回调，不被空会话覆盖
+        const draftKey = 'review3_draft_key';
+        saveDraft(draftKey, {
+            workflowDef: null,
+            messages: [
+                { id: 'welcome', role: 'assistant', content: '欢迎', timestamp: 1 },
+                { id: 'u1', role: 'user', content: '草稿恢复不竞态', timestamp: 2 },
+            ],
+            pendingProposal: null,
+            sessionNotes: [{ id: 'n1', text: '草稿里的约定', at: 2 }],
+            savedAt: 12345,
+        });
+        let bannerSavedAt: number | null = null;
+        const draftStore = createAiStore(false);
+        const draftMgr = new SessionManager({
+            aiStore: draftStore,
+            persist: false,
+            legacyDraftKey: draftKey,
+            onLegacyDraftRestored: ts => { bannerSavedAt = ts; },
+            tabBus: hub.createBus(),
+            tabStorage: createTabStorage(),
+            probeTimeoutMs: 5,
+        });
+        await draftMgr.initialize();
+
+        expect(draftStore.getState().messages.some(m => m.content === '草稿恢复不竞态')).toBe(true);
+        expect(draftStore.getState().sessionNotes[0]?.text).toBe('草稿里的约定');
+        expect(bannerSavedAt).toBeGreaterThan(0);
+
+        clearDraft(draftKey);
+        draftMgr.dispose();
+    });
+
+    it('[Review #4 & #7] centralizes turn lock in AgentRunner and auto-releases stale locks on tab close or crash TTL expiry', async () => {
+        const sharedProvider = createMemorySessionStorageProvider();
+        const hub = createInMemoryTabBusHub();
+
+        const storeA = createAiStore(false);
+        const busA = hub.createBus();
+        const mgrA = new SessionManager({
+            aiStore: storeA,
+            provider: sharedProvider,
+            tabBus: busA,
+            tabStorage: createTabStorage(),
+            probeTimeoutMs: 5,
+            lockLeaseTtlMs: 60,
+        });
+        await mgrA.initialize();
+        const sharedId = storeA.getState().activeSessionId;
+        storeA.getState().addMessage({ role: 'user', content: '共享会话起点' });
+        await mgrA.flushSave();
+
+        const storeB = createAiStore(false);
+        const mgrB = new SessionManager({
+            aiStore: storeB,
+            provider: sharedProvider,
+            tabBus: hub.createBus(),
+            tabStorage: createTabStorage(),
+            probeTimeoutMs: 5,
+            lockLeaseTtlMs: 60,
+        });
+        await mgrB.initialize();
+        await mgrB.switchSession(sharedId);
+
+        // 标签 A 持有生成锁
+        const releaseA = await mgrA.acquireTurnLock();
+        expect(releaseA).not.toBeNull();
+        expect(storeB.getState().remoteLockedByTab).toBe(true);
+
+        // 标签 B 尝试直接调用 AgentRunner.send -> 在入口被集中锁拦截，不污染消息也不调用模型
+        let modelCalledInB = false;
+        storeB.getState().setConfig({
+            apiKey: '',
+            transport: {
+                type: 'custom',
+                stream: async function* () {
+                    modelCalledInB = true;
+                    yield { type: 'text', content: '不应执行' };
+                    yield { type: 'done' };
+                },
+            },
+        });
+        const runnerB = new AgentRunner(
+            () => ({}),
+            {
+                aiStore: storeB,
+                libraryStore: createLibraryStore(),
+                toolRegistry: new ToolRegistry(),
+                acquireTurnLock: () => mgrB.acquireTurnLock(),
+            },
+        );
+        const msgCountBefore = storeB.getState().messages.length;
+        await runnerB.send('绕过 UI 尝试发送');
+        expect(modelCalledInB).toBe(false);
+        expect(storeB.getState().messages).toHaveLength(msgCountBefore);
+
+        // 模拟标签 A 浏览器进程崩溃（直接静默断开总线并停止心跳，不发送 turn_lock:false 也不调 dispose）
+        releaseA?.();
+        // 重新手工注入一条无后续心跳的远端锁消息以模拟崩溃瞬间遗留的锁
+        const ghostBus = hub.createBus();
+        ghostBus.postMessage({ type: 'turn_lock', tabId: 'crashed_tab_99', sessionId: sharedId, locked: true });
+        expect(storeB.getState().remoteLockedByTab).toBe(true);
+        ghostBus.close();
+
+        // 等待租约 TTL（60ms）到期 -> 标签 B 自动清理崩溃死锁，恢复可发送状态！
+        await new Promise(r => setTimeout(r, 95));
+        expect(storeB.getState().remoteLockedByTab).toBe(false);
+
+        await runnerB.send('死锁自愈后正常发送');
+        expect(modelCalledInB).toBe(true);
+
+        mgrA.dispose();
+        mgrB.dispose();
+    });
+
+    it('[Review #5] merges local unsaved edits on SessionConflictError and never leaks revision after session switch', async () => {
+        const local: ConversationSession = {
+            id: 's_merge',
+            title: '本地改名标题',
+            messages: [
+                { id: 'welcome', role: 'assistant', content: '欢迎', timestamp: 1 },
+                { id: 'm1', role: 'user', content: '共同消息', timestamp: 10 },
+                { id: 'm_local', role: 'user', content: '本地新增提问', timestamp: 30 },
+            ],
+            sessionNotes: [{ id: 'n_local', text: '本地新固定的记忆', source: 'user', at: 30 }],
+            rollingSummary: null,
+            pendingProposal: null,
+            durableCheckpoint: null,
+            messageCount: 2,
+            factCount: 1,
+            hasSummary: false,
+            createdAt: 1,
+            updatedAt: 30,
+            revision: 1,
+        };
+        const remote: ConversationSession = {
+            ...local,
+            title: '远端标题',
+            messages: [
+                { id: 'welcome', role: 'assistant', content: '欢迎', timestamp: 1 },
+                { id: 'm1', role: 'user', content: '共同消息', timestamp: 10 },
+                { id: 'm_remote', role: 'assistant', content: '远端新增回复', timestamp: 20 },
+            ],
+            sessionNotes: [{ id: 'n_remote', text: '远端保存的记忆', source: 'tool', at: 20 }],
+            revision: 2,
+        };
+        const merged = mergeConflictedSession(local, remote, { preferLocalTitle: true });
+        expect(merged.title).toBe('本地改名标题');
+        expect(merged.messages.map(m => m.id)).toEqual(['welcome', 'm1', 'm_remote', 'm_local']);
+        expect(merged.sessionNotes.map(n => n.text)).toEqual(['远端保存的记忆', '本地新固定的记忆']);
+
+        // 验证集成流：两个管理器产生版本冲突时，本地新固定的记忆与远端新消息合并落盘不丢失，且切走会话不串 revision
+        const sharedProvider = createMemorySessionStorageProvider();
+        const hub = createInMemoryTabBusHub();
+        const store1 = createAiStore(false);
+        const mgr1 = new SessionManager({
+            aiStore: store1,
+            provider: sharedProvider,
+            tabBus: hub.createBus(),
+            tabStorage: createTabStorage(),
+            probeTimeoutMs: 0,
+        });
+        await mgr1.initialize();
+        const sid = store1.getState().activeSessionId;
+        store1.getState().addMessage({ role: 'user', content: '第一轮' });
+        await mgr1.flushSave(); // rev = 1
+
+        // 模拟远端直接向 provider 写入 rev = 2（未通过广播同步到 store1）
+        const latestOnServer = (await sharedProvider.get(sid))!;
+        await sharedProvider.save({
+            ...latestOnServer,
+            messages: [...latestOnServer.messages, { id: 'remote_m2', role: 'assistant', content: '远端回复', timestamp: Date.now() + 5 }],
+        });
+
+        // 本地添加一条记忆并 flushSave（本地仍以为 expectedRevision=1，触发 SessionConflictError 自动无损合并为 rev=3）
+        store1.getState().addSessionNote('本地未保存的重要约定', { source: 'user' });
+        const ok = await mgr1.flushSave();
+        expect(ok).toBe(true);
+        expect(store1.getState().sessionRevision).toBe(3);
+        expect(store1.getState().sessionNotes.some(n => n.text === '本地未保存的重要约定')).toBe(true);
+        expect(store1.getState().messages.some(m => m.id === 'remote_m2')).toBe(true);
+
+        mgr1.dispose();
+    });
+
+    it('[Review #6 & #10] IndexedDB provider reads only session_meta on list() and rejects when transaction aborts at commit', async () => {
+        // 构造轻量 IndexedDB 桩以验证：1) list() 只访问 session_meta 不调 sessions.getAll()；2) tx.onabort 拒绝 Promise
+        let simulateQuotaAbortOnPut = false;
+        let fullSessionsGetAllCalls = 0;
+        const storesData: Record<string, Map<string, unknown>> = {
+            sessions: new Map(),
+            session_meta: new Map(),
+        };
+
+        const fakeDb = {
+            objectStoreNames: {
+                contains: (name: string) => name in storesData,
+            },
+            transaction: (names: string | string[], _mode: string) => {
+                const storeList = Array.isArray(names) ? names : [names];
+                const tx: {
+                    error: Error | null;
+                    oncomplete: (() => void) | null;
+                    onabort: (() => void) | null;
+                    onerror: (() => void) | null;
+                    abort: () => void;
+                    objectStore: (name: string) => unknown;
+                } = {
+                    error: null,
+                    oncomplete: null,
+                    onabort: null,
+                    onerror: null,
+                    abort() {
+                        queueMicrotask(() => tx.onabort?.());
+                    },
+                    objectStore(name: string) {
+                        if (!storeList.includes(name)) throw new Error(`store ${name} not in tx`);
+                        const map = storesData[name];
+                        return {
+                            getAll() {
+                                if (name === 'sessions') fullSessionsGetAllCalls++;
+                                const req: { result: unknown[]; onsuccess: (() => void) | null; onerror: (() => void) | null } = {
+                                    result: Array.from(map.values()),
+                                    onsuccess: null,
+                                    onerror: null,
+                                };
+                                queueMicrotask(() => req.onsuccess?.());
+                                return req;
+                            },
+                            get(id: string) {
+                                const req: { result: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null } = {
+                                    result: map.get(id),
+                                    onsuccess: null,
+                                    onerror: null,
+                                };
+                                queueMicrotask(() => req.onsuccess?.());
+                                return req;
+                            },
+                            put(val: { id: string }) {
+                                const req: { onsuccess: (() => void) | null; onerror: (() => void) | null } = {
+                                    onsuccess: null,
+                                    onerror: null,
+                                };
+                                queueMicrotask(() => {
+                                    if (simulateQuotaAbortOnPut) {
+                                        // 模拟 put 请求先成功，但事务提交阶段因配额超限触发 tx.onabort
+                                        req.onsuccess?.();
+                                        tx.error = new Error('QuotaExceededError: 磁盘配额不足');
+                                        tx.onabort?.();
+                                        return;
+                                    }
+                                    map.set(val.id, val);
+                                    req.onsuccess?.();
+                                    // 同一轮微任务末尾提交事务（仅触发一次）
+                                    if (name === 'session_meta') {
+                                        queueMicrotask(() => tx.oncomplete?.());
+                                    }
+                                });
+                                return req;
+                            },
+                            delete(id: string) {
+                                map.delete(id);
+                                if (name === 'session_meta') {
+                                    queueMicrotask(() => tx.oncomplete?.());
+                                }
+                                return {};
+                            },
+                        };
+                    },
+                };
+                return tx;
+            },
+        };
+
+        vi.stubGlobal('indexedDB', {
+            open: () => {
+                const req: { result: unknown; onupgradeneeded: (() => void) | null; onsuccess: (() => void) | null; onerror: (() => void) | null } = {
+                    result: fakeDb,
+                    onupgradeneeded: null,
+                    onsuccess: null,
+                    onerror: null,
+                };
+                queueMicrotask(() => req.onsuccess?.());
+                return req;
+            },
+        });
+
+        const idbProvider = createBrowserSessionStorageProvider({ dbName: 'test_idb_v2' });
+        const sample: ConversationSession = {
+            id: 'idb_1',
+            title: '元数据分离测试',
+            messages: [{ id: 'u1', role: 'user', content: '长对话内容'.repeat(200), timestamp: 1 }],
+            sessionNotes: [],
+            rollingSummary: null,
+            pendingProposal: null,
+            durableCheckpoint: null,
+            messageCount: 1,
+            factCount: 0,
+            hasSummary: false,
+            createdAt: 1,
+            updatedAt: 1,
+            revision: 0,
+        };
+
+        const saved = await idbProvider.save(sample);
+        expect(saved.revision).toBe(1);
+
+        const listed = await idbProvider.list();
+        expect(listed).toHaveLength(1);
+        expect(listed[0].title).toBe('元数据分离测试');
+        // 关键性能断言：list() 完全没有读取全量 sessions 表！
+        expect(fullSessionsGetAllCalls).toBe(0);
+
+        // 模拟事务在提交阶段 abort（QuotaExceededError）：save() 必须 reject 而非误判成功！
+        simulateQuotaAbortOnPut = true;
+        await expect(idbProvider.save({ ...sample, revision: 1 })).rejects.toThrow('QuotaExceededError');
+    });
+
+    it('[Review #9] keeps all workflows visible in SessionManager.getSessions() while tagging each session with its workflowName', async () => {
+        const sharedProvider = createMemorySessionStorageProvider();
+        const hub = createInMemoryTabBusHub();
+
+        const store = createAiStore(false);
+        const mgr = new SessionManager({
+            aiStore: store,
+            provider: sharedProvider,
+            namespace: 'tenant_a',
+            workflowName: 'order_flow',
+            tabBus: hub.createBus(),
+            tabStorage: createTabStorage(),
+            probeTimeoutMs: 0,
+        });
+        await mgr.initialize();
+        store.getState().addMessage({ role: 'user', content: '订单流程会话' });
+        await mgr.flushSave();
+
+        // 切换画布到 payment_flow 并新建第二个会话
+        mgr.updateScope({ namespace: 'tenant_a', workflowName: 'payment_flow' });
+        await mgr.createNewSession();
+        store.getState().addMessage({ role: 'user', content: '支付流程会话' });
+        await mgr.flushSave();
+
+        // 存储查询层只按 tenant_a 隔离，因此会话列表同时包含 order_flow 与 payment_flow，供前端开关自由过滤
+        const allInTenant = mgr.getSessions();
+        expect(allInTenant).toHaveLength(2);
+        expect(allInTenant.map(s => s.scope?.workflowName).sort()).toEqual(['order_flow', 'payment_flow']);
+
+        mgr.dispose();
     });
 
     it('surfaces storage write failures explicitly in sessionSaveError instead of swallowing them, and enforces optimistic revisions', async () => {
@@ -221,7 +618,6 @@ describe('SessionManager & Multi-Tab Session Isolation', () => {
             updatedAt: 2,
             revision: 1,
         });
-        // 以过期的 expectedRevision=1 保存时触发乐观并发冲突
         await expect(
             mem.save(
                 {
@@ -243,7 +639,6 @@ describe('SessionManager & Multi-Tab Session Isolation', () => {
             ),
         ).rejects.toBeInstanceOf(SessionConflictError);
 
-        // 模拟磁盘满 / 后端故障 Provider：错误显式写入 store.sessionSaveError
         const brokenProvider: SessionStorageProvider = {
             async list() { return []; },
             async get() { return null; },
@@ -263,37 +658,6 @@ describe('SessionManager & Multi-Tab Session Isolation', () => {
         const ok = await mgr.flushSave();
         expect(ok).toBe(false);
         expect(store.getState().sessionSaveError).toContain('浏览器存储配额已满');
-        mgr.dispose();
-    });
-
-    it('migrates legacy localStorage draftPersist into SessionStorageProvider on first boot', async () => {
-        const draftKey = 'legacy_draft_migration_test';
-        saveDraft(draftKey, {
-            workflowDef: null,
-            messages: [
-                { id: 'welcome', role: 'assistant', content: '欢迎', timestamp: 1 },
-                { id: 'u1', role: 'user', content: '旧版本保存的草稿需求', timestamp: 2 },
-            ],
-            pendingProposal: null,
-            sessionNotes: [{ id: 'n1', text: '旧草稿的会话记忆', at: 2 }],
-            savedAt: 1000,
-        });
-
-        const provider = createMemorySessionStorageProvider();
-        const store = createAiStore(false);
-        const mgr = new SessionManager({
-            aiStore: store,
-            provider,
-            legacyDraftKey: draftKey,
-            tabBus: createInMemoryTabBusHub().createBus(),
-            tabStorage: createTabStorage(),
-            probeTimeoutMs: 0,
-        });
-        await mgr.initialize();
-
-        expect(store.getState().messages.some(m => m.content === '旧版本保存的草稿需求')).toBe(true);
-        expect(store.getState().sessionNotes[0]?.text).toBe('旧草稿的会话记忆');
-        clearDraft(draftKey);
         mgr.dispose();
     });
 });

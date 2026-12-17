@@ -10,9 +10,10 @@
  * 2. 跨标签会话目录与内容实时同步：
  *    - 任一标签新建、更新、重命名或删除会话时，广播通知其余标签实时刷新会话列表；
  *    - 若两个标签显式切换到同一个会话查看，远端保存新版本后自动热更新同步。
- * 3. 同会话并发生成互斥锁：
- *    - 同一会话同一时刻只允许一个标签运行 AI 生成（优先使用 Web Locks API，辅以广播租约），
- *      另一标签实时感知 `remoteLockedByTab` 状态，避免双写冲突。
+ * 3. 同会话并发生成互斥锁与崩溃自愈：
+ *    - 同一会话同一时刻只允许一个标签运行 AI 生成（Web Locks API + 租约心跳广播）；
+ *    - 标签关闭时通过 `pagehide` 立即广播释放；标签异常崩溃未发释放消息时，通过租约 TTL 到期 + `navigator.locks.query()` 自动解除死锁；
+ *    - 支持 `reconnect()`，兼容 React `<StrictMode>` 的「挂载 → 清理 → 重新挂载」生命周期。
  */
 
 export type MultiTabMessage =
@@ -20,7 +21,8 @@ export type MultiTabMessage =
     | { type: 'active_session_announce'; tabId: string; sessionId: string; isGenerating: boolean }
     | { type: 'session_updated'; tabId: string; sessionId: string; revision: number; updatedAt: number }
     | { type: 'session_removed'; tabId: string; sessionId: string }
-    | { type: 'turn_lock'; tabId: string; sessionId: string; locked: boolean };
+    | { type: 'turn_lock'; tabId: string; sessionId: string; locked: boolean }
+    | { type: 'tab_closed'; tabId: string };
 
 /** 跨标签广播总线抽象（默认基于浏览器 BroadcastChannel；单测可注入内存总线模拟多标签） */
 export interface TabBroadcastBus {
@@ -116,6 +118,20 @@ function defaultTabSessionStorage(): TabSessionStorageLike | null {
     return null;
 }
 
+type NavLocksApi = {
+    request: (
+        name: string,
+        opts: { ifAvailable: boolean },
+        cb: (lock: unknown) => Promise<void> | void,
+    ) => Promise<void>;
+    query?: () => Promise<{ held?: Array<{ name?: string }> }>;
+};
+
+function getNavigatorLocks(): NavLocksApi | undefined {
+    if (typeof navigator === 'undefined') return undefined;
+    return (navigator as Navigator & { locks?: NavLocksApi }).locks;
+}
+
 export interface MultiTabCoordinatorOptions {
     /** 命名空间（用于区分不同宿主页面的 sessionStorage 键与广播通道） */
     namespace?: string;
@@ -125,6 +141,8 @@ export interface MultiTabCoordinatorOptions {
     tabStorage?: TabSessionStorageLike | null;
     /** 探测存活标签占用的等待窗口（毫秒，默认浏览器 45ms，内存单测可设为 5ms） */
     probeTimeoutMs?: number;
+    /** 跨标签生成锁的租约超时时间（毫秒，默认 8000ms；超时未收到心跳且无真实 Web Lock 时自动释放死锁） */
+    lockLeaseTtlMs?: number;
     /** 远端更新了某个会话时回调 */
     onRemoteSessionUpdated?: (info: { sessionId: string; revision: number; updatedAt: number }) => void;
     /** 远端删除了某个会话时回调 */
@@ -133,31 +151,73 @@ export interface MultiTabCoordinatorOptions {
     onRemoteTurnLockChanged?: (lockedByOtherTab: boolean) => void;
 }
 
+const DEFAULT_LOCK_LEASE_TTL_MS = 8000;
+
 export class MultiTabCoordinator {
     /** 每次页面加载在内存中全新生成，即使「复制标签页」也不会与原标签撞 ID */
     readonly tabId: string = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-    private readonly bus: TabBroadcastBus;
+    private readonly channelName: string;
     private readonly tabStorage: TabSessionStorageLike | null;
     private readonly storageKey: string;
     private readonly probeTimeoutMs: number;
-    private readonly unsubscribe: () => void;
+    private readonly lockLeaseTtlMs: number;
+    private readonly lockHeartbeatMs: number;
+
+    private bus: TabBroadcastBus;
+    private unsubscribe: (() => void) | null = null;
+    private removePageHideListener: (() => void) | null = null;
+    private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    private expiryCheckTimer: ReturnType<typeof setTimeout> | null = null;
+    private disposed = false;
 
     private activeSessionId = '';
     private isGenerating = false;
-    /** 其他存活标签当前占用的 sessionId -> tabId */
+    /** 其他存活标签当前占用的 sessionId -> { tabId, isGenerating } */
     private peerSessions = new Map<string, { tabId: string; isGenerating: boolean }>();
-    /** 其他标签正在生成中的 sessionId -> tabId */
-    private peerGeneratingLocks = new Map<string, string>();
+    /** 其他标签正在生成中的 sessionId -> { tabId, expiresAt } */
+    private peerGeneratingLocks = new Map<string, { tabId: string; expiresAt: number }>();
 
     constructor(private readonly options: MultiTabCoordinatorOptions = {}) {
         const ns = options.namespace || 'default';
+        this.channelName = `cmaster_ai_sessions_bus:${ns}`;
         this.storageKey = `cmaster_tab_active_session:${ns}`;
-        this.bus = options.bus ?? createBrowserBroadcastBus(`cmaster_ai_sessions_bus:${ns}`);
+        this.bus = options.bus ?? createBrowserBroadcastBus(this.channelName);
         this.tabStorage = options.tabStorage !== undefined ? options.tabStorage : defaultTabSessionStorage();
         this.probeTimeoutMs = options.probeTimeoutMs ?? (typeof BroadcastChannel === 'undefined' ? 0 : 45);
+        this.lockLeaseTtlMs = options.lockLeaseTtlMs ?? DEFAULT_LOCK_LEASE_TTL_MS;
+        this.lockHeartbeatMs = Math.max(15, Math.floor(this.lockLeaseTtlMs / 3));
 
+        this.attachListeners();
+    }
+
+    private attachListeners(): void {
         this.unsubscribe = this.bus.subscribe(msg => this.handleMessage(msg));
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            const onPageHide = () => {
+                this.bus.postMessage({ type: 'tab_closed', tabId: this.tabId });
+            };
+            window.addEventListener('pagehide', onPageHide);
+            this.removePageHideListener = () => window.removeEventListener('pagehide', onPageHide);
+        }
+    }
+
+    /** React StrictMode 重新挂载时恢复信道订阅 */
+    reconnect(): void {
+        if (!this.disposed) return;
+        this.disposed = false;
+        if (!this.options.bus) {
+            this.bus = createBrowserBroadcastBus(this.channelName);
+        }
+        this.attachListeners();
+        if (this.activeSessionId) {
+            this.bus.postMessage({
+                type: 'active_session_announce',
+                tabId: this.tabId,
+                sessionId: this.activeSessionId,
+                isGenerating: this.isGenerating,
+            });
+        }
     }
 
     private handleMessage(msg: MultiTabMessage): void {
@@ -175,11 +235,25 @@ export class MultiTabCoordinator {
 
             case 'active_session_announce':
                 if (msg.tabId !== this.tabId) {
+                    // 清理该远端标签之前可能占用的其他会话记录
+                    for (const [sid, info] of Array.from(this.peerSessions.entries())) {
+                        if (info.tabId === msg.tabId && sid !== msg.sessionId) {
+                            this.peerSessions.delete(sid);
+                        }
+                    }
                     this.peerSessions.set(msg.sessionId, { tabId: msg.tabId, isGenerating: msg.isGenerating });
+
                     if (msg.isGenerating) {
-                        this.peerGeneratingLocks.set(msg.sessionId, msg.tabId);
-                        if (msg.sessionId === this.activeSessionId) {
-                            this.options.onRemoteTurnLockChanged?.(true);
+                        this.recordPeerLock(msg.sessionId, msg.tabId);
+                    } else {
+                        // 收到明确的非生成态声明时，一并清除该标签残留的生成锁
+                        for (const [sid, lock] of Array.from(this.peerGeneratingLocks.entries())) {
+                            if (lock.tabId === msg.tabId) {
+                                this.peerGeneratingLocks.delete(sid);
+                                if (sid === this.activeSessionId) {
+                                    this.options.onRemoteTurnLockChanged?.(false);
+                                }
+                            }
                         }
                     }
                 }
@@ -204,15 +278,116 @@ export class MultiTabCoordinator {
             case 'turn_lock':
                 if (msg.tabId !== this.tabId) {
                     if (msg.locked) {
-                        this.peerGeneratingLocks.set(msg.sessionId, msg.tabId);
-                    } else if (this.peerGeneratingLocks.get(msg.sessionId) === msg.tabId) {
+                        this.recordPeerLock(msg.sessionId, msg.tabId);
+                    } else if (this.peerGeneratingLocks.get(msg.sessionId)?.tabId === msg.tabId) {
                         this.peerGeneratingLocks.delete(msg.sessionId);
-                    }
-                    if (msg.sessionId === this.activeSessionId) {
-                        this.options.onRemoteTurnLockChanged?.(this.isLockedByPeer(this.activeSessionId));
+                        if (msg.sessionId === this.activeSessionId) {
+                            this.options.onRemoteTurnLockChanged?.(false);
+                        }
                     }
                 }
                 break;
+
+            case 'tab_closed':
+                if (msg.tabId !== this.tabId) {
+                    this.purgePeerTab(msg.tabId);
+                }
+                break;
+        }
+    }
+
+    private recordPeerLock(sessionId: string, tabId: string): void {
+        const wasLocked = this.isLockedByPeer(sessionId);
+        this.peerGeneratingLocks.set(sessionId, {
+            tabId,
+            expiresAt: Date.now() + this.lockLeaseTtlMs,
+        });
+        this.scheduleExpiryCheck();
+        if (!wasLocked && sessionId === this.activeSessionId) {
+            this.options.onRemoteTurnLockChanged?.(true);
+        }
+    }
+
+    private purgePeerTab(tabId: string): void {
+        for (const [sid, info] of Array.from(this.peerSessions.entries())) {
+            if (info.tabId === tabId) this.peerSessions.delete(sid);
+        }
+        let activeLockCleared = false;
+        for (const [sid, lock] of Array.from(this.peerGeneratingLocks.entries())) {
+            if (lock.tabId === tabId) {
+                this.peerGeneratingLocks.delete(sid);
+                if (sid === this.activeSessionId) activeLockCleared = true;
+            }
+        }
+        if (activeLockCleared) {
+            this.options.onRemoteTurnLockChanged?.(false);
+        }
+    }
+
+    private scheduleExpiryCheck(): void {
+        if (this.expiryCheckTimer) {
+            clearTimeout(this.expiryCheckTimer);
+            this.expiryCheckTimer = null;
+        }
+        if (this.peerGeneratingLocks.size === 0 || this.disposed) return;
+
+        let earliest = Infinity;
+        for (const lock of this.peerGeneratingLocks.values()) {
+            if (lock.expiresAt < earliest) earliest = lock.expiresAt;
+        }
+        const delay = Math.max(10, earliest - Date.now() + 5);
+        this.expiryCheckTimer = setTimeout(() => {
+            this.expiryCheckTimer = null;
+            void this.sweepExpiredPeerLocks();
+        }, delay);
+    }
+
+    /** 扫描已超时的远端租约：若浏览器 Web Locks 也确认无人持有，自动释放死锁（解决远端标签崩溃不解锁问题） */
+    private async sweepExpiredPeerLocks(): Promise<void> {
+        if (this.disposed) return;
+        const now = Date.now();
+        const expiredSessionIds: string[] = [];
+        for (const [sid, lock] of this.peerGeneratingLocks.entries()) {
+            if (lock.expiresAt <= now) {
+                expiredSessionIds.push(sid);
+            }
+        }
+        if (expiredSessionIds.length === 0) {
+            this.scheduleExpiryCheck();
+            return;
+        }
+
+        const heldLockNames = await this.queryHeldWebLocks();
+        let activeChanged = false;
+        for (const sid of expiredSessionIds) {
+            const cur = this.peerGeneratingLocks.get(sid);
+            if (!cur || cur.expiresAt > Date.now()) continue;
+            if (heldLockNames && heldLockNames.has(`cmaster_ai_turn:${sid}`)) {
+                // 浏览器确认 Web Lock 仍被存活标签持有，顺延一个租约周期
+                cur.expiresAt = Date.now() + this.lockLeaseTtlMs;
+            } else {
+                this.peerGeneratingLocks.delete(sid);
+                if (sid === this.activeSessionId) activeChanged = true;
+            }
+        }
+        if (activeChanged) {
+            this.options.onRemoteTurnLockChanged?.(this.isLockedByPeer(this.activeSessionId));
+        }
+        this.scheduleExpiryCheck();
+    }
+
+    private async queryHeldWebLocks(): Promise<Set<string> | null> {
+        const navLocks = getNavigatorLocks();
+        if (!navLocks || typeof navLocks.query !== 'function') return null;
+        try {
+            const snapshot = await navLocks.query();
+            const names = new Set<string>();
+            for (const item of snapshot?.held ?? []) {
+                if (item?.name) names.add(item.name);
+            }
+            return names;
+        } catch {
+            return null;
         }
     }
 
@@ -256,38 +431,71 @@ export class MultiTabCoordinator {
     }
 
     isLockedByPeer(sessionId: string = this.activeSessionId): boolean {
-        const holder = this.peerGeneratingLocks.get(sessionId);
-        return !!holder && holder !== this.tabId;
+        const lock = this.peerGeneratingLocks.get(sessionId);
+        if (!lock || lock.tabId === this.tabId) return false;
+        if (lock.expiresAt <= Date.now()) {
+            // 已过期，触发异步清理；无 Web Locks 时立即视为已释放
+            const navLocks = getNavigatorLocks();
+            if (!navLocks || typeof navLocks.query !== 'function') {
+                this.peerGeneratingLocks.delete(sessionId);
+                return false;
+            }
+            void this.sweepExpiredPeerLocks();
+        }
+        return true;
+    }
+
+    private startLockHeartbeat(sessionId: string): void {
+        this.stopLockHeartbeat();
+        this.heartbeatTimer = setInterval(() => {
+            if (!this.isGenerating || this.disposed) {
+                this.stopLockHeartbeat();
+                return;
+            }
+            this.bus.postMessage({ type: 'turn_lock', tabId: this.tabId, sessionId, locked: true });
+        }, this.lockHeartbeatMs);
+    }
+
+    private stopLockHeartbeat(): void {
+        if (this.heartbeatTimer) {
+            clearInterval(this.heartbeatTimer);
+            this.heartbeatTimer = null;
+        }
     }
 
     /**
      * 在当前会话上申请跨标签单轮生成互斥锁：
-     * - 若另一标签正在同一会话中流式生成，返回 null（拒绝并发写）；
-     * - 支持 Web Locks API 时同时加浏览器级互斥锁（标签崩溃也会自动释放），返回释放函数。
+     * - 若另一标签正在同一会话中流式生成（且锁未失效），返回 null（拒绝并发写）；
+     * - 支持 Web Locks API 时同时加浏览器级互斥锁（标签崩溃也会由内核自动释放），并启动租约心跳。
      */
     async tryAcquireTurnLock(sessionId: string = this.activeSessionId): Promise<(() => void) | null> {
         if (!sessionId) return () => {};
-        if (this.isLockedByPeer(sessionId)) return null;
+        const navLocks = getNavigatorLocks();
+
+        if (this.isLockedByPeer(sessionId)) {
+            // 若浏览器支持 locks.query()，核实远端 Web Lock 是否真的还存活（防崩溃陈旧锁误拦）
+            const held = await this.queryHeldWebLocks();
+            if (held && !held.has(`cmaster_ai_turn:${sessionId}`)) {
+                this.peerGeneratingLocks.delete(sessionId);
+                if (sessionId === this.activeSessionId) {
+                    this.options.onRemoteTurnLockChanged?.(false);
+                }
+            } else {
+                return null;
+            }
+        }
 
         const announceAcquire = () => {
             this.isGenerating = true;
             this.bus.postMessage({ type: 'turn_lock', tabId: this.tabId, sessionId, locked: true });
+            this.startLockHeartbeat(sessionId);
         };
         const announceRelease = () => {
+            this.stopLockHeartbeat();
             this.isGenerating = false;
             this.bus.postMessage({ type: 'turn_lock', tabId: this.tabId, sessionId, locked: false });
         };
 
-        type NavWithLocks = Navigator & {
-            locks?: {
-                request: (
-                    name: string,
-                    opts: { ifAvailable: boolean },
-                    cb: (lock: unknown) => Promise<void> | void,
-                ) => Promise<void>;
-            };
-        };
-        const navLocks = typeof navigator !== 'undefined' ? (navigator as NavWithLocks).locks : undefined;
         if (navLocks && typeof navLocks.request === 'function') {
             return new Promise<(() => void) | null>(resolve => {
                 let releaseHold: (() => void) | null = null;
@@ -317,7 +525,6 @@ export class MultiTabCoordinator {
                         },
                     )
                     .catch(() => {
-                        // Web Locks 不可用时降级为广播锁
                         announceAcquire();
                         resolve(() => announceRelease());
                     });
@@ -349,7 +556,15 @@ export class MultiTabCoordinator {
     }
 
     dispose(): void {
+        if (this.disposed) return;
+        this.disposed = true;
+        this.stopLockHeartbeat();
+        if (this.expiryCheckTimer) {
+            clearTimeout(this.expiryCheckTimer);
+            this.expiryCheckTimer = null;
+        }
         if (this.isGenerating && this.activeSessionId) {
+            this.isGenerating = false;
             this.bus.postMessage({
                 type: 'turn_lock',
                 tabId: this.tabId,
@@ -357,7 +572,11 @@ export class MultiTabCoordinator {
                 locked: false,
             });
         }
-        this.unsubscribe();
+        this.bus.postMessage({ type: 'tab_closed', tabId: this.tabId });
+        this.removePageHideListener?.();
+        this.removePageHideListener = null;
+        this.unsubscribe?.();
+        this.unsubscribe = null;
         this.bus.close();
     }
 }

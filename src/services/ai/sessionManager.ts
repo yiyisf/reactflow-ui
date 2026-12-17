@@ -3,9 +3,9 @@
  *
  * 将 `AiStore`、`SessionStorageProvider` 与 `MultiTabCoordinator` 串联为独立可测的控制器：
  * - 挂载恢复：区分「当前标签刷新（F5）」「冷启动重开」与「多开/复制新浏览器标签」，确保多标签默认拥有独立 AI 会话；
- * - 防抖落盘：对话、会话记忆、滚动摘要、待确认提案或断点变化时自动持久化，只有产生有效内容后才落盘，避免空会话污染列表；
- * - 错误显式反馈：存储空间不足或后端保存异常时写入 `aiStore.sessionSaveError`，不再静默丢数据；
- * - 跨标签实时同步：会话目录实时刷新；两个标签查看同一会话时自动同步远端更新并感知远端生成锁。
+ * - StrictMode 兼容：支持 `dispose()` 后再次 `initialize()` 重新激活订阅与跨标签信道；
+ * - 防抖落盘与无损冲突合并：只有产生有效内容后才落盘；已删除的会话绝不回写复活；乐观并发冲突时按消息与记忆时间戳无损合并，并在异步前后严格校验 `activeSessionId`；
+ * - 集中式跨标签生成互斥锁：`acquireTurnLock()` 供 `AgentRunner` 在发送入口统一拦截，拿不到锁直接拒绝并发写。
  */
 
 import type { StoreApi, UseBoundStore } from 'zustand';
@@ -13,8 +13,10 @@ import type { AiStore } from '../../store/aiStore';
 import type { WorkflowDef } from '../../types/conductor';
 import {
     createBrowserSessionStorageProvider,
+    createMemorySessionStorageProvider,
     deriveSessionTitle,
     isMeaningfulSession,
+    mergeConflictedSession,
     migrateLegacyDraftIfNeeded,
     SessionConflictError,
     type ConversationSession,
@@ -31,13 +33,22 @@ import {
 export interface SessionManagerOptions {
     aiStore: UseBoundStore<StoreApi<AiStore>>;
     provider?: SessionStorageProvider;
-    /** 为 false 时仅在内存中维护多会话，不写入浏览器持久化存储 */
+    /** 为 false 时仅在内存中维护多会话，不写入浏览器持久化存储（默认 false，保持 SDK 向后兼容） */
     persist?: boolean;
+    /** 租户/宿主隔离命名空间（传给 provider.list 隔离不同应用） */
+    namespace?: string;
+    /** 当前画布流程名（仅写入会话元数据供 UI「仅当前流程」筛选，不在存储查询层硬过滤） */
+    workflowName?: string;
+    /** 兼容旧 scope 传参 */
     scope?: SessionScope;
     /** 显式指定的初始会话 ID（受控或深链接恢复） */
     initialSessionId?: string;
-    /** 兼容旧版 draftPersist.key，首次初始化时自动迁移进会话存储 */
+    /** 兼容旧版 draftPersist.key，首次初始化时自动迁移或恢复草稿（统一由本控制器接管，避免双路竞态） */
     legacyDraftKey?: string | null;
+    /** 旧版草稿被恢复时的通知回调（用于展示「已恢复编辑 · 放弃恢复」横幅） */
+    onLegacyDraftRestored?: (savedAt: number) => void;
+    /** 是否允许在恢复/切换会话时用会话内保存的 workflowDef 更新未受控画布（默认 true） */
+    restoreWorkflowOnLoad?: boolean;
     /** 读取当前编辑中的工作流定义（随会话保存草稿） */
     getWorkflowDef?: () => WorkflowDef | null;
     /** 未受控画布模式下恢复会话关联的工作流草稿 */
@@ -52,6 +63,8 @@ export interface SessionManagerOptions {
     tabStorage?: TabSessionStorageLike | null;
     /** 单测注入：跨标签探测等待时间（毫秒） */
     probeTimeoutMs?: number;
+    /** 单测注入：跨标签生成锁租约 TTL（毫秒） */
+    lockLeaseTtlMs?: number;
     /** 自动保存防抖间隔（毫秒，默认 250ms） */
     debounceMs?: number;
 }
@@ -65,31 +78,38 @@ export class SessionManager {
     readonly coordinator: MultiTabCoordinator;
 
     private readonly aiStore: UseBoundStore<StoreApi<AiStore>>;
-    private scope: SessionScope | undefined;
+    private readonly isPersistent: boolean;
+    private namespace: string;
+    private currentWorkflowName: string | undefined;
     private sessionsCache: ConversationSessionMeta[] = [];
     private listeners = new Set<() => void>();
     private saveTimer: ReturnType<typeof setTimeout> | null = null;
     private unsubscribeStore: (() => void) | null = null;
     private customTitledIds = new Set<string>();
+    /** 已删除的会话 ID 墓碑集合：防止异步或切换前的 flushSave 将已删会话重新写回存储 */
+    private deletedSessionIds = new Set<string>();
     private suppressAutoSave = false;
     private disposed = false;
     private initialized = false;
+    private initRunId = 0;
     private activeTurnLockRelease: (() => void) | null = null;
 
     constructor(private readonly options: SessionManagerOptions) {
         this.aiStore = options.aiStore;
-        this.scope = options.scope;
+        this.namespace = options.namespace || options.scope?.namespace || 'default';
+        this.currentWorkflowName = options.workflowName ?? options.scope?.workflowName;
+        this.isPersistent = Boolean(options.provider) || options.persist !== false;
         this.provider = options.provider
-            ?? (options.persist === false
-                ? createInMemoryEphemeralProvider()
-                : createBrowserSessionStorageProvider());
+            ?? (this.isPersistent
+                ? createBrowserSessionStorageProvider()
+                : createMemorySessionStorageProvider());
 
-        const ns = options.scope?.namespace || 'default';
         this.coordinator = new MultiTabCoordinator({
-            namespace: ns,
+            namespace: this.namespace,
             bus: options.tabBus,
             tabStorage: options.tabStorage,
             probeTimeoutMs: options.probeTimeoutMs,
+            lockLeaseTtlMs: options.lockLeaseTtlMs,
             onRemoteSessionUpdated: info => {
                 void this.handleRemoteSessionUpdated(info.sessionId, info.revision);
             },
@@ -114,51 +134,124 @@ export class SessionManager {
         return this.sessionsCache;
     }
 
+    /** 更新命名空间或当前关联流程名（查询存储只按 namespace 隔离，workflowName 仅写入保存记录供 UI 筛选） */
     updateScope(nextScope?: SessionScope): void {
-        this.scope = nextScope;
+        if (nextScope?.namespace) {
+            this.namespace = nextScope.namespace;
+        }
+        this.currentWorkflowName = nextScope?.workflowName;
+    }
+
+    private tenantListScope(): SessionScope {
+        return { namespace: this.namespace };
     }
 
     /**
-     * 初始化并决策本浏览器标签应挂载哪个会话：
-     * 1. 若传入了 `initialSessionId`，加载或以此 ID 初始化；
-     * 2. 若本标签 `sessionStorage` 记有 `rememberedId` 且未被其他存活标签占用（即本标签 F5 刷新），恢复该会话；
-     * 3. 若当前浏览器已有其他存活标签正在打开（新开标签或复制标签），为本标签自动创建独立新会话，互不干扰；
-     * 4. 若当前没有其他存活标签（例如重新打开浏览器），自动恢复最近一次保存的会话。
+     * 供 AgentRunner 在发送/续跑入口统一调用的跨标签互斥锁：
+     * 拿不到锁时置 `remoteLockedByTab = true` 并返回 null，阻止双标签同时往同一会话生成回复。
+     */
+    async acquireTurnLock(): Promise<(() => void) | null> {
+        const sessionId = this.aiStore.getState().activeSessionId;
+        if (!sessionId) return () => {};
+        if (this.activeTurnLockRelease) {
+            return this.activeTurnLockRelease;
+        }
+        const release = await this.coordinator.tryAcquireTurnLock(sessionId);
+        if (!release) {
+            this.aiStore.getState().setRemoteLockedByTab(true);
+            return null;
+        }
+        let released = false;
+        const wrappedRelease = () => {
+            if (released) return;
+            released = true;
+            if (this.activeTurnLockRelease === wrappedRelease) {
+                this.activeTurnLockRelease = null;
+            }
+            release();
+        };
+        this.activeTurnLockRelease = wrappedRelease;
+        return wrappedRelease;
+    }
+
+    /**
+     * 初始化并决策本浏览器标签应挂载哪个会话。
+     * 兼容 React `<StrictMode>`：若此前因 StrictMode 模拟卸载调用过 `dispose()`，再次调用会自动重连信道与订阅。
      */
     async initialize(): Promise<void> {
-        if (this.initialized || this.disposed) return;
+        if (this.disposed) {
+            this.disposed = false;
+            this.initialized = false;
+            this.coordinator.reconnect();
+            if (!this.unsubscribeStore) {
+                this.bindStoreSubscription();
+            }
+        }
+        if (this.initialized) return;
         this.initialized = true;
+        const runId = ++this.initRunId;
+        const isStaleRun = () => this.disposed || runId !== this.initRunId;
 
+        let migratedDraft: { session: ConversationSession; newlyMigrated: boolean } | null = null;
         if (this.options.legacyDraftKey) {
-            await migrateLegacyDraftIfNeeded(this.options.legacyDraftKey, this.provider, this.scope);
+            migratedDraft = await migrateLegacyDraftIfNeeded(
+                this.options.legacyDraftKey,
+                this.provider,
+                {
+                    namespace: this.namespace,
+                    ...(this.currentWorkflowName ? { workflowName: this.currentWorkflowName } : {}),
+                },
+            );
+            if (isStaleRun()) return;
+        }
+
+        // 纯内存模式且无旧版草稿也无显式 initialSessionId：直接绑定当前空白会话，不发生意外跨刷新恢复
+        if (!this.isPersistent && !migratedDraft && !this.options.initialSessionId) {
+            const currentId = this.aiStore.getState().activeSessionId;
+            this.coordinator.setActiveSession(currentId);
+            this.emitChange();
+            return;
         }
 
         const [peerActiveIds, allSaved] = await Promise.all([
             this.coordinator.probePeerActiveSessions(),
-            this.provider.list(this.scope).catch(() => [] as ConversationSessionMeta[]),
+            this.provider.list(this.tenantListScope()).catch(() => [] as ConversationSessionMeta[]),
         ]);
-        if (this.disposed) return;
+        if (isStaleRun()) return;
         this.sessionsCache = allSaved;
 
         const explicitId = this.options.initialSessionId;
         const rememberedId = this.coordinator.getTabRememberedSessionId();
 
         let targetToLoad: string | null = null;
+        let isLegacyRestoreBanner = false;
+
         if (explicitId) {
             targetToLoad = explicitId;
         } else if (rememberedId && !peerActiveIds.has(rememberedId)) {
             // 本标签原地刷新（F5）
             targetToLoad = rememberedId;
-        } else if (peerActiveIds.size === 0 && allSaved.length > 0) {
+        } else if (migratedDraft && !peerActiveIds.has(migratedDraft.session.id) && (!this.isPersistent || migratedDraft.newlyMigrated)) {
+            // 显式开启了 draftPersist：优先恢复迁移过来的草稿，避免与会话初始化竞态
+            targetToLoad = migratedDraft.session.id;
+            isLegacyRestoreBanner = true;
+        } else if (this.isPersistent && peerActiveIds.size === 0 && allSaved.length > 0) {
             // 冷启动打开首个标签：恢复最近一次会话
             targetToLoad = allSaved[0].id;
+            if (migratedDraft && targetToLoad === migratedDraft.session.id) {
+                isLegacyRestoreBanner = true;
+            }
         }
 
-        if (targetToLoad) {
+        if (targetToLoad && !this.deletedSessionIds.has(targetToLoad)) {
             const loaded = await this.provider.get(targetToLoad).catch(() => null);
-            if (this.disposed) return;
+            if (isStaleRun()) return;
             if (loaded) {
-                this.applyLoadedSession(loaded, { restoreWorkflow: true });
+                const allowWfRestore = this.options.restoreWorkflowOnLoad !== false;
+                this.applyLoadedSession(loaded, { restoreWorkflow: allowWfRestore });
+                if (isLegacyRestoreBanner || (this.options.legacyDraftKey && loaded.id === `migrated_${this.options.legacyDraftKey}`)) {
+                    this.options.onLegacyDraftRestored?.(loaded.updatedAt);
+                }
                 this.emitChange();
                 return;
             }
@@ -188,22 +281,22 @@ export class SessionManager {
         this.emitChange();
     }
 
-    /** 刷新会话列表缓存 */
+    /** 刷新会话列表缓存（仅按 namespace 查询，保留所有流程的会话供前端切换和过滤） */
     async refreshList(): Promise<ConversationSessionMeta[]> {
         try {
-            const list = await this.provider.list(this.scope);
+            const list = await this.provider.list(this.tenantListScope());
             if (!this.disposed) {
-                this.sessionsCache = list;
+                this.sessionsCache = list.filter(item => !this.deletedSessionIds.has(item.id));
                 this.emitChange();
             }
-            return list;
+            return this.sessionsCache;
         } catch (err: unknown) {
             this.aiStore.getState().setSessionSaveError(err instanceof Error ? err.message : '读取会话列表失败');
             return this.sessionsCache;
         }
     }
 
-    /** 立即把当前会话落盘（在会话已有实际内容或曾落盘过时执行） */
+    /** 立即把当前会话落盘（已删除的会话或无实际内容的空白会话跳过） */
     async flushSave(): Promise<boolean> {
         if (this.saveTimer) {
             clearTimeout(this.saveTimer);
@@ -212,6 +305,11 @@ export class SessionManager {
         if (this.disposed || this.suppressAutoSave) return false;
 
         const s = this.aiStore.getState();
+        const targetId = s.activeSessionId;
+        if (!targetId || this.deletedSessionIds.has(targetId)) {
+            return false;
+        }
+
         const meaningful = isMeaningfulSession({
             messages: s.messages,
             sessionNotes: s.sessionNotes,
@@ -224,7 +322,7 @@ export class SessionManager {
 
         // 自动从首条用户消息生成标题（未手动重命名时）
         let title = s.activeSessionTitle;
-        if ((!title || title === '新会话') && !this.customTitledIds.has(s.activeSessionId)) {
+        if ((!title || title === '新会话') && !this.customTitledIds.has(targetId)) {
             const derived = deriveSessionTitle(s.messages, '新会话');
             if (derived !== title) {
                 title = derived;
@@ -234,16 +332,18 @@ export class SessionManager {
             }
         }
 
+        const existingMeta = this.sessionsCache.find(m => m.id === targetId);
         const wfDef = this.options.getWorkflowDef?.() ?? null;
-        const effectiveScope: SessionScope | undefined = wfDef?.name
-            ? { ...this.scope, workflowName: wfDef.name }
-            : this.scope;
-        const existingMeta = this.sessionsCache.find(m => m.id === s.activeSessionId);
+        const wfName = existingMeta?.scope?.workflowName || wfDef?.name || this.currentWorkflowName;
+        const recordScope: SessionScope = {
+            namespace: this.namespace,
+            ...(wfName ? { workflowName: wfName } : {}),
+        };
         const now = Date.now();
         const record: ConversationSession = {
-            id: s.activeSessionId,
+            id: targetId,
             title: title || '新会话',
-            scope: effectiveScope,
+            scope: recordScope,
             messages: s.messages,
             sessionNotes: s.sessionNotes,
             rollingSummary: s.rollingSummary,
@@ -264,7 +364,7 @@ export class SessionManager {
             const saved = await this.provider.save(record, {
                 expectedRevision: s.sessionRevision > 0 ? s.sessionRevision : undefined,
             });
-            if (this.disposed) return false;
+            if (this.disposed || this.deletedSessionIds.has(record.id)) return false;
             if (this.aiStore.getState().activeSessionId === record.id) {
                 this.suppressAutoSave = true;
                 this.aiStore.getState().setActiveSessionMeta({ revision: saved.revision });
@@ -275,42 +375,63 @@ export class SessionManager {
             await this.refreshList();
             return true;
         } catch (err: unknown) {
+            if (this.deletedSessionIds.has(record.id)) return false;
             if (err instanceof SessionConflictError) {
-                // 另一标签已写入更高版本：若本标签未在流式生成中，同步最新远端快照；否则对齐基线版本号后重试一次
-                if (!this.aiStore.getState().isStreaming) {
-                    this.applyLoadedSession(err.current, { restoreWorkflow: false });
-                    await this.refreshList();
-                    return false;
-                }
+                // 乐观锁冲突：无损合并本地未落盘改动与远端最新快照，且写入前后严格核对 activeSessionId
+                const merged = mergeConflictedSession(record, err.current, {
+                    preferLocalTitle: this.customTitledIds.has(record.id),
+                });
                 try {
-                    const retry = await this.provider.save({ ...record, revision: err.current.revision });
-                    this.suppressAutoSave = true;
-                    this.aiStore.getState().setActiveSessionMeta({ revision: retry.revision });
-                    this.aiStore.getState().setSessionSaveError(null);
-                    this.suppressAutoSave = false;
+                    const retry = await this.provider.save(merged, { expectedRevision: err.current.revision });
+                    if (this.disposed || this.deletedSessionIds.has(record.id)) return false;
+                    const curState = this.aiStore.getState();
+                    if (curState.activeSessionId === record.id) {
+                        if (!curState.isStreaming) {
+                            this.applyLoadedSession(
+                                { ...merged, revision: retry.revision, updatedAt: retry.updatedAt },
+                                { restoreWorkflow: false },
+                            );
+                        } else {
+                            this.suppressAutoSave = true;
+                            curState.setActiveSessionMeta({ revision: retry.revision });
+                            curState.setSessionSaveError(null);
+                            this.suppressAutoSave = false;
+                        }
+                    }
                     this.coordinator.notifySessionUpdated(record.id, retry.revision, retry.updatedAt);
                     await this.refreshList();
                     return true;
                 } catch (retryErr: unknown) {
-                    this.aiStore.getState().setSessionSaveError(retryErr instanceof Error ? retryErr.message : '保存会话失败');
+                    if (this.aiStore.getState().activeSessionId === record.id) {
+                        const detail = retryErr instanceof Error ? retryErr.message : '版本冲突合并失败';
+                        this.aiStore.getState().setSessionSaveError(`会话在其他页面已被修改，自动合并失败：${detail}`);
+                    }
                     return false;
                 }
             }
-            const msg = err instanceof Error ? err.message : '';
-            this.aiStore.getState().setSessionSaveError(
-                msg ? `会话保存失败：${msg}` : '会话保存失败，请检查浏览器存储权限或剩余空间。',
-            );
+            if (this.aiStore.getState().activeSessionId === record.id) {
+                const msg = err instanceof Error ? err.message : '';
+                this.aiStore.getState().setSessionSaveError(
+                    msg ? `会话保存失败：${msg}` : '会话保存失败，请检查浏览器存储权限或剩余空间。',
+                );
+            }
             return false;
         }
     }
 
     /** 新建并切换到空白独立会话 */
-    async createNewSession(title = '新会话'): Promise<string> {
-        await this.flushSave();
+    async createNewSession(title = '新会话', opts?: { skipFlush?: boolean }): Promise<string> {
+        if (!opts?.skipFlush) {
+            await this.flushSave();
+        } else if (this.saveTimer) {
+            clearTimeout(this.saveTimer);
+            this.saveTimer = null;
+        }
         this.options.onAbortRunner?.();
         this.releaseTurnLockIfHeld();
 
         const id = makeSessionId();
+        this.deletedSessionIds.delete(id);
         if (title !== '新会话') {
             this.customTitledIds.add(id);
         }
@@ -332,7 +453,10 @@ export class SessionManager {
         const meta: ConversationSessionMeta = {
             id,
             title,
-            scope: this.scope,
+            scope: {
+                namespace: this.namespace,
+                ...(this.currentWorkflowName ? { workflowName: this.currentWorkflowName } : {}),
+            },
             messageCount: 0,
             factCount: 0,
             hasSummary: false,
@@ -346,16 +470,23 @@ export class SessionManager {
     }
 
     /** 切换到指定历史会话 */
-    async switchSession(sessionId: string): Promise<boolean> {
-        if (sessionId === this.aiStore.getState().activeSessionId) return true;
-        await this.flushSave();
+    async switchSession(sessionId: string, opts?: { skipFlush?: boolean }): Promise<boolean> {
+        if (this.deletedSessionIds.has(sessionId)) return false;
+        if (sessionId === this.aiStore.getState().activeSessionId && !opts?.skipFlush) return true;
+        if (!opts?.skipFlush) {
+            await this.flushSave();
+        } else if (this.saveTimer) {
+            clearTimeout(this.saveTimer);
+            this.saveTimer = null;
+        }
         this.options.onAbortRunner?.();
         this.releaseTurnLockIfHeld();
 
         const target = await this.provider.get(sessionId).catch(() => null);
-        if (!target) return false;
+        if (!target || this.deletedSessionIds.has(sessionId)) return false;
 
-        this.applyLoadedSession(target, { restoreWorkflow: true });
+        const allowWfRestore = this.options.restoreWorkflowOnLoad !== false;
+        this.applyLoadedSession(target, { restoreWorkflow: allowWfRestore });
         this.options.onSessionChange?.(target);
         this.emitChange();
         return true;
@@ -364,7 +495,7 @@ export class SessionManager {
     /** 重命名会话 */
     async renameSession(sessionId: string, newTitle: string): Promise<boolean> {
         const trimmed = newTitle.trim();
-        if (!trimmed) return false;
+        if (!trimmed || this.deletedSessionIds.has(sessionId)) return false;
         this.customTitledIds.add(sessionId);
 
         if (sessionId === this.aiStore.getState().activeSessionId) {
@@ -382,8 +513,9 @@ export class SessionManager {
         return true;
     }
 
-    /** 删除指定会话；若删除的是当前激活会话，自动切到下一个未占用会话或新建空白会话 */
+    /** 删除指定会话：先打删除墓碑并取消待执行自动保存，防止后续 switchSession / createNewSession 将其写回复活 */
     async deleteSession(sessionId: string): Promise<void> {
+        this.deletedSessionIds.add(sessionId);
         const isCurrent = sessionId === this.aiStore.getState().activeSessionId;
         if (isCurrent) {
             if (this.saveTimer) {
@@ -394,7 +526,7 @@ export class SessionManager {
             this.releaseTurnLockIfHeld();
         }
         await this.provider.remove(sessionId).catch(err => {
-            this.aiStore.getState().setSessionSaveError(err?.message ?? '删除会话失败');
+            this.aiStore.getState().setSessionSaveError(err instanceof Error ? err.message : '删除会话失败');
         });
         this.customTitledIds.delete(sessionId);
         this.coordinator.notifySessionRemoved(sessionId);
@@ -403,13 +535,13 @@ export class SessionManager {
         if (isCurrent) {
             if (list.length > 0) {
                 const peerIds = await this.coordinator.probePeerActiveSessions();
-                const free = list.find(item => !peerIds.has(item.id));
+                const free = list.find(item => !peerIds.has(item.id) && !this.deletedSessionIds.has(item.id));
                 if (free) {
-                    await this.switchSession(free.id);
-                    return;
+                    const switched = await this.switchSession(free.id, { skipFlush: true });
+                    if (switched) return;
                 }
             }
-            await this.createNewSession();
+            await this.createNewSession('新会话', { skipFlush: true });
         }
     }
 
@@ -439,22 +571,32 @@ export class SessionManager {
     }
 
     private async handleRemoteSessionUpdated(sessionId: string, remoteRevision: number): Promise<void> {
+        if (this.deletedSessionIds.has(sessionId)) return;
         await this.refreshList();
         const s = this.aiStore.getState();
         if (s.activeSessionId === sessionId && !s.isStreaming && remoteRevision > s.sessionRevision) {
             const latest = await this.provider.get(sessionId).catch(() => null);
-            if (latest && !this.disposed && !this.aiStore.getState().isStreaming) {
+            if (latest && !this.disposed && !this.aiStore.getState().isStreaming && this.aiStore.getState().activeSessionId === sessionId) {
                 this.applyLoadedSession(latest, { restoreWorkflow: false });
             }
         }
     }
 
     private async handleRemoteSessionRemoved(sessionId: string): Promise<void> {
-        await this.refreshList();
+        this.deletedSessionIds.add(sessionId);
         const s = this.aiStore.getState();
-        if (s.activeSessionId === sessionId && !s.isStreaming) {
-            await this.createNewSession();
+        if (s.activeSessionId === sessionId) {
+            if (this.saveTimer) {
+                clearTimeout(this.saveTimer);
+                this.saveTimer = null;
+            }
+            if (!s.isStreaming) {
+                await this.refreshList();
+                await this.createNewSession('新会话', { skipFlush: true });
+                return;
+            }
         }
+        await this.refreshList();
     }
 
     private bindStoreSubscription(): void {
@@ -462,21 +604,6 @@ export class SessionManager {
         let prevRefs = this.pickWatchedState();
 
         this.unsubscribeStore = this.aiStore.subscribe(state => {
-            // 同步流式生成跨标签互斥锁广播
-            if (state.isStreaming && !this.activeTurnLockRelease) {
-                void this.coordinator.tryAcquireTurnLock(state.activeSessionId).then(release => {
-                    if (release) {
-                        if (this.aiStore.getState().isStreaming && !this.disposed) {
-                            this.activeTurnLockRelease = release;
-                        } else {
-                            release();
-                        }
-                    }
-                });
-            } else if (!state.isStreaming && this.activeTurnLockRelease) {
-                this.releaseTurnLockIfHeld();
-            }
-
             if (this.suppressAutoSave || this.disposed) {
                 prevRefs = this.pickWatchedState();
                 return;
@@ -492,7 +619,7 @@ export class SessionManager {
                 nextRefs.activeSessionTitle !== prevRefs.activeSessionTitle;
             prevRefs = nextRefs;
 
-            if (!changed || state.isStreaming) return;
+            if (!changed || state.isStreaming || this.deletedSessionIds.has(state.activeSessionId)) return;
 
             if (this.saveTimer) clearTimeout(this.saveTimer);
             this.saveTimer = setTimeout(() => {
@@ -529,7 +656,10 @@ export class SessionManager {
     }
 
     dispose(): void {
+        if (this.disposed) return;
         this.disposed = true;
+        this.initialized = false;
+        this.initRunId++;
         if (this.saveTimer) {
             clearTimeout(this.saveTimer);
             this.saveTimer = null;
@@ -538,27 +668,5 @@ export class SessionManager {
         this.unsubscribeStore?.();
         this.unsubscribeStore = null;
         this.coordinator.dispose();
-        this.listeners.clear();
     }
-}
-
-function createInMemoryEphemeralProvider(): SessionStorageProvider {
-    const map = new Map<string, ConversationSession>();
-    return {
-        async list() {
-            return Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt);
-        },
-        async get(id) {
-            return map.get(id) ?? null;
-        },
-        async save(session) {
-            const rev = (map.get(session.id)?.revision ?? 0) + 1;
-            const updatedAt = Date.now();
-            map.set(session.id, { ...session, revision: rev, updatedAt });
-            return { revision: rev, updatedAt };
-        },
-        async remove(id) {
-            map.delete(id);
-        },
-    };
 }

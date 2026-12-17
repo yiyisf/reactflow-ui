@@ -29,6 +29,7 @@ export {
     createMemorySessionStorageProvider,
     deriveSessionTitle,
     isMeaningfulSession,
+    mergeConflictedSession,
     SessionConflictError,
 } from './services/ai/sessionStorage';
 export type {

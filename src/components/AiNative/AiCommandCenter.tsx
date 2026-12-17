@@ -424,7 +424,16 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
         promptSchemaLimit,
         memory,
     };
-    const [runner] = useState(() => new AgentRunner(() => optionsRef.current, { aiStore, libraryStore, toolRegistry, libraryCatalog }));
+    const [runner] = useState(() => new AgentRunner(
+        () => optionsRef.current,
+        {
+            aiStore,
+            libraryStore,
+            toolRegistry,
+            libraryCatalog,
+            acquireTurnLock: sessionManager ? () => sessionManager.acquireTurnLock() : undefined,
+        },
+    ));
 
     useEffect(() => {
         onRegisterRunnerReset?.(() => runner.reset());
@@ -528,31 +537,34 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
             return;
         }
 
+        // 另一标签页正在此会话生成时拒绝发送，保留输入框中已编辑的内容不丢失
+        if (remoteLockedByTab) return;
+
         const payload = buildTextWithAttachments(raw, attachments);
         setInputValue('');
         setAttachments([]);
         setShowMentionMenu(false);
         if (textareaRef.current) textareaRef.current.style.height = 'auto';
 
-        // 生成进行中或另一标签页占用时，消息进入排队队列，完成后自动发送
+        // 本标签正在生成进行中时，消息进入排队队列，完成后自动发送
         if (isStreaming) {
             enqueueInput(payload.display, payload.modelText);
             return;
         }
-        if (remoteLockedByTab) return;
 
         scrollToBottom('smooth');
         void runner.send(payload.display, payload.modelText ? { modelText: payload.modelText } : {});
     }, [inputValue, attachments, executeSlashCommand, isStreaming, remoteLockedByTab, enqueueInput, scrollToBottom, runner]);
 
     const handleChipClick = useCallback((chip: string) => {
+        if (remoteLockedByTab) return;
         if (isStreaming) {
             enqueueInput(chip);
             return;
         }
         scrollToBottom('smooth');
         void runner.send(chip);
-    }, [runner, isStreaming, enqueueInput, scrollToBottom]);
+    }, [runner, isStreaming, remoteLockedByTab, enqueueInput, scrollToBottom]);
 
     const handleStop = () => { runner.abort(); };
 
@@ -637,22 +649,22 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
     }, [addSessionNote, onAiEvent]);
 
     const handleStartEditMessage = useCallback((msg: AiChatMessage) => {
-        if (isStreaming) return;
+        if (isStreaming || remoteLockedByTab) return;
         setEditingMsgId(msg.id);
         setEditingMsgText(msg.content);
-    }, [isStreaming]);
+    }, [isStreaming, remoteLockedByTab]);
 
     const handleConfirmEditResend = useCallback((msgId: string) => {
         const trimmed = editingMsgText.trim();
-        if (!trimmed || isStreaming) return;
+        if (!trimmed || isStreaming || remoteLockedByTab) return;
         setEditingMsgId(null);
         truncateMessagesFrom(msgId);
         scrollToBottom('smooth');
         void runner.send(trimmed);
-    }, [editingMsgText, isStreaming, truncateMessagesFrom, scrollToBottom, runner]);
+    }, [editingMsgText, isStreaming, remoteLockedByTab, truncateMessagesFrom, scrollToBottom, runner]);
 
     const handleRegenerateFromAssistant = useCallback((assistantMsgId: string) => {
-        if (isStreaming) return;
+        if (isStreaming || remoteLockedByTab) return;
         const idx = messages.findIndex(m => m.id === assistantMsgId);
         if (idx <= 0) return;
         // 找到紧邻的上一条用户消息，截断该条用户消息及其后回复并重新发送
@@ -663,7 +675,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
         truncateMessagesFrom(userMsg.id);
         scrollToBottom('smooth');
         void runner.send(userMsg.content, userMsg.modelContent ? { modelText: userMsg.modelContent } : {});
-    }, [isStreaming, messages, truncateMessagesFrom, scrollToBottom, runner]);
+    }, [isStreaming, remoteLockedByTab, messages, truncateMessagesFrom, scrollToBottom, runner]);
 
     // Execute the pending plan
     const handleExecutePlan = useCallback(() => {
@@ -1117,7 +1129,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                                         )}
 
                                         {/* 消息悬浮操作条：固定到记忆 / 编辑重发 / 重新生成 */}
-                                        {!isWelcome && !isEditingThis && !isStreaming && (
+                                        {!isWelcome && !isEditingThis && !isStreaming && !remoteLockedByTab && (
                                             <div className="ai-cc-msg-toolbar">
                                                 <button
                                                     type="button"

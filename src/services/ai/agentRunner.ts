@@ -37,6 +37,7 @@ import {
     estimateTokens,
     formatSessionMemory,
     formatTranscriptSearchResults,
+    isHistoryEligible,
     resolveMemoryBudgets,
     type MemoryBudgetConfig,
     type ToolCallTrace,
@@ -107,6 +108,8 @@ export interface AgentRunnerStores {
     toolRegistry: ToolRegistry;
     /** 本 IDE 实例的流程库目录；提供后用于固定子工作流版本与服务端检索 */
     libraryCatalog?: LibraryCatalog;
+    /** 跨标签页生成互斥锁获取函数（由 SessionManager 提供；返回 null 表示当前会话正被其他标签页占用，应拒绝本次发送） */
+    acquireTurnLock?: () => Promise<(() => void) | null>;
 }
 
 /** 模型返回的流错误（HTTP 401 / 429 / 5xx 等）：与抛出的异常走同一条失败路径 */
@@ -291,9 +294,10 @@ export class AgentRunner {
 
         let targetDropped: AiStore['messages'] = [];
         if (options?.force) {
-            const nonWelcome = allMessages.filter(m => m.id !== 'welcome');
-            if (nonWelcome.length <= 4) return false;
-            targetDropped = nonWelcome.slice(0, Math.max(2, nonWelcome.length - 4));
+            // 仅从符合进入历史条件的消息中选取归档分界点，避免 boundaryMessageId 落在被过滤的 error / 空中止占位消息上
+            const eligible = allMessages.filter(isHistoryEligible);
+            if (eligible.length <= 4) return false;
+            targetDropped = eligible.slice(0, Math.max(2, eligible.length - 4));
         } else {
             const built = buildModelHistory(allMessages, budgets.historyBudget, {
                 rollingSummary: state.rollingSummary,
@@ -435,32 +439,38 @@ export class AgentRunner {
      */
     async useLibraryWorkflow(name: string): Promise<boolean> {
         const ai = this.stores.aiStore;
-        if (ai.getState().isStreaming) return false;
-        const { aiPermissions } = this.getOptions();
-        if (aiPermissions?.canEdit === false) {
-            ai.getState().addMessage({ role: 'assistant', content: 'AI 当前处于只读模式，不能把流程库中的工作流加入画布。' });
+        if (ai.getState().isStreaming || ai.getState().remoteLockedByTab) return false;
+        const releaseLock = this.stores.acquireTurnLock ? await this.stores.acquireTurnLock() : () => {};
+        if (!releaseLock) return false;
+        try {
+            const { aiPermissions } = this.getOptions();
+            if (aiPermissions?.canEdit === false) {
+                ai.getState().addMessage({ role: 'assistant', content: 'AI 当前处于只读模式，不能把流程库中的工作流加入画布。' });
+                return false;
+            }
+            ai.getState().addMessage({ role: 'user', content: `直接使用流程库中的「${name}」` });
+            const def = await this.fetchLibraryDefinition(name);
+            const ctx = { ...this.toolExecutionContext(ai.getState().pendingProposal?.proposedDef ?? null), libraryWorkflowDef: def };
+            let result = executeToolCall('load_library_workflow', { name, mode: 'open' }, ctx);
+            let mode: 'open' | 'reference' = 'open';
+            if (result.type !== 'propose') {
+                result = executeToolCall('load_library_workflow', { name, mode: 'reference' }, ctx);
+                mode = 'reference';
+            }
+            if (result.type === 'propose' && result.proposed && result.diff) {
+                const intro = mode === 'open'
+                    ? `已打开流程库中的「${name}」作为变更方案：${describeDiff(result.diff)}。`
+                    : `流程库只提供了「${name}」的摘要，已在流程末尾以子流程步骤引用它：${describeDiff(result.diff)}。`;
+                const messageId = ai.getState().addMessage({ role: 'assistant', content: `${intro}\n请在下方应用或拒绝。` });
+                ai.getState().addSessionNote(`用户选择直接使用流程库中的「${name}」`);
+                this.publishProposal({ proposed: result.proposed, diff: result.diff, inferredLevel: result.inferredLevel, verification: result.verification }, messageId);
+                return true;
+            }
+            ai.getState().addMessage({ role: 'assistant', content: result.text ?? `无法加载「${name}」。请在工作流库标签页确认它是否存在。` });
             return false;
+        } finally {
+            releaseLock();
         }
-        ai.getState().addMessage({ role: 'user', content: `直接使用流程库中的「${name}」` });
-        const def = await this.fetchLibraryDefinition(name);
-        const ctx = { ...this.toolExecutionContext(ai.getState().pendingProposal?.proposedDef ?? null), libraryWorkflowDef: def };
-        let result = executeToolCall('load_library_workflow', { name, mode: 'open' }, ctx);
-        let mode: 'open' | 'reference' = 'open';
-        if (result.type !== 'propose') {
-            result = executeToolCall('load_library_workflow', { name, mode: 'reference' }, ctx);
-            mode = 'reference';
-        }
-        if (result.type === 'propose' && result.proposed && result.diff) {
-            const intro = mode === 'open'
-                ? `已打开流程库中的「${name}」作为变更方案：${describeDiff(result.diff)}。`
-                : `流程库只提供了「${name}」的摘要，已在流程末尾以子流程步骤引用它：${describeDiff(result.diff)}。`;
-            const messageId = ai.getState().addMessage({ role: 'assistant', content: `${intro}\n请在下方应用或拒绝。` });
-            ai.getState().addSessionNote(`用户选择直接使用流程库中的「${name}」`);
-            this.publishProposal({ proposed: result.proposed, diff: result.diff, inferredLevel: result.inferredLevel, verification: result.verification }, messageId);
-            return true;
-        }
-        ai.getState().addMessage({ role: 'assistant', content: result.text ?? `无法加载「${name}」。请在工作流库标签页确认它是否存在。` });
-        return false;
     }
 
     /**
@@ -493,7 +503,10 @@ export class AgentRunner {
         const ai = this.stores.aiStore;
         const store = ai.getState();
         const checkpoint = store.durableCheckpoint;
-        if (!checkpoint || store.isStreaming) return;
+        if (!checkpoint || store.isStreaming || store.remoteLockedByTab) return;
+
+        const releaseLock = this.stores.acquireTurnLock ? await this.stores.acquireTurnLock() : () => {};
+        if (!releaseLock) return;
 
         const { onAiEvent } = this.getOptions();
         onAiEvent?.({ type: 'session:resumed', timestamp: Date.now(), phase: checkpoint.phase });
@@ -538,13 +551,14 @@ export class AgentRunner {
             initialPhase: checkpoint.phase,
             startStep: checkpoint.stepIndex,
             initialSelfHealCount: checkpoint.selfHealCount,
+            releaseLock,
         });
     }
 
     async send(text: string, options: SendOptions = {}): Promise<void> {
         const ai = this.stores.aiStore;
         const store = ai.getState();
-        if (!text.trim() || store.isStreaming) return;
+        if (!text.trim() || store.isStreaming || store.remoteLockedByTab) return;
         const modelText = options.modelText?.trim() ? options.modelText : text;
 
         // A18：先检查配置。原来先清断点再检查，没配 API Key 时发一条消息，上次暂停的会话断点就没了
@@ -562,6 +576,11 @@ export class AgentRunner {
             store.setPendingSend({ text, ...(options.modelText ? { modelText: options.modelText } : {}) });
             return;
         }
+
+        // 集中式跨标签生成互斥锁检查：拿不到锁时拒绝发送，不修改消息历史也不清空断点
+        const releaseLock = this.stores.acquireTurnLock ? await this.stores.acquireTurnLock() : () => {};
+        if (!releaseLock) return;
+
         store.setPendingSend(null);
 
         // 新对话开始时中止正在后台运行的早期压缩，避免占用连接或竞争写入
@@ -597,6 +616,7 @@ export class AgentRunner {
             initialPhase: 'idle',
             startStep: 0,
             initialSelfHealCount: 0,
+            releaseLock,
         });
     }
 
@@ -614,6 +634,7 @@ export class AgentRunner {
         initialPhase: SynthesisPhase;
         startStep: number;
         initialSelfHealCount: number;
+        releaseLock?: () => void;
     }): Promise<void> {
         const ai = this.stores.aiStore;
         const toolRegistry = this.stores.toolRegistry;
@@ -1154,6 +1175,7 @@ export class AgentRunner {
                 ai.getState().updateMessageStatus(assistantMsgId, 'aborted');
             }
         } finally {
+            params.releaseLock?.();
             if (isCurrent()) {
                 // R4 / R7：保存本轮中间推理说明（排除最终正文 narration 避免重复）与工具调用摘要
                 const earlierStepNotes = allStepTexts.filter(t => t !== narration);

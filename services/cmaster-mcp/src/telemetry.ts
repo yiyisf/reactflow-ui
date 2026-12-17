@@ -11,6 +11,17 @@ export const toolCalls = meter.createCounter('cmaster_mcp.tool_calls', { descrip
 export const toolLatency = meter.createHistogram('cmaster_mcp.tool_call.duration', { description: 'MCP 工具调用耗时', unit: 'ms' });
 export const tokensIssued = meter.createCounter('cmaster_mcp.tokens_issued', { description: '签发的访问令牌（含刷新）' });
 export const grantsRevoked = meter.createCounter('cmaster_mcp.grants_revoked', { description: '吊销的授权记录' });
+export const jobRuns = meter.createCounter('cmaster_mcp.job.runs', { description: '内置定时任务的执行次数（属性 job、status：success / alert / failed）' });
+export const auditVerifyProblems = meter.createCounter('cmaster_mcp.audit.verify_problems', { description: '审计巡检发现的哈希链问题数' });
+
+/** 各内置定时任务距最近一次完成的秒数，监控据此发现任务长时间没有执行 */
+export function observeJobs(read: () => Array<{ job: string; seconds: number }>) {
+  meter
+    .createObservableGauge('cmaster_mcp.job.since_completed', { description: '内置定时任务距最近一次完成的秒数', unit: 's' })
+    .addCallback((r) => {
+      for (const { job, seconds } of read()) r.observe(seconds, { job });
+    });
+}
 
 /** 注册可观测的仪表（审计积压、磁盘缓冲、急停状态），进程启动时调用一次 */
 export function observeGauges(read: () => { auditPending: number; auditSpoolFiles: number; killSwitchFresh: boolean }) {

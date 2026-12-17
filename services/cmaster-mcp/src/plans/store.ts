@@ -2,7 +2,7 @@ import type { OrgId, RiskLevel } from '../governance/types.js';
 
 /**
  * 计划与运行记录（设计 7.1「计划与执行两步」）。治理服务没有计划的概念，这部分全在 MCP 服务内。
- * PostgreSQL 表结构见 migrations/003_plans.sql（cmaster_mcp schema）。
+ * PostgreSQL 表结构见 migrations/003_plans.sql（schema public，表名以 t_orch_mcp_ 开头）。
  * 时间一律是毫秒 epoch。
  */
 

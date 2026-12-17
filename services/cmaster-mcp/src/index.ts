@@ -29,7 +29,10 @@ import { type AuditReader, MemoryAuditReader, PgAuditReader } from './audit/read
 import { startChainHeadExport } from './audit/export.js';
 import { GrantService } from './internal/grants.js';
 import { createInternalApp } from './internal/app.js';
-import { observeGauges } from './telemetry.js';
+import { observeGauges, observeJobs } from './telemetry.js';
+import { JobScheduler, type JobDefinition } from './jobs/scheduler.js';
+import { PgJobStore } from './jobs/store.js';
+import { auditPartitionsJob, auditVerifyJob, purgeExpiredJob } from './jobs/tasks.js';
 import type { GovernanceClient } from './governance/types.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version as string;
@@ -95,7 +98,7 @@ async function main() {
     oauthPool = new pg.Pool({ connectionString: config.oauth.databaseUrl, max: 10, application_name: `cmaster-mcp-oauth:${config.instanceId}` });
     oauthPool.on('error', (err) => logger.error('pg_pool_error', { pool: 'oauth', error: String(err) }));
     oidcStore = new PgOidcStore(oauthPool);
-    // 计划与运行记录和授权数据在同一个 schema（cmaster_mcp，migrations/003_plans.sql）
+    // 计划与运行记录和授权数据在同一个库（public.t_orch_mcp_plan / t_orch_mcp_run，migrations/003_plans.sql）
     planStore = new PgPlanStore(oauthPool);
   } else {
     oidcStore = new MemoryOidcStore();
@@ -190,10 +193,25 @@ async function main() {
     logger.info('internal_listening', { host: config.internal.host, port: config.internal.port });
   });
 
+  // 内置定时任务（2026-12-17）：清理过期数据、预建审计分区、审计巡检；多实例按租约只由一个实例执行
+  let scheduler: JobScheduler | undefined;
+  if (config.jobs.enabled && oauthPool) {
+    const jobs: JobDefinition[] = [purgeExpiredJob(oauthPool)];
+    if (pool) jobs.push(auditPartitionsJob(pool));
+    if (readPool) jobs.push(auditVerifyJob(readPool, { fullEveryMs: config.jobs.auditVerifyFullEveryMs }));
+    scheduler = new JobScheduler(new PgJobStore(oauthPool), jobs, { instanceId: config.instanceId, logger });
+    observeJobs(() => scheduler!.secondsSinceCompleted());
+    scheduler.start();
+    logger.info('jobs_started', { jobs: jobs.map((j) => j.name) });
+  } else {
+    logger.warn('jobs_disabled', { reason: config.jobs.enabled ? '授权数据不在 PG（开发模式）' : 'JOBS_ENABLED=0' });
+  }
+
   const shutdown = async (signal: string) => {
     logger.info('shutdown', { signal });
     killSwitches.stop();
     stopChainHeadExport();
+    await scheduler?.stop();
     server.close();
     internalServer.close();
     await audit.stop();

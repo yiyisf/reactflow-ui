@@ -5,11 +5,11 @@ import type { ClaimResult, PlanRecord, PlanStore, RunKey, RunRecord } from './st
 export class PgPlanStore implements PlanStore {
   constructor(
     private readonly pool: Pool,
-    private readonly schema = 'cmaster_mcp',
+    private readonly schema = 'public',
   ) {}
 
   private t(name: string) {
-    return `${this.schema}.${name}`;
+    return `${this.schema}.t_orch_mcp_${name}`;
   }
 
   async insertPlan(plan: PlanRecord) {

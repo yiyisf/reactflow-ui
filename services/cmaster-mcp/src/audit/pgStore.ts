@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import type { AuditRow, AuditStore, ChainHead } from './types.js';
 
 /**
- * PostgreSQL 审计存储（设计 11.3）：表 cmaster_audit.audit_event，见 migrations/001_audit.sql。
+ * PostgreSQL 审计存储（设计 11.3）：表 public.t_orch_mcp_audit_event，见 migrations/001_audit.sql。
  * 写入账号只有 INSERT（与读链头所需的 SELECT），没有 UPDATE / DELETE / TRUNCATE。
  */
 const COLUMNS = [
@@ -38,7 +38,7 @@ const COLUMNS = [
 export class PgAuditStore implements AuditStore {
   constructor(
     private readonly pool: Pool,
-    private readonly table = 'cmaster_audit.audit_event',
+    private readonly table = 'public.t_orch_mcp_audit_event',
   ) {}
 
   async loadHead(writer: string): Promise<ChainHead | null> {

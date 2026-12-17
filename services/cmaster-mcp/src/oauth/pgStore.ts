@@ -5,11 +5,11 @@ import { AlreadyConsumedError, type ListedRecord, type OidcStore, type StoredRec
 export class PgOidcStore implements OidcStore {
   constructor(
     private readonly pool: Pool,
-    private readonly schema = 'cmaster_mcp',
+    private readonly schema = 'public',
   ) {}
 
   private t(name: string) {
-    return `${this.schema}.${name}`;
+    return `${this.schema}.t_orch_mcp_${name}`;
   }
 
   async upsert(model: string, key: string, payload: Record<string, unknown>, expiresAt: number | null, idx: UpsertIndexes) {

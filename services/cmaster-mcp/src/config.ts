@@ -42,7 +42,7 @@ const EnvSchema = z.object({
   CMASTER_MCP_COOKIE_KEYS: z.string().optional(),
 
   OAUTH_STORE: z.enum(['pg', 'memory']).default('pg'),
-  /** 授权数据库（cmaster_mcp schema）连接串，与审计的只追加账号分开 */
+  /** 授权数据（public.t_orch_mcp_* 表）连接串，与审计的只追加账号分开 */
   OAUTH_DATABASE_URL: z.string().optional(),
   /** 客户端没带 resource 参数时默认取 /mcp（兼容性开关，默认关闭） */
   OAUTH_DEFAULT_RESOURCE: bool,
@@ -97,6 +97,10 @@ const EnvSchema = z.object({
   RATE_CLIENT_PER_MIN: intFrom(600),
   REVOCATION_READ_CACHE_MS: intFrom(60_000),
 
+  /** 内置定时任务（清理过期数据、预建审计分区、审计巡检），默认开启；需要 PG 存储 */
+  JOBS_ENABLED: z.enum(['0', '1', 'true', 'false']).default('1').transform((v) => v === '1' || v === 'true'),
+  /** 审计巡检平时增量核对，每隔这么多天全量重算一次 */
+  AUDIT_VERIFY_FULL_DAYS: intFrom(7),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 });
 
@@ -134,6 +138,7 @@ export interface Config {
   internal: { host: string; port: number; adminRole: string; massRevocationThreshold: number };
   rateLimit: { userReadPerMinute: number; userWritePerMinute: number; clientPerMinute: number };
   revocationReadCacheMs: number;
+  jobs: { enabled: boolean; auditVerifyFullEveryMs: number };
   logLevel: 'debug' | 'info' | 'warn' | 'error';
 }
 
@@ -242,6 +247,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       clientPerMinute: e.RATE_CLIENT_PER_MIN,
     },
     revocationReadCacheMs: e.REVOCATION_READ_CACHE_MS,
+    jobs: { enabled: e.JOBS_ENABLED, auditVerifyFullEveryMs: e.AUDIT_VERIFY_FULL_DAYS * 24 * 60 * 60_000 },
     logLevel: e.LOG_LEVEL,
   };
 }

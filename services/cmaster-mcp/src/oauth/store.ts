@@ -1,5 +1,5 @@
 /**
- * 授权服务器的数据存储（设计 12.1「授权数据存储」，PG schema cmaster_mcp）。
+ * 授权服务器的数据存储（设计 12.1「授权数据存储」，PG schema public，表名以 t_orch_mcp_ 开头）。
  *
  * oidc-provider 的各类模型（Client、Grant、Interaction、Session、AuthorizationCode、RefreshToken……）
  * 统一存成一行一个 JSON 载荷；另有客户端停用表与用户吊销表（急停与离职 / 调岗清理用，批次 3 提供写接口）。

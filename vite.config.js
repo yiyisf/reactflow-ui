@@ -49,6 +49,10 @@ export default defineConfig(({ mode }) => {
       server: {
         host: '0.0.0.0',
         port: 5173,
+        // 能力实验室（lab.html）连接本机的 services/cmaster-ai-worker；没启动时页面使用样本数据
+        proxy: {
+          '/lab-api': { target: loadEnv(mode, __dirname, 'AI_WORKER_').AI_WORKER_URL || 'http://127.0.0.1:8090', rewrite: (p) => p.replace(/^\/lab-api/, '') },
+        },
       },
       build: {
         outDir: 'dist',

@@ -1,0 +1,2137 @@
+{
+ "mapping": {
+  "title": "上游换了返回结构，下游取到空值",
+  "chain": [
+   {
+    "workflowId": "7351e81a-36c5-4f72-bf15-58ca385f08f0",
+    "workflowName": "lab_vm_with_eip",
+    "workflowVersion": 1,
+    "status": "FAILED",
+    "reasonForIncompletion": "Task 1574fd4d-888b-4aaf-a236-18b59242d19f failed with status: FAILED and reason: 'Failed to invoke HTTP task due to: java.lang.Exception: 400 Bad Request: \"{\"code\":\"MissingParameter\",\"message\":\"instanceId is required\"}\"'",
+    "input": {
+     "cloud": "http://cloud.example.com",
+     "spec": "c3.large"
+    },
+    "startTime": 1798125858196,
+    "endTime": 1798125858781,
+    "workflowDefinition": {
+     "name": "lab_vm_with_eip",
+     "version": 1,
+     "tasks": [
+      {
+       "name": "create_vm",
+       "taskReferenceName": "create_vm",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/vm",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "spec": "${workflow.input.spec}"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      },
+      {
+       "name": "bind_eip",
+       "taskReferenceName": "bind_eip",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/eip/bind",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "instanceId": "${create_vm.output.response.body.instanceId}"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "taskId": "ede80fb9-bf2c-476d-a0f8-26cb2e0fbf0b",
+      "taskType": "HTTP",
+      "status": "COMPLETED",
+      "referenceTaskName": "create_vm",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "POST",
+        "readTimeOut": 3000,
+        "body": {
+         "spec": "c3.large"
+        },
+        "uri": "http://cloud.example.com/vm",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": {
+        "headers": {
+         "Content-Type": [
+          "application/json"
+         ],
+         "Date": [
+          "Thu, 24 Dec 2026 15:24:18 GMT"
+         ],
+         "Connection": [
+          "keep-alive"
+         ],
+         "Keep-Alive": [
+          "timeout=5"
+         ],
+         "Transfer-Encoding": [
+          "chunked"
+         ]
+        },
+        "reasonPhrase": "OK",
+        "body": {
+         "data": {
+          "instanceId": "i-9f31"
+         },
+         "apiVersion": "2026-11"
+        },
+        "statusCode": 200
+       }
+      },
+      "retryCount": 0,
+      "seq": 1,
+      "iteration": 0,
+      "startTime": 1798125858297,
+      "endTime": 1798125858317,
+      "workflowTask": {
+       "name": "create_vm",
+       "taskReferenceName": "create_vm",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/vm",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "spec": "${workflow.input.spec}"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     },
+     {
+      "taskId": "1574fd4d-888b-4aaf-a236-18b59242d19f",
+      "taskType": "HTTP",
+      "status": "FAILED",
+      "referenceTaskName": "bind_eip",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "POST",
+        "readTimeOut": 3000,
+        "body": {
+         "instanceId": null
+        },
+        "uri": "http://cloud.example.com/eip/bind",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": "java.lang.Exception: 400 Bad Request: \"{\"code\":\"MissingParameter\",\"message\":\"instanceId is required\"}\""
+      },
+      "reasonForIncompletion": "Failed to invoke HTTP task due to: java.lang.Exception: 400 Bad Request: \"{\"code\":\"MissingParameter\",\"message\":\"instanceId is required\"}\"",
+      "retryCount": 0,
+      "seq": 2,
+      "iteration": 0,
+      "startTime": 1798125858711,
+      "endTime": 1798125858752,
+      "workflowTask": {
+       "name": "bind_eip",
+       "taskReferenceName": "bind_eip",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/eip/bind",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "instanceId": "${create_vm.output.response.body.instanceId}"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "baseline": {
+   "workflowId": "de5bcd2c-964c-4cb8-becb-b5676130650a",
+   "workflowName": "lab_vm_with_eip",
+   "workflowVersion": 1,
+   "status": "COMPLETED",
+   "input": {
+    "cloud": "http://cloud.example.com",
+    "spec": "c2.large"
+   },
+   "startTime": 1798125857200,
+   "endTime": 1798125858016,
+   "workflowDefinition": {
+    "name": "lab_vm_with_eip",
+    "version": 1,
+    "tasks": [
+     {
+      "name": "create_vm",
+      "taskReferenceName": "create_vm",
+      "inputParameters": {
+       "http_request": {
+        "uri": "${workflow.input.cloud}/vm",
+        "method": "POST",
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "body": {
+         "spec": "${workflow.input.spec}"
+        },
+        "connectionTimeOut": 1000,
+        "readTimeOut": 3000
+       },
+       "asyncComplete": false
+      },
+      "type": "HTTP",
+      "decisionCases": {},
+      "defaultCase": [],
+      "forkTasks": [],
+      "startDelay": 0,
+      "joinOn": [],
+      "optional": false,
+      "defaultExclusiveJoinTask": [],
+      "asyncComplete": false,
+      "loopOver": [],
+      "onStateChange": {},
+      "permissive": false
+     },
+     {
+      "name": "bind_eip",
+      "taskReferenceName": "bind_eip",
+      "inputParameters": {
+       "http_request": {
+        "uri": "${workflow.input.cloud}/eip/bind",
+        "method": "POST",
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "body": {
+         "instanceId": "${create_vm.output.response.body.instanceId}"
+        },
+        "connectionTimeOut": 1000,
+        "readTimeOut": 3000
+       },
+       "asyncComplete": false
+      },
+      "type": "HTTP",
+      "decisionCases": {},
+      "defaultCase": [],
+      "forkTasks": [],
+      "startDelay": 0,
+      "joinOn": [],
+      "optional": false,
+      "defaultExclusiveJoinTask": [],
+      "asyncComplete": false,
+      "loopOver": [],
+      "onStateChange": {},
+      "permissive": false
+     }
+    ]
+   },
+   "tasks": [
+    {
+     "taskId": "a22290e5-761f-4b51-98b8-1da3966a3ef2",
+     "taskType": "HTTP",
+     "status": "COMPLETED",
+     "referenceTaskName": "create_vm",
+     "inputData": {
+      "asyncComplete": false,
+      "http_request": {
+       "headers": {
+        "Authorization": "Bearer demo-secret-token-1234"
+       },
+       "method": "POST",
+       "readTimeOut": 3000,
+       "body": {
+        "spec": "c2.large"
+       },
+       "uri": "http://cloud.example.com/vm",
+       "connectionTimeOut": 1000
+      }
+     },
+     "outputData": {
+      "response": {
+       "headers": {
+        "Content-Type": [
+         "application/json"
+        ],
+        "Date": [
+         "Thu, 24 Dec 2026 15:24:17 GMT"
+        ],
+        "Connection": [
+         "keep-alive"
+        ],
+        "Keep-Alive": [
+         "timeout=5"
+        ],
+        "Transfer-Encoding": [
+         "chunked"
+        ]
+       },
+       "reasonPhrase": "OK",
+       "body": {
+        "instanceId": "i-4a02"
+       },
+       "statusCode": 200
+      }
+     },
+     "retryCount": 0,
+     "seq": 1,
+     "iteration": 0,
+     "startTime": 1798125857631,
+     "endTime": 1798125857667,
+     "workflowTask": {
+      "name": "create_vm",
+      "taskReferenceName": "create_vm",
+      "type": "HTTP",
+      "inputParameters": {
+       "http_request": {
+        "uri": "${workflow.input.cloud}/vm",
+        "method": "POST",
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "body": {
+         "spec": "${workflow.input.spec}"
+        },
+        "connectionTimeOut": 1000,
+        "readTimeOut": 3000
+       },
+       "asyncComplete": false
+      }
+     }
+    },
+    {
+     "taskId": "338fc690-de23-4e42-a1b6-126286107de8",
+     "taskType": "HTTP",
+     "status": "COMPLETED",
+     "referenceTaskName": "bind_eip",
+     "inputData": {
+      "asyncComplete": false,
+      "http_request": {
+       "headers": {
+        "Authorization": "Bearer demo-secret-token-1234"
+       },
+       "method": "POST",
+       "readTimeOut": 3000,
+       "body": {
+        "instanceId": "i-4a02"
+       },
+       "uri": "http://cloud.example.com/eip/bind",
+       "connectionTimeOut": 1000
+      }
+     },
+     "outputData": {
+      "response": {
+       "headers": {
+        "Content-Type": [
+         "application/json"
+        ],
+        "Date": [
+         "Thu, 24 Dec 2026 15:24:18 GMT"
+        ],
+        "Connection": [
+         "keep-alive"
+        ],
+        "Keep-Alive": [
+         "timeout=5"
+        ],
+        "Transfer-Encoding": [
+         "chunked"
+        ]
+       },
+       "reasonPhrase": "OK",
+       "body": {
+        "ok": true
+       },
+       "statusCode": 200
+      }
+     },
+     "retryCount": 0,
+     "seq": 2,
+     "iteration": 0,
+     "startTime": 1798125857987,
+     "endTime": 1798125858007,
+     "workflowTask": {
+      "name": "bind_eip",
+      "taskReferenceName": "bind_eip",
+      "type": "HTTP",
+      "inputParameters": {
+       "http_request": {
+        "uri": "${workflow.input.cloud}/eip/bind",
+        "method": "POST",
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "body": {
+         "instanceId": "${create_vm.output.response.body.instanceId}"
+        },
+        "connectionTimeOut": 1000,
+        "readTimeOut": 3000
+       },
+       "asyncComplete": false
+      }
+     }
+    }
+   ]
+  }
+ },
+ "missing-input": {
+  "title": "启动时漏传入参",
+  "chain": [
+   {
+    "workflowId": "031f6140-a34a-4579-b93b-7c6fb7d52c48",
+    "workflowName": "lab_stop_vm",
+    "workflowVersion": 1,
+    "status": "FAILED",
+    "reasonForIncompletion": "Task 27c4c24a-73af-4642-b292-6d65bd3b951e failed with status: FAILED and reason: 'Failed to invoke HTTP task due to: java.lang.Exception: 400 Bad Request: \"{\"code\":\"MissingParameter\",\"message\":\"instanceId is required\"}\"'",
+    "input": {
+     "cloud": "http://cloud.example.com"
+    },
+    "startTime": 1798125858944,
+    "endTime": 1798125859950,
+    "workflowDefinition": {
+     "name": "lab_stop_vm",
+     "version": 1,
+     "tasks": [
+      {
+       "name": "stop_vm",
+       "taskReferenceName": "stop_vm",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/vm/stop",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "instanceId": "${workflow.input.instanceId}"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "taskId": "27c4c24a-73af-4642-b292-6d65bd3b951e",
+      "taskType": "HTTP",
+      "status": "FAILED",
+      "referenceTaskName": "stop_vm",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "POST",
+        "readTimeOut": 3000,
+        "body": {
+         "instanceId": null
+        },
+        "uri": "http://cloud.example.com/vm/stop",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": "java.lang.Exception: 400 Bad Request: \"{\"code\":\"MissingParameter\",\"message\":\"instanceId is required\"}\""
+      },
+      "reasonForIncompletion": "Failed to invoke HTTP task due to: java.lang.Exception: 400 Bad Request: \"{\"code\":\"MissingParameter\",\"message\":\"instanceId is required\"}\"",
+      "retryCount": 0,
+      "seq": 1,
+      "iteration": 0,
+      "startTime": 1798125859925,
+      "endTime": 1798125859941,
+      "workflowTask": {
+       "name": "stop_vm",
+       "taskReferenceName": "stop_vm",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/vm/stop",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "instanceId": "${workflow.input.instanceId}"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "baseline": null
+ },
+ "auth": {
+  "title": "调用凭据过期",
+  "chain": [
+   {
+    "workflowId": "6e4a7c5d-c61e-4a46-87c1-c066d059426d",
+    "workflowName": "lab_snapshot",
+    "workflowVersion": 1,
+    "status": "FAILED",
+    "reasonForIncompletion": "Task 06a39b4e-414c-4426-b3bd-262030583b9a failed with status: FAILED and reason: 'Failed to invoke HTTP task due to: java.lang.Exception: 401 Unauthorized: \"{\"code\":\"TokenExpired\",\"message\":\"access token expired\"}\"'",
+    "input": {
+     "cloud": "http://cloud.example.com"
+    },
+    "startTime": 1798125860262,
+    "endTime": 1798125860916,
+    "workflowDefinition": {
+     "name": "lab_snapshot",
+     "version": 1,
+     "tasks": [
+      {
+       "name": "list_disks",
+       "taskReferenceName": "list_disks",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/disks",
+         "method": "GET",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      },
+      {
+       "name": "create_snapshot",
+       "taskReferenceName": "create_snapshot",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/snapshot/expired-token",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "diskId": "d-1"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "taskId": "8691d866-c915-4ad6-877f-32b529ac3bce",
+      "taskType": "HTTP",
+      "status": "COMPLETED",
+      "referenceTaskName": "list_disks",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "GET",
+        "readTimeOut": 3000,
+        "uri": "http://cloud.example.com/disks",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": {
+        "headers": {
+         "Content-Type": [
+          "application/json"
+         ],
+         "Date": [
+          "Thu, 24 Dec 2026 15:24:20 GMT"
+         ],
+         "Connection": [
+          "keep-alive"
+         ],
+         "Keep-Alive": [
+          "timeout=5"
+         ],
+         "Transfer-Encoding": [
+          "chunked"
+         ]
+        },
+        "reasonPhrase": "OK",
+        "body": {
+         "disks": [
+          {
+           "id": "d-1"
+          },
+          {
+           "id": "d-2"
+          }
+         ]
+        },
+        "statusCode": 200
+       }
+      },
+      "retryCount": 0,
+      "seq": 1,
+      "iteration": 0,
+      "startTime": 1798125860733,
+      "endTime": 1798125860749,
+      "workflowTask": {
+       "name": "list_disks",
+       "taskReferenceName": "list_disks",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/disks",
+         "method": "GET",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     },
+     {
+      "taskId": "06a39b4e-414c-4426-b3bd-262030583b9a",
+      "taskType": "HTTP",
+      "status": "FAILED",
+      "referenceTaskName": "create_snapshot",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "POST",
+        "readTimeOut": 3000,
+        "body": {
+         "diskId": "d-1"
+        },
+        "uri": "http://cloud.example.com/snapshot/expired-token",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": "java.lang.Exception: 401 Unauthorized: \"{\"code\":\"TokenExpired\",\"message\":\"access token expired\"}\""
+      },
+      "reasonForIncompletion": "Failed to invoke HTTP task due to: java.lang.Exception: 401 Unauthorized: \"{\"code\":\"TokenExpired\",\"message\":\"access token expired\"}\"",
+      "retryCount": 0,
+      "seq": 2,
+      "iteration": 0,
+      "startTime": 1798125860888,
+      "endTime": 1798125860906,
+      "workflowTask": {
+       "name": "create_snapshot",
+       "taskReferenceName": "create_snapshot",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/snapshot/expired-token",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "diskId": "d-1"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "baseline": null
+ },
+ "dependency": {
+  "title": "下游服务持续 503",
+  "chain": [
+   {
+    "workflowId": "8968b64e-f831-4020-ba9f-93351d468f6e",
+    "workflowName": "lab_dns_update",
+    "workflowVersion": 1,
+    "status": "FAILED",
+    "reasonForIncompletion": "Task 21a6eac5-6843-4092-acbd-d5278bbc07d1 failed with status: FAILED and reason: 'Failed to invoke HTTP task due to: java.lang.Exception: 503 Service Unavailable: \"{\"code\":\"ServiceUnavailable\",\"message\":\"upstream connect error\"}\"'",
+    "input": {
+     "cloud": "http://cloud.example.com"
+    },
+    "startTime": 1798125861250,
+    "endTime": 1798125864690,
+    "workflowDefinition": {
+     "name": "lab_dns_update",
+     "version": 1,
+     "tasks": [
+      {
+       "name": "update_dns",
+       "taskReferenceName": "update_dns",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/dns/unavailable",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "host": "web.example.com"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "taskDefinition": {
+        "createTime": 0,
+        "updateTime": 0,
+        "name": "update_dns",
+        "retryCount": 2,
+        "timeoutSeconds": 60,
+        "inputKeys": [],
+        "outputKeys": [],
+        "timeoutPolicy": "TIME_OUT_WF",
+        "retryLogic": "FIXED",
+        "retryDelaySeconds": 1,
+        "responseTimeoutSeconds": 30,
+        "inputTemplate": {},
+        "rateLimitPerFrequency": 0,
+        "rateLimitFrequencyInSeconds": 1,
+        "ownerEmail": "lab@example.com",
+        "backoffScaleFactor": 1,
+        "totalTimeoutSeconds": 0,
+        "enforceSchema": false
+       },
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "taskId": "0304965d-7144-44e1-bdd7-5c71059a052a",
+      "taskType": "HTTP",
+      "status": "FAILED",
+      "referenceTaskName": "update_dns",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "POST",
+        "readTimeOut": 3000,
+        "body": {
+         "host": "web.example.com"
+        },
+        "uri": "http://cloud.example.com/dns/unavailable",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": "java.lang.Exception: 503 Service Unavailable: \"{\"code\":\"ServiceUnavailable\",\"message\":\"upstream connect error\"}\""
+      },
+      "reasonForIncompletion": "Failed to invoke HTTP task due to: java.lang.Exception: 503 Service Unavailable: \"{\"code\":\"ServiceUnavailable\",\"message\":\"upstream connect error\"}\"",
+      "retryCount": 0,
+      "seq": 1,
+      "iteration": 0,
+      "startTime": 1798125861294,
+      "endTime": 1798125862324,
+      "workflowTask": {
+       "name": "update_dns",
+       "taskReferenceName": "update_dns",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/dns/unavailable",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "host": "web.example.com"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     },
+     {
+      "taskId": "a9e229db-d1d8-4bc6-a224-dea853fe337b",
+      "taskType": "HTTP",
+      "status": "FAILED",
+      "referenceTaskName": "update_dns",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "POST",
+        "readTimeOut": 3000,
+        "body": {
+         "host": "web.example.com"
+        },
+        "uri": "http://cloud.example.com/dns/unavailable",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": "java.lang.Exception: 503 Service Unavailable: \"{\"code\":\"ServiceUnavailable\",\"message\":\"upstream connect error\"}\""
+      },
+      "reasonForIncompletion": "Failed to invoke HTTP task due to: java.lang.Exception: 503 Service Unavailable: \"{\"code\":\"ServiceUnavailable\",\"message\":\"upstream connect error\"}\"",
+      "retryCount": 1,
+      "seq": 2,
+      "iteration": 0,
+      "startTime": 1798125862352,
+      "endTime": 1798125863371,
+      "workflowTask": {
+       "name": "update_dns",
+       "taskReferenceName": "update_dns",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/dns/unavailable",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "host": "web.example.com"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     },
+     {
+      "taskId": "21a6eac5-6843-4092-acbd-d5278bbc07d1",
+      "taskType": "HTTP",
+      "status": "FAILED",
+      "referenceTaskName": "update_dns",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "POST",
+        "readTimeOut": 3000,
+        "body": {
+         "host": "web.example.com"
+        },
+        "uri": "http://cloud.example.com/dns/unavailable",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": "java.lang.Exception: 503 Service Unavailable: \"{\"code\":\"ServiceUnavailable\",\"message\":\"upstream connect error\"}\""
+      },
+      "reasonForIncompletion": "Failed to invoke HTTP task due to: java.lang.Exception: 503 Service Unavailable: \"{\"code\":\"ServiceUnavailable\",\"message\":\"upstream connect error\"}\"",
+      "retryCount": 2,
+      "seq": 3,
+      "iteration": 0,
+      "startTime": 1798125863662,
+      "endTime": 1798125864681,
+      "workflowTask": {
+       "name": "update_dns",
+       "taskReferenceName": "update_dns",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/dns/unavailable",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "host": "web.example.com"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "baseline": null
+ },
+ "quota": {
+  "title": "规格库存不足",
+  "chain": [
+   {
+    "workflowId": "1e8d841a-03f7-4687-9b6e-39827e339a84",
+    "workflowName": "lab_scale_out",
+    "workflowVersion": 1,
+    "status": "FAILED",
+    "reasonForIncompletion": "Task 76d8dce4-4945-4c3a-ac1a-db29fc2b458a failed with status: FAILED and reason: 'Failed to invoke HTTP task due to: java.lang.Exception: 409 Conflict: \"{\"code\":\"InsufficientStock\",\"message\":\"规格 g9.sold-out 在当前可用区库存不足\"}\"'",
+    "input": {
+     "cloud": "http://cloud.example.com",
+     "spec": "g9.sold-out"
+    },
+    "startTime": 1798125865392,
+    "endTime": 1798125865610,
+    "workflowDefinition": {
+     "name": "lab_scale_out",
+     "version": 1,
+     "tasks": [
+      {
+       "name": "create_node",
+       "taskReferenceName": "create_node",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/vm",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "spec": "${workflow.input.spec}"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "taskId": "76d8dce4-4945-4c3a-ac1a-db29fc2b458a",
+      "taskType": "HTTP",
+      "status": "FAILED",
+      "referenceTaskName": "create_node",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "POST",
+        "readTimeOut": 3000,
+        "body": {
+         "spec": "g9.sold-out"
+        },
+        "uri": "http://cloud.example.com/vm",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": "java.lang.Exception: 409 Conflict: \"{\"code\":\"InsufficientStock\",\"message\":\"规格 g9.sold-out 在当前可用区库存不足\"}\""
+      },
+      "reasonForIncompletion": "Failed to invoke HTTP task due to: java.lang.Exception: 409 Conflict: \"{\"code\":\"InsufficientStock\",\"message\":\"规格 g9.sold-out 在当前可用区库存不足\"}\"",
+      "retryCount": 0,
+      "seq": 1,
+      "iteration": 0,
+      "startTime": 1798125865583,
+      "endTime": 1798125865599,
+      "workflowTask": {
+       "name": "create_node",
+       "taskReferenceName": "create_node",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/vm",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "spec": "${workflow.input.spec}"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "baseline": {
+   "workflowId": "49ab922e-be1e-483c-a0bb-dee8a07d62ca",
+   "workflowName": "lab_scale_out",
+   "workflowVersion": 1,
+   "status": "COMPLETED",
+   "input": {
+    "cloud": "http://cloud.example.com",
+    "spec": "c2.large"
+   },
+   "startTime": 1798125865044,
+   "endTime": 1798125865153,
+   "workflowDefinition": {
+    "name": "lab_scale_out",
+    "version": 1,
+    "tasks": [
+     {
+      "name": "create_node",
+      "taskReferenceName": "create_node",
+      "inputParameters": {
+       "http_request": {
+        "uri": "${workflow.input.cloud}/vm",
+        "method": "POST",
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "body": {
+         "spec": "${workflow.input.spec}"
+        },
+        "connectionTimeOut": 1000,
+        "readTimeOut": 3000
+       },
+       "asyncComplete": false
+      },
+      "type": "HTTP",
+      "decisionCases": {},
+      "defaultCase": [],
+      "forkTasks": [],
+      "startDelay": 0,
+      "joinOn": [],
+      "optional": false,
+      "defaultExclusiveJoinTask": [],
+      "asyncComplete": false,
+      "loopOver": [],
+      "onStateChange": {},
+      "permissive": false
+     }
+    ]
+   },
+   "tasks": [
+    {
+     "taskId": "bb2bbf75-ff5c-429f-a2e8-8267a4d9f83a",
+     "taskType": "HTTP",
+     "status": "COMPLETED",
+     "referenceTaskName": "create_node",
+     "inputData": {
+      "asyncComplete": false,
+      "http_request": {
+       "headers": {
+        "Authorization": "Bearer demo-secret-token-1234"
+       },
+       "method": "POST",
+       "readTimeOut": 3000,
+       "body": {
+        "spec": "c2.large"
+       },
+       "uri": "http://cloud.example.com/vm",
+       "connectionTimeOut": 1000
+      }
+     },
+     "outputData": {
+      "response": {
+       "headers": {
+        "Content-Type": [
+         "application/json"
+        ],
+        "Date": [
+         "Thu, 24 Dec 2026 15:24:25 GMT"
+        ],
+        "Connection": [
+         "keep-alive"
+        ],
+        "Keep-Alive": [
+         "timeout=5"
+        ],
+        "Transfer-Encoding": [
+         "chunked"
+        ]
+       },
+       "reasonPhrase": "OK",
+       "body": {
+        "instanceId": "i-4a02"
+       },
+       "statusCode": 200
+      }
+     },
+     "retryCount": 0,
+     "seq": 1,
+     "iteration": 0,
+     "startTime": 1798125865126,
+     "endTime": 1798125865146,
+     "workflowTask": {
+      "name": "create_node",
+      "taskReferenceName": "create_node",
+      "type": "HTTP",
+      "inputParameters": {
+       "http_request": {
+        "uri": "${workflow.input.cloud}/vm",
+        "method": "POST",
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "body": {
+         "spec": "${workflow.input.spec}"
+        },
+        "connectionTimeOut": 1000,
+        "readTimeOut": 3000
+       },
+       "asyncComplete": false
+      }
+     }
+    }
+   ]
+  }
+ },
+ "timeout": {
+  "title": "接口响应太慢，读取超时",
+  "chain": [
+   {
+    "workflowId": "f66c19be-04a3-481b-bff7-6dcbeba83d92",
+    "workflowName": "lab_backup",
+    "workflowVersion": 1,
+    "status": "FAILED",
+    "reasonForIncompletion": "Task dff37322-e18d-427e-b508-4c2e4398f594 failed with status: FAILED and reason: 'Failed to invoke HTTP task due to: java.lang.Exception: I/O error on POST request for \"http://cloud.example.com/backup/slow\": Read timed out'",
+    "input": {
+     "cloud": "http://cloud.example.com"
+    },
+    "startTime": 1798125865795,
+    "endTime": 1798125866570,
+    "workflowDefinition": {
+     "name": "lab_backup",
+     "version": 1,
+     "tasks": [
+      {
+       "name": "start_backup",
+       "taskReferenceName": "start_backup",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/backup/slow",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "db": "orders"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 500
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "taskId": "dff37322-e18d-427e-b508-4c2e4398f594",
+      "taskType": "HTTP",
+      "status": "FAILED",
+      "referenceTaskName": "start_backup",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "POST",
+        "readTimeOut": 500,
+        "body": {
+         "db": "orders"
+        },
+        "uri": "http://cloud.example.com/backup/slow",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": "java.lang.Exception: I/O error on POST request for \"http://cloud.example.com/backup/slow\": Read timed out"
+      },
+      "reasonForIncompletion": "Failed to invoke HTTP task due to: java.lang.Exception: I/O error on POST request for \"http://cloud.example.com/backup/slow\": Read timed out",
+      "retryCount": 0,
+      "seq": 1,
+      "iteration": 0,
+      "startTime": 1798125866044,
+      "endTime": 1798125866561,
+      "workflowTask": {
+       "name": "start_backup",
+       "taskReferenceName": "start_backup",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/backup/slow",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "db": "orders"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 500
+        },
+        "asyncComplete": false
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "baseline": null
+ },
+ "script": {
+  "title": "脚本在空值上取属性",
+  "chain": [
+   {
+    "workflowId": "27137eb1-c926-498f-80b8-04d4b05aef59",
+    "workflowName": "lab_calc_cost",
+    "workflowVersion": 1,
+    "status": "FAILED",
+    "reasonForIncompletion": "Task 37682c25-ed1b-44ba-82b6-f15fa3a2f843 failed with status: FAILED and reason: 'TypeError: Cannot get property \"length\" of null in <eval> at line number 1'",
+    "input": {
+     "cloud": "http://cloud.example.com"
+    },
+    "startTime": 1798125866783,
+    "endTime": 1798125867591,
+    "workflowDefinition": {
+     "name": "lab_calc_cost",
+     "version": 1,
+     "tasks": [
+      {
+       "name": "list_disks",
+       "taskReferenceName": "list_disks",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/disks",
+         "method": "GET",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      },
+      {
+       "name": "sum_cost",
+       "taskReferenceName": "sum_cost",
+       "inputParameters": {
+        "disks": "${list_disks.output.response.body.items}",
+        "evaluatorType": "javascript",
+        "expression": "(function(){ return $.disks.length * 2; })()"
+       },
+       "type": "INLINE",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "taskId": "ea08a961-3759-45f0-bd44-86042ab32fba",
+      "taskType": "HTTP",
+      "status": "COMPLETED",
+      "referenceTaskName": "list_disks",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "GET",
+        "readTimeOut": 3000,
+        "uri": "http://cloud.example.com/disks",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": {
+        "headers": {
+         "Content-Type": [
+          "application/json"
+         ],
+         "Date": [
+          "Thu, 24 Dec 2026 15:24:26 GMT"
+         ],
+         "Connection": [
+          "keep-alive"
+         ],
+         "Keep-Alive": [
+          "timeout=5"
+         ],
+         "Transfer-Encoding": [
+          "chunked"
+         ]
+        },
+        "reasonPhrase": "OK",
+        "body": {
+         "disks": [
+          {
+           "id": "d-1"
+          },
+          {
+           "id": "d-2"
+          }
+         ]
+        },
+        "statusCode": 200
+       }
+      },
+      "retryCount": 0,
+      "seq": 1,
+      "iteration": 0,
+      "startTime": 1798125866803,
+      "endTime": 1798125866825,
+      "workflowTask": {
+       "name": "list_disks",
+       "taskReferenceName": "list_disks",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/disks",
+         "method": "GET",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     },
+     {
+      "taskId": "37682c25-ed1b-44ba-82b6-f15fa3a2f843",
+      "taskType": "INLINE",
+      "status": "FAILED_WITH_TERMINAL_ERROR",
+      "referenceTaskName": "sum_cost",
+      "inputData": {
+       "evaluatorType": "javascript",
+       "expression": "(function(){ return $.disks.length * 2; })()",
+       "disks": null
+      },
+      "outputData": {
+       "error": "TypeError: Cannot get property \"length\" of null in <eval> at line number 1"
+      },
+      "reasonForIncompletion": "TypeError: Cannot get property \"length\" of null in <eval> at line number 1",
+      "retryCount": 0,
+      "seq": 2,
+      "iteration": 0,
+      "startTime": 1798125866833,
+      "endTime": 1798125867584,
+      "workflowTask": {
+       "name": "sum_cost",
+       "taskReferenceName": "sum_cost",
+       "type": "INLINE",
+       "inputParameters": {
+        "disks": "${list_disks.output.response.body.items}",
+        "evaluatorType": "javascript",
+        "expression": "(function(){ return $.disks.length * 2; })()"
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "baseline": null
+ },
+ "subworkflow": {
+  "title": "故障发生在子流程里",
+  "chain": [
+   {
+    "workflowId": "ab4e6472-50b1-45fa-a9a3-bbb44dca95f3",
+    "workflowName": "lab_parent_setup",
+    "workflowVersion": 1,
+    "status": "FAILED",
+    "reasonForIncompletion": "Task 99ac3a6b-ed91-4e3c-9c5f-26309dee4843 failed with status: FAILED and reason: 'Sub workflow lab_child_mount.1/f6e9dbdf-7b98-421f-940c-a5d968225393 failure reason: Task 8909ce27-5fa8-4d89-8392-6c019cbeebe3 failed with status: FAILED and reason: 'Failed to invoke HTTP task due to: java.lang.Exception: 403 Forbidden: \"{\"code\":\"Forbidden\",\"message\":\"role lab-runner lacks disk:Attach\"}\"''",
+    "input": {
+     "cloud": "http://cloud.example.com"
+    },
+    "startTime": 1798125867827,
+    "endTime": 1798125870678,
+    "workflowDefinition": {
+     "name": "lab_parent_setup",
+     "version": 1,
+     "tasks": [
+      {
+       "name": "create_vm",
+       "taskReferenceName": "create_vm",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/vm",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "spec": "c2.large"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      },
+      {
+       "name": "setup_disk",
+       "taskReferenceName": "setup_disk",
+       "inputParameters": {
+        "cloud": "${workflow.input.cloud}"
+       },
+       "type": "SUB_WORKFLOW",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "subWorkflowParam": {
+        "name": "lab_child_mount",
+        "version": 1
+       },
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "taskId": "f8f1646c-b120-48c7-97fd-751f2d824ae0",
+      "taskType": "HTTP",
+      "status": "COMPLETED",
+      "referenceTaskName": "create_vm",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "POST",
+        "readTimeOut": 3000,
+        "body": {
+         "spec": "c2.large"
+        },
+        "uri": "http://cloud.example.com/vm",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": {
+        "headers": {
+         "Content-Type": [
+          "application/json"
+         ],
+         "Date": [
+          "Thu, 24 Dec 2026 15:24:28 GMT"
+         ],
+         "Connection": [
+          "keep-alive"
+         ],
+         "Keep-Alive": [
+          "timeout=5"
+         ],
+         "Transfer-Encoding": [
+          "chunked"
+         ]
+        },
+        "reasonPhrase": "OK",
+        "body": {
+         "instanceId": "i-4a02"
+        },
+        "statusCode": 200
+       }
+      },
+      "retryCount": 0,
+      "seq": 1,
+      "iteration": 0,
+      "startTime": 1798125868268,
+      "endTime": 1798125868282,
+      "workflowTask": {
+       "name": "create_vm",
+       "taskReferenceName": "create_vm",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/vm",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "spec": "c2.large"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     },
+     {
+      "taskId": "99ac3a6b-ed91-4e3c-9c5f-26309dee4843",
+      "taskType": "SUB_WORKFLOW",
+      "status": "FAILED",
+      "referenceTaskName": "setup_disk",
+      "inputData": {
+       "subWorkflowDefinition": null,
+       "workflowInput": {
+        "cloud": "http://cloud.example.com"
+       },
+       "subWorkflowTaskToDomain": null,
+       "subWorkflowName": "lab_child_mount",
+       "priority": null,
+       "subWorkflowVersion": 1
+      },
+      "outputData": {
+       "subWorkflowId": "f6e9dbdf-7b98-421f-940c-a5d968225393",
+       "response": "java.lang.Exception: 403 Forbidden: \"{\"code\":\"Forbidden\",\"message\":\"role lab-runner lacks disk:Attach\"}\""
+      },
+      "reasonForIncompletion": "Sub workflow lab_child_mount.1/f6e9dbdf-7b98-421f-940c-a5d968225393 failure reason: Task 8909ce27-5fa8-4d89-8392-6c019cbeebe3 failed with status: FAILED and reason: 'Failed to invoke HTTP task due to: java.lang.Exception: 403 Forbidden: \"{\"code\":\"Forbidden\",\"message\":\"role lab-runner lacks disk:Attach\"}\"'",
+      "retryCount": 0,
+      "seq": 2,
+      "iteration": 0,
+      "startTime": 1798125868290,
+      "endTime": 1798125868352,
+      "subWorkflowId": "f6e9dbdf-7b98-421f-940c-a5d968225393",
+      "workflowTask": {
+       "name": "setup_disk",
+       "taskReferenceName": "setup_disk",
+       "type": "SUB_WORKFLOW",
+       "inputParameters": {
+        "cloud": "${workflow.input.cloud}"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "workflowId": "f6e9dbdf-7b98-421f-940c-a5d968225393",
+    "workflowName": "lab_child_mount",
+    "workflowVersion": 1,
+    "status": "FAILED",
+    "reasonForIncompletion": "Task 8909ce27-5fa8-4d89-8392-6c019cbeebe3 failed with status: FAILED and reason: 'Failed to invoke HTTP task due to: java.lang.Exception: 403 Forbidden: \"{\"code\":\"Forbidden\",\"message\":\"role lab-runner lacks disk:Attach\"}\"'",
+    "input": {
+     "cloud": "http://cloud.example.com"
+    },
+    "startTime": 1798125868290,
+    "endTime": 1798125868348,
+    "workflowDefinition": {
+     "name": "lab_child_mount",
+     "version": 1,
+     "tasks": [
+      {
+       "name": "mount_disk",
+       "taskReferenceName": "mount_disk",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/disk/mount-denied",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "instanceId": "i-1"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "taskId": "8909ce27-5fa8-4d89-8392-6c019cbeebe3",
+      "taskType": "HTTP",
+      "status": "FAILED",
+      "referenceTaskName": "mount_disk",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "POST",
+        "readTimeOut": 3000,
+        "body": {
+         "instanceId": "i-1"
+        },
+        "uri": "http://cloud.example.com/disk/mount-denied",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": "java.lang.Exception: 403 Forbidden: \"{\"code\":\"Forbidden\",\"message\":\"role lab-runner lacks disk:Attach\"}\""
+      },
+      "reasonForIncompletion": "Failed to invoke HTTP task due to: java.lang.Exception: 403 Forbidden: \"{\"code\":\"Forbidden\",\"message\":\"role lab-runner lacks disk:Attach\"}\"",
+      "retryCount": 0,
+      "seq": 1,
+      "iteration": 0,
+      "startTime": 1798125868322,
+      "endTime": 1798125868340,
+      "workflowTask": {
+       "name": "mount_disk",
+       "taskReferenceName": "mount_disk",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/disk/mount-denied",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "instanceId": "i-1"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "baseline": null
+ },
+ "optional-upstream": {
+  "title": "可选步骤失败被忽略，后面才报错",
+  "chain": [
+   {
+    "workflowId": "98a197dc-b676-4b9b-b9d6-e762f89c9a57",
+    "workflowName": "lab_release_vm",
+    "workflowVersion": 1,
+    "status": "FAILED",
+    "reasonForIncompletion": "Task 6b5ecefb-7186-4f09-8b87-65726f64e473 failed with status: FAILED and reason: 'Failed to invoke HTTP task due to: java.lang.Exception: 400 Bad Request: \"{\"code\":\"MissingParameter\",\"message\":\"to is required\"}\"'",
+    "input": {
+     "cloud": "http://cloud.example.com"
+    },
+    "startTime": 1798125870985,
+    "endTime": 1798125873526,
+    "workflowDefinition": {
+     "name": "lab_release_vm",
+     "version": 1,
+     "tasks": [
+      {
+       "name": "query_owner",
+       "taskReferenceName": "query_owner",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/owner/unavailable",
+         "method": "GET",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": true,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      },
+      {
+       "name": "notify_owner",
+       "taskReferenceName": "notify_owner",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/notify",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "to": "${query_owner.output.response.body.owner}"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "taskId": "d685a124-f7d8-4243-99c2-63afcdd850cf",
+      "taskType": "HTTP",
+      "status": "COMPLETED_WITH_ERRORS",
+      "referenceTaskName": "query_owner",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "GET",
+        "readTimeOut": 3000,
+        "uri": "http://cloud.example.com/owner/unavailable",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": "java.lang.Exception: 503 Service Unavailable: \"{\"code\":\"ServiceUnavailable\",\"message\":\"upstream connect error\"}\""
+      },
+      "reasonForIncompletion": "Failed to invoke HTTP task due to: java.lang.Exception: 503 Service Unavailable: \"{\"code\":\"ServiceUnavailable\",\"message\":\"upstream connect error\"}\"",
+      "retryCount": 0,
+      "seq": 1,
+      "iteration": 0,
+      "startTime": 1798125872045,
+      "endTime": 1798125873066,
+      "workflowTask": {
+       "name": "query_owner",
+       "taskReferenceName": "query_owner",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/owner/unavailable",
+         "method": "GET",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     },
+     {
+      "taskId": "6b5ecefb-7186-4f09-8b87-65726f64e473",
+      "taskType": "HTTP",
+      "status": "FAILED",
+      "referenceTaskName": "notify_owner",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "POST",
+        "readTimeOut": 3000,
+        "body": {
+         "to": null
+        },
+        "uri": "http://cloud.example.com/notify",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": "java.lang.Exception: 400 Bad Request: \"{\"code\":\"MissingParameter\",\"message\":\"to is required\"}\""
+      },
+      "reasonForIncompletion": "Failed to invoke HTTP task due to: java.lang.Exception: 400 Bad Request: \"{\"code\":\"MissingParameter\",\"message\":\"to is required\"}\"",
+      "retryCount": 0,
+      "seq": 2,
+      "iteration": 0,
+      "startTime": 1798125873503,
+      "endTime": 1798125873516,
+      "workflowTask": {
+       "name": "notify_owner",
+       "taskReferenceName": "notify_owner",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/notify",
+         "method": "POST",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "body": {
+          "to": "${query_owner.output.response.body.owner}"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "baseline": null
+ },
+ "terminate": {
+  "title": "业务检查不通过，流程主动终止",
+  "chain": [
+   {
+    "workflowId": "b65b7d53-b54b-4aaa-b9b8-a289a662ed2e",
+    "workflowName": "lab_precheck",
+    "workflowVersion": 1,
+    "status": "FAILED",
+    "reasonForIncompletion": "磁盘数量超过上限 1，禁止释放",
+    "input": {
+     "cloud": "http://cloud.example.com"
+    },
+    "startTime": 1798125873817,
+    "endTime": 1798125873904,
+    "workflowDefinition": {
+     "name": "lab_precheck",
+     "version": 1,
+     "tasks": [
+      {
+       "name": "list_disks",
+       "taskReferenceName": "list_disks",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/disks",
+         "method": "GET",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       },
+       "type": "HTTP",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      },
+      {
+       "name": "reject",
+       "taskReferenceName": "reject",
+       "inputParameters": {
+        "terminationStatus": "FAILED",
+        "terminationReason": "磁盘数量超过上限 1，禁止释放"
+       },
+       "type": "TERMINATE",
+       "decisionCases": {},
+       "defaultCase": [],
+       "forkTasks": [],
+       "startDelay": 0,
+       "joinOn": [],
+       "optional": false,
+       "defaultExclusiveJoinTask": [],
+       "asyncComplete": false,
+       "loopOver": [],
+       "onStateChange": {},
+       "permissive": false
+      }
+     ]
+    },
+    "tasks": [
+     {
+      "taskId": "f701e2d2-940a-44c0-b793-26060c845afd",
+      "taskType": "HTTP",
+      "status": "COMPLETED",
+      "referenceTaskName": "list_disks",
+      "inputData": {
+       "asyncComplete": false,
+       "http_request": {
+        "headers": {
+         "Authorization": "Bearer demo-secret-token-1234"
+        },
+        "method": "GET",
+        "readTimeOut": 3000,
+        "uri": "http://cloud.example.com/disks",
+        "connectionTimeOut": 1000
+       }
+      },
+      "outputData": {
+       "response": {
+        "headers": {
+         "Content-Type": [
+          "application/json"
+         ],
+         "Date": [
+          "Thu, 24 Dec 2026 15:24:33 GMT"
+         ],
+         "Connection": [
+          "keep-alive"
+         ],
+         "Keep-Alive": [
+          "timeout=5"
+         ],
+         "Transfer-Encoding": [
+          "chunked"
+         ]
+        },
+        "reasonPhrase": "OK",
+        "body": {
+         "disks": [
+          {
+           "id": "d-1"
+          },
+          {
+           "id": "d-2"
+          }
+         ]
+        },
+        "statusCode": 200
+       }
+      },
+      "retryCount": 0,
+      "seq": 1,
+      "iteration": 0,
+      "startTime": 1798125873861,
+      "endTime": 1798125873880,
+      "workflowTask": {
+       "name": "list_disks",
+       "taskReferenceName": "list_disks",
+       "type": "HTTP",
+       "inputParameters": {
+        "http_request": {
+         "uri": "${workflow.input.cloud}/disks",
+         "method": "GET",
+         "headers": {
+          "Authorization": "Bearer demo-secret-token-1234"
+         },
+         "connectionTimeOut": 1000,
+         "readTimeOut": 3000
+        },
+        "asyncComplete": false
+       }
+      }
+     },
+     {
+      "taskId": "ad1a780d-c87b-40b7-b20b-ae9ba91a46ab",
+      "taskType": "TERMINATE",
+      "status": "COMPLETED",
+      "referenceTaskName": "reject",
+      "inputData": {
+       "terminationStatus": "FAILED",
+       "terminationReason": "磁盘数量超过上限 1，禁止释放"
+      },
+      "outputData": {},
+      "retryCount": 0,
+      "seq": 2,
+      "iteration": 0,
+      "startTime": 1798125873887,
+      "endTime": 1798125873896,
+      "workflowTask": {
+       "name": "reject",
+       "taskReferenceName": "reject",
+       "type": "TERMINATE",
+       "inputParameters": {
+        "terminationStatus": "FAILED",
+        "terminationReason": "磁盘数量超过上限 1，禁止释放"
+       }
+      }
+     }
+    ]
+   }
+  ],
+  "baseline": null
+ }
+}

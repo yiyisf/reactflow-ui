@@ -65,6 +65,7 @@ describe('CMASTER rule 7: no emoji in UI source', () => {
 
 const SVG_EXCEPTIONS: Record<string, string> = {
     '../components/BrandLogo.tsx': 'CMASTER logo, drawn as its own SVG',
+    '../components/metro/MetroMapView.tsx': 'draws the tracks of the metro map; station icons are Lucide',
     '../components/AiNative/MermaidBlock.tsx': 'renders the Mermaid diagram SVG, not an icon',
 };
 const SVG_FREE = Object.keys(sources).filter((p) => /\.tsx$/.test(p) && isUiSource(p) && !(p in SVG_EXCEPTIONS));

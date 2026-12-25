@@ -1,0 +1,23 @@
+{
+  "name": "@cmaster/ai-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CMASTER AI worker：执行流程里的 AI 任务，接收、诊断并通知流程异常",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/index.mjs",
+    "start": "node dist/index.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "eval": "tsx eval/run.ts"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "esbuild": "0.27.2",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vitest": "4.1.9"
+  }
+}

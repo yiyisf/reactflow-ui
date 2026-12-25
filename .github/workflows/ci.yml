@@ -83,6 +83,34 @@ jobs:
           name: cmaster-mcp-sbom
           path: services/cmaster-mcp/sbom.cdx.json
 
+  # AI 任务与异常诊断服务（services/cmaster-ai-worker）：直接引用 src/core，端到端用例需要 Conductor，这里跳过
+  ai-worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/cmaster-ai-worker
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: services/cmaster-ai-worker/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
   # Python 参考客户端（mcp==1.26.0）对真实授权服务器的端到端测试
   mcp-python-client:
     runs-on: ubuntu-latest

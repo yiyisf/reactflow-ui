@@ -4,6 +4,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const isLoopback = (address = '') => /^(::1|(::ffff:)?127\.\d+\.\d+\.\d+)$/.test(address)
 
 // 两个发布入口：
 // - 默认（`vite build`）        → 主入口 src/index.ts（WorkflowIDE + 共享类型），产出 ES + UMD
@@ -49,6 +50,11 @@ export default defineConfig(({ mode }) => {
       server: {
         host: '0.0.0.0',
         port: 5173,
+        // 能力实验室（lab.html）连接本机的 services/cmaster-ai-worker；没启动时页面使用样本数据。
+        // 开发服务器监听所有网卡，而 AI 服务只对本机免令牌，所以这里只转发本机发来的请求
+        proxy: {
+          '/lab-api': { target: loadEnv(mode, __dirname, 'AI_WORKER_').AI_WORKER_URL || 'http://127.0.0.1:8090', rewrite: (p) => p.replace(/^\/lab-api/, ''), bypass: (req) => (isLoopback(req.socket.remoteAddress) ? undefined : false) },
+        },
       },
       build: {
         outDir: 'dist',
@@ -64,6 +70,7 @@ export default defineConfig(({ mode }) => {
             v133: path.resolve(__dirname, 'v1-3-3.html'),
             app: path.resolve(__dirname, 'app.html'),
             admin: path.resolve(__dirname, 'admin.html'),
+            lab: path.resolve(__dirname, 'lab.html'),
           },
         },
       },

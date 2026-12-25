@@ -216,6 +216,7 @@ src/
 - **[集成指南 (INTEGRATION.md)](./INTEGRATION.md)** — Props 详解、运行态接入、AI 代理配置、W-LSP 与沙箱 API
 - **[版本更新日志 (CHANGELOG.md)](./CHANGELOG.md)** — `v1.0.0` 及历次版本完整变更记录
 - **[发展路线图 (ROADMAP.md)](./ROADMAP.md)** — 演进里程碑与未来规划
+- **[实验能力使用指南 (docs/ai-lab-guide.md)](./docs/ai-lab-guide.md)** — 流程里的 AI 任务、流程异常诊断、流程速写与线路图；原型阶段，不在 npm 包内
 - **[最佳实践 (docs/best-practices.md)](./docs/best-practices.md)** — 常见业务拓扑建模规范
 
 ## 📄 许可证

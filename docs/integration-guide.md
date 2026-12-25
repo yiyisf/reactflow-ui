@@ -750,6 +750,7 @@ const errors = validateWorkflowName(def.name, domainsFromServer); // 例如：�
 
 ## 10. 相关文档
 
+- [`docs/ai-lab-guide.md`](./ai-lab-guide.md)：实验能力使用指南（流程里的 AI 任务、异常诊断、流程速写与线路图），原型阶段，不在 npm 包内
 - [`docs/design/流程库数据源-LibraryProvider设计.md`](./design/流程库数据源-LibraryProvider设计.md)：`LibraryProvider` 的接口、目录、投影与版本固定设计
 - [`docs/roadmap.md`](./roadmap.md)：演进路线与扩展点总表
 - [`INTEGRATION.md`](../INTEGRATION.md)：全部组件属性、Ref API、AI 信任模型的详细说明

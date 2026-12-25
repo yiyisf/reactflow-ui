@@ -302,7 +302,9 @@ class Compiler {
         this.line = n.no;
         if (!req.goal && !req.card && h.title) req.goal = h.title;
         // 借用运行时的声明检查，写错在这里就能看到。材料在运行时才有值，用占位代替
-        try {
+        if (req.card && !BUILTIN_CARDS.some((b) => b.id === String(req.card).split('@')[0])) {
+            this.issue('warning', `「${req.card}」不是内置任务卡，请确认服务的 CARDS_FILE 里有它；内置的有 ${BUILTIN_CARDS.map((b) => b.id).join('、')}`);
+        } else try {
             resolveTask({ ...req, input: Object.fromEntries(Object.keys(req.input ?? {}).map((k) => [k, '示例'])), fallback: undefined } as AiTaskRequest, BUILTIN_CARDS);
         } catch (e) {
             this.issue('error', e instanceof Error ? e.message.replace('goal：', '目标：').replace('output：', '得到：').replace('input：', '材料：') : String(e));

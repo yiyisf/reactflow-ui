@@ -7,6 +7,8 @@
 
 核心逻辑在 `src/core/aitask`、`src/core/incident`（纯函数，不依赖本服务），这里只负责连接 Conductor、模型和通知渠道。
 
+面向使用者的说明见 [实验能力使用指南](../../docs/ai-lab-guide.md)，本文只讲部署和开发。
+
 ## 启动
 
 需要 Node.js 22.12 以上，以及 Conductor OSS 3.21。

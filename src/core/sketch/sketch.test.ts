@@ -72,4 +72,9 @@ describe('往返', () => {
         expect(text).toContain('任务 w @t');
         expect(compile(text, def).def).toEqual(def);
     });
+    it('自定义任务卡只提醒，不当作错误', () => {
+        const { issues } = compileSketch('AI 分类 @a\n  卡片 log.classify@1\n  材料 log = 文本');
+        expect(issues).toEqual([expect.objectContaining({ level: 'warning', message: expect.stringContaining('CARDS_FILE') })]);
+        expect(compileSketch('AI 分诊 @a\n  卡片 ticket.triage@9\n  材料 ticket = 文本').issues[0].level).toBe('error');
+    });
 });

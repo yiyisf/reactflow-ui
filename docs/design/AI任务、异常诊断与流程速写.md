@@ -8,7 +8,7 @@
 2. **异常诊断**：一个普通的 Conductor 流程，其中的诊断步骤就是第 1 项的一张任务卡。它验证了 AI 任务够不够通用。
 3. **流程速写与线路图**：用缩进文本写流程，和 Conductor JSON 双向转换；再把流程画成地铁图，一条线是一种走法。异常也画在同一张图上。
 
-代码：`src/core/{aitask,incident,sketch,metro}` 是可移植的纯函数；`services/cmaster-ai-worker` 是运行服务；`lab.html` 是演示页，只在开发环境打开，不进入发布包和宣传页。
+代码：`src/core/{aitask,incident,sketch,metro}` 是可移植的纯函数；`services/cmaster-ai-worker` 是运行服务；`lab.html` 是演示页，随演示网站部署为静态版本（只用样本数据，不连接 AI 服务），不进入 npm 包，也不从宣传页链接。
 
 ## 关键决定
 

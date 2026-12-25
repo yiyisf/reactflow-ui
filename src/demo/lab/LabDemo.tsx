@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Moon, Plug, Sun, Unplug } from 'lucide-react';
+import { FlaskConical, Moon, Plug, Sun, Unplug } from 'lucide-react';
 import { BrandLogo } from '../../components/BrandLogo';
 import { Badge } from '../../components/exposure/ui';
 import { AiTaskTab } from './AiTaskTab';
-import { labApi, type ServiceState } from './api';
+import { labApi, STATIC_DEMO, type ServiceState } from './api';
 import { IncidentTab } from './IncidentTab';
 import { SketchTab } from './SketchTab';
 import './lab.css';
@@ -11,7 +11,7 @@ import './lab.css';
 const TABS = [['sketch', '流程速写'], ['ai', 'AI 任务'], ['incident', '异常值班']] as const;
 type Tab = (typeof TABS)[number][0];
 
-/** 能力实验室：仅本地开发使用，不进入演示站构建 */
+/** 能力实验室：本机开发时可连接 AI 服务；部署到网站的版本只用样本数据 */
 export function LabDemo() {
     const params = new URLSearchParams(location.search);
     const [tab, setTab] = useState<Tab>(TABS.find(([k]) => k === params.get('tab'))?.[0] ?? 'sketch');
@@ -26,11 +26,12 @@ export function LabDemo() {
             <header className="lab-top">
                 <BrandLogo size={22} />
                 <strong>能力实验室</strong>
+                <Badge tone="neutral" icon={FlaskConical} title="原型阶段，接口和界面都可能变化，不在 npm 包内">实验能力</Badge>
                 <nav role="tablist" aria-label="能力">
                     {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>)}
                 </nav>
                 <span className="lab-grow" />
-                {service.online ? <Badge tone="success" icon={Plug}>{service.model ? `已连接 · ${service.model}` : '已连接 · 未配置模型'}</Badge> : <Badge tone="neutral" icon={Unplug}>AI worker 未连接</Badge>}
+                {service.online ? <Badge tone="success" icon={Plug}>{service.model ? `已连接 · ${service.model}` : '已连接 · 未配置模型'}</Badge> : <Badge tone="neutral" icon={Unplug}>{STATIC_DEMO ? '样本数据' : 'AI worker 未连接'}</Badge>}
                 <button type="button" className="lab-icon" aria-label={theme === 'dark' ? '切换浅色' : '切换深色'} onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}>
                     {theme === 'dark' ? <Sun size={16} strokeWidth={1.75} aria-hidden="true" /> : <Moon size={16} strokeWidth={1.75} aria-hidden="true" />}
                 </button>

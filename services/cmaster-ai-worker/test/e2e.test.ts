@@ -9,7 +9,9 @@ import { startMockCloud } from '../eval/mockCloud';
 import { runScenario, waitDone } from '../eval/runScenarios';
 import { SCENARIOS } from '../eval/scenarios';
 import { startApp } from '../src/app';
+import { ConductorClient } from '../src/conductor';
 import { loadConfig } from '../src/config';
+import { SweepCursor } from '../src/store';
 import { startFakeModel } from './fakeModel';
 
 /**
@@ -24,6 +26,7 @@ describe.skipIf(!URL_)('Conductor 3.21 端到端', () => {
     let model: Awaited<ReturnType<typeof startFakeModel>>;
     let hook: Server;
     const notices: any[] = [];
+    let missedId = '';
 
     beforeAll(async () => {
         cloud = await startMockCloud();
@@ -38,11 +41,22 @@ describe.skipIf(!URL_)('Conductor 3.21 端到端', () => {
             req.on('end', () => { notices.push(JSON.parse(raw)); res.end('{"errcode":0}'); });
         });
         await new Promise<void>((r) => hook.listen(0, '127.0.0.1', r));
+        // 服务上次停在这里，停机期间有一个流程失败；它的第一步重试过一次后成功
+        const dataDir = mkdtempSync(join(tmpdir(), 'cmaster-ai-'));
+        new SweepCursor(dataDir).save(Date.now());
+        const client = new ConductorClient(URL_!);
+        await client.saveTaskDefs([{ name: 'lab_flaky', ownerEmail: 'lab@example.com', retryCount: 2, retryDelaySeconds: 1, retryLogic: 'FIXED', timeoutSeconds: 60, responseTimeoutSeconds: 30, timeoutPolicy: 'TIME_OUT_WF' }]);
+        const http = (name: string, path: string) => ({ name, taskReferenceName: name.replace('lab_', ''), type: 'HTTP' as const, inputParameters: { http_request: { method: 'POST', uri: `${cloud.url}${path}` } } });
+        await client.saveWorkflows([{ name: 'lab_missed', version: 1, schemaVersion: 2, ownerEmail: 'lab@example.com', timeoutSeconds: 120, tasks: [http('lab_flaky', '/flaky'), http('lab_denied', '/disk/mount-denied')] }]);
+        missedId = await client.start('lab_missed', {});
+        await waitDone(client, missedId, 25_000);
+        // 等过巡检的回看范围，确认靠的是保存的进度
+        await new Promise((r) => setTimeout(r, 7000));
         app = await startApp(loadConfig({
             CONDUCTOR_URL: URL_, OWNER_EMAIL: 'lab@example.com', AI_BASE_URL: model.url, AI_MODEL: 'fake-model', HTTP_PORT: '0', SWEEP_INTERVAL_SECONDS: '3',
-            DATA_DIR: mkdtempSync(join(tmpdir(), 'cmaster-ai-')), NOTIFY_ROUTES: JSON.stringify([{ match: '*', kind: 'json', url: `http://127.0.0.1:${(hook.address() as any).port}` }]),
+            DATA_DIR: dataDir, NOTIFY_ROUTES: JSON.stringify([{ match: '*', kind: 'json', url: `http://127.0.0.1:${(hook.address() as any).port}` }]),
         }), () => undefined);
-    }, 30_000);
+    }, 60_000);
     afterAll(async () => {
         await app?.stop();
         for (const s of [cloud?.server, model?.server, hook]) { s?.closeAllConnections(); s?.close(); }
@@ -53,6 +67,12 @@ describe.skipIf(!URL_)('Conductor 3.21 端到端', () => {
         for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 200))) { const v = fn(); if (v) return v; }
         throw new Error('等待超时');
     };
+
+    it('补查停机期间的失败，并且不把重试后成功的步骤当作根因', async () => {
+        await until(() => notices.find((x) => x.workflowId === missedId));
+        expect((await app.client.getExecution(missedId)).tasks.map((t) => `${t.referenceTaskName}:${t.status}`)).toEqual(['flaky:FAILED', 'flaky:COMPLETED', 'denied:FAILED']);
+        expect(app.store.byWorkflow(missedId)!.facts).toMatchObject({ failedStep: 'denied', ruleDiagnosis: { category: 'auth' } });
+    }, 60_000);
 
     it('failureWorkflow 触发：接收 → 取证 → 诊断 → 通知', async () => {
         const { failedId } = await runScenario(app.client, scenario('mapping'), cloud.url, { failureWorkflow: RCA_WORKFLOW });

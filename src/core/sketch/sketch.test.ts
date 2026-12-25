@@ -77,4 +77,15 @@ describe('往返', () => {
         expect(issues).toEqual([expect.objectContaining({ level: 'warning', message: expect.stringContaining('CARDS_FILE') })]);
         expect(compileSketch('AI 分诊 @a\n  卡片 ticket.triage@9\n  材料 ticket = 文本').issues[0].level).toBe('error');
     });
+    it('写到一半的内容只提示问题，不抛出异常', () => {
+        for (const { text } of SKETCH_EXAMPLES) for (let i = 0; i <= text.length; i++) expect(() => compileSketch(text.slice(0, i))).not.toThrow();
+        for (const key of ['"甲', '"', '"甲" x', '"\\u"']) {
+            expect(compileSketch(`任务 a @a = w\n判断 a.x\n  ${key}:\n    任务 b = w`).issues).toEqual([expect.objectContaining({ level: 'error', line: 3, message: expect.stringContaining('引号') })]);
+        }
+    });
+    it('分支名和引用名可以是 constructor 这类词', () => {
+        const { def, issues } = compileSketch('任务 a @constructor = w\n判断 constructor.x\n  constructor:\n    任务 b = w');
+        expect(issues).toEqual([]);
+        expect(Object.keys(def.tasks[1].decisionCases!)).toEqual(['constructor']);
+    });
 });

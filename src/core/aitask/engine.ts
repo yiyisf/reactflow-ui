@@ -1,4 +1,4 @@
-import { evalCondition, parseCondition, type Condition } from './conditions';
+import { checkCondition, evalCondition, parseCondition, type Condition } from './conditions';
 import { checkFields, parseFields, toJsonSchema } from './fields';
 import {
     AiTaskConfigError, ModelCallError,
@@ -53,7 +53,13 @@ export function resolveTask(req: AiTaskRequest, cards: readonly AiTaskCard[]): R
 
     const fields = parseFields(output);
     const names = Object.keys(fields);
-    const conds = (list?: string[]) => (list ?? []).map((t) => parseCondition(t, names));
+    // 卡片声明的可选输入没有传时，条件仍然有效，只是没有依据可比
+    const inputs = new Set([...Object.keys(card?.input ?? {}), ...Object.keys(req.input)]);
+    const conds = (list?: string[]) => (list ?? []).map((t) => {
+        const c = parseCondition(t, names);
+        checkCondition(c, fields[c.field], inputs);
+        return c;
+    });
     const budget = { ...DEFAULT_BUDGET, ...card?.budget, ...req.budget };
     if (!(budget.maxCalls >= 1 && budget.maxCalls <= 5)) throw new AiTaskConfigError('budget.maxCalls 要在 1 到 5 之间');
 

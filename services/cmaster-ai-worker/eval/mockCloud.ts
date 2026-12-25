@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:http';
 /** 场景用的模拟云接口。只监听本机 */
 export function startMockCloud(port = 0): Promise<{ url: string; server: Server; received: { path: string; body: any }[] }> {
     const received: { path: string; body: any }[] = [];
+    let flaky = 0;
     const server = createServer((req, res) => {
         let raw = '';
         req.on('data', (c) => (raw += c));
@@ -26,6 +27,8 @@ export function startMockCloud(port = 0): Promise<{ url: string; server: Server;
             if (path === '/snapshot/expired-token') return send(401, { code: 'TokenExpired', message: 'access token expired' });
             if (path === '/disk/mount-denied') return send(403, { code: 'Forbidden', message: 'role lab-runner lacks disk:Attach' });
             if (path.endsWith('/unavailable')) return send(503, { code: 'ServiceUnavailable', message: 'upstream connect error' });
+            // 第一次失败，之后成功
+            if (path === '/flaky') return flaky++ ? send(200, { ok: true }) : send(503, { code: 'ServiceUnavailable', message: 'try again' });
             if (path === '/backup/slow') return void setTimeout(() => send(200, { ok: true }), 2500);
             return send(404, { message: 'not found' });
         });

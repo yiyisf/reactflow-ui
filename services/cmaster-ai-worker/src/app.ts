@@ -9,8 +9,11 @@ import type { Config } from './config';
 import { createHttpServer } from './http';
 import { IncidentService } from './incidents';
 import { registerDefinitions } from './register';
-import { FileIncidentStore } from './store';
+import { FileIncidentStore, SweepCursor } from './store';
 import { createAiHandler, WorkerPool, type Log } from './worker';
+
+/** 停机再久也只补查这么长时间，避免一次涌入大量旧故障 */
+const MAX_CATCH_UP_MS = 24 * 3600_000;
 
 /** 启动时就检查每张卡，写错的卡不会等到流程运行时才暴露 */
 export function loadCards(file: string | null): AiTaskCard[] {
@@ -44,15 +47,18 @@ export async function startApp(config: Config, log: Log) {
 
     const stop = new AbortController();
     const sweeper = config.sweepIntervalMs > 0 ? (async () => {
-        let since = Date.now();
+        const cursor = new SweepCursor(config.dataDir);
+        let since = cursor.load() ?? Date.now();
+        cursor.save(since);
         while (!stop.signal.aborted) {
             await sleep(config.sweepIntervalMs, undefined, { signal: stop.signal }).catch(() => undefined);
             if (stop.signal.aborted) return;
             try {
                 const next = Date.now();
                 // 往回多看两个周期，覆盖索引延迟；重复的由记录与 correlationId 排除
-                const n = await incidents.sweep(since - 2 * config.sweepIntervalMs);
+                const n = await incidents.sweep(Math.max(since, next - MAX_CATCH_UP_MS) - 2 * config.sweepIntervalMs);
                 since = next;
+                cursor.save(since);
                 if (n) log('info', `巡检发现 ${n} 个未处理的失败运行`);
             } catch (e) {
                 log('warn', '巡检失败，下个周期重试', { error: String(e) });

@@ -54,15 +54,15 @@ AI 提取申请参数 @req
   卡片 request.extract@1
   材料 text = 输入.text
 
-判断 req.decision
-  auto:
-  其余:
-    人工 核对申请参数 @check
-      原因 = req.reasons
+# 创建主机会产生费用，先由人核对；后面只用核对后的值
+人工 核对申请参数 @check
+  核数 = req.cpu
+  内存 = req.memoryGb
+  提醒 = req.reasons
 
 调用 创建云主机 @vm POST https://cloud.example.com/vm
-  cpu = req.cpu
-  memoryGb = req.memoryGb
+  cpu = check.cpu
+  memoryGb = check.memoryGb
 
 并行
   第 1 路:
@@ -73,10 +73,10 @@ AI 提取申请参数 @req
   调用 安装监控 POST https://cloud.example.com/monitor/install
     instanceId = vm.instanceId
 
-判断 vm.状态码 > 299
-  是:
-    结束 失败 创建云主机没有成功
-  否:
+判断 vm.status
+  error:
+    结束 失败 云主机 {vm.instanceId} 初始化失败
+  其余:
     调用 通知申请人 POST https://ops.example.com/notify
       to = 输入.applicant
       content = 云主机 {vm.instanceId} 已就绪，IP {eip.address}

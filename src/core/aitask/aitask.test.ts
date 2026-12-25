@@ -71,6 +71,14 @@ describe('runAiTask', () => {
         const out = await run({ ...base, reviewWhen: ['category = 其他'] }, [reply({ category: '其他', host: null })]).out;
         expect(out).toMatchObject({ decision: 'review', result: { category: '其他' }, reasons: ['命中人工确认条件「category = 其他」'] });
     });
+    it.each([
+        ['k = 其它', '不是「k」的可选值'], ['k 属于 网络,存诸', '「存诸」'], ['k != @_typo', '不存在的输入「_typo」'],
+        ['ok = 是', '可用：true、false'], ['n > 十', '写成数字'], ['s > 3', '不是数字字段'],
+    ])('条件写错时直接报错，不会悄悄放行：%s', (cond, message) => {
+        const req = { goal: 'g', input: { a: 'x' }, output: { k: '网络|存储|其他', ok: 'boolean', n: 'integer?', s: 'string' } };
+        expect(() => resolveTask({ ...req, reviewWhen: [cond] }, [])).toThrow(message);
+        expect(() => resolveTask({ ...req, reviewWhen: ['k 属于 网络，存储', 'k != @a', 'ok = false', 'n > 3', 's = 3', 'n 为空'] }, [])).not.toThrow();
+    });
     it('下划线开头的输入不发给模型，只用于核对；没有依据时不拦', async () => {
         const req = { ...base, reviewWhen: ['category != @_rule — 与规则不一致'] };
         const r = run({ ...req, input: { ...base.input, _rule: '存储' } }, [reply({ category: '网络', host: null })]);

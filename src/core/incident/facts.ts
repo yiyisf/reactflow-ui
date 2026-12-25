@@ -21,16 +21,22 @@ const duration = (t: ExecutionTask) => (t.startTime && t.endTime ? t.endTime - t
 /** 循环里的任务引用名带 __轮次 后缀 */
 const baseRef = (t: ExecutionTask) => (t.iteration ? t.referenceTaskName.replace(/__\d+$/, '') : t.referenceTaskName);
 
+/** 最后一次尝试仍然失败的任务。引擎会保留每次尝试，重试后成功的不算失败 */
+function finalFailures(e: Execution): ExecutionTask[] {
+    const last = new Map(e.tasks.map((t) => [t.referenceTaskName, t]));
+    return [...last.values()].filter((t) => FAILED.has(t.status));
+}
+
 /** 人工终止、且没有任何步骤失败：不是故障，不需要诊断 */
 export function isUserTermination(e: Execution): boolean {
-    return e.status === 'TERMINATED' && !e.tasks.some((t) => FAILED.has(t.status));
+    return e.status === 'TERMINATED' && !finalFailures(e).length;
 }
 
 /** 引起流程失败的任务。可选步骤失败后状态是 COMPLETED_WITH_ERRORS，不会在这里命中 */
 export function findFailedTask(e: Execution): ExecutionTask | undefined {
-    const failed = e.tasks.filter((t) => FAILED.has(t.status)).sort((a, b) => (a.endTime ?? 0) - (b.endTime ?? 0));
-    // 重试过的任务每次尝试各占一条；并行时先失败的那个让流程失败，取它的最后一次尝试
-    if (failed.length) return failed.filter((t) => t.referenceTaskName === failed[0].referenceTaskName).at(-1);
+    // 并行时先失败的那个让流程失败
+    const [first] = finalFailures(e).sort((a, b) => (a.endTime ?? 0) - (b.endTime ?? 0));
+    if (first) return first;
     return e.tasks.filter((t) => t.taskType === 'TERMINATE').at(-1) ?? e.tasks.filter((t) => t.status === 'CANCELED').at(-1);
 }
 

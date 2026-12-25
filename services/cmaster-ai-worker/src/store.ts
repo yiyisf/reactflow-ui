@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AiTaskOutput } from '../../../src/core/aitask';
 import type { IncidentCategory, IncidentFacts } from '../../../src/core/incident';
@@ -66,5 +66,28 @@ export class FileIncidentStore implements IncidentStore {
     save(i: Incident) {
         appendFileSync(this.file, `${JSON.stringify(i)}\n`);
         this.index(i);
+    }
+}
+
+/** 巡检进度：重启后从上次的位置继续，停机期间的失败不会漏掉 */
+export class SweepCursor {
+    private readonly file: string;
+    constructor(dir: string) {
+        mkdirSync(dir, { recursive: true });
+        this.file = join(dir, 'sweep.json');
+    }
+    /** 首次启动或文件损坏时返回 null */
+    load(): number | null {
+        try {
+            const { since } = JSON.parse(readFileSync(this.file, 'utf8')) as { since?: unknown };
+            return typeof since === 'number' && Number.isFinite(since) ? since : null;
+        } catch {
+            return null;
+        }
+    }
+    save(since: number) {
+        // 先写临时文件再改名，中途退出不会留下半个文件
+        writeFileSync(`${this.file}.tmp`, JSON.stringify({ since }));
+        renameSync(`${this.file}.tmp`, this.file);
     }
 }

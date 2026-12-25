@@ -47,6 +47,12 @@ describe('A24 redactForModel', () => {
         expect(JSON.stringify(t)).toBe(snap);
     });
 
+    it('以 Token、Basic 开头的报错文字保留，夹在里面的凭据仍打码', () => {
+        for (const t of ['Token expired for user ops', 'Token expired', 'Basic authentication failed on db-1', 'token invalid: retry later']) expect(redactForModel(t)).toBe(t);
+        expect(redactForModel('Bearer abcdefgh rejected by gateway')).toBe(`Bearer ${REDACTED} rejected by gateway`);
+        expect(redactForModel('Token 9f8e7d6c5b4a is expired, password=abc123')).toBe(`Token ${REDACTED} is expired, password=${REDACTED}`);
+        for (const t of ['Basic dXNlcjpwYXNz', 'Token 9f8e7d6c', 'token abcdefghijklmnopqrst', 'Digest username="a", realm="b", response="c"']) expect(redactForModel(t)).toBe(REDACTED);
+    });
     it('值像 Bearer 凭据时，字段名不敏感也打码', () => {
         expect(redactForModel({ 'X-Custom': 'Bearer abcdefgh' })).toEqual({ 'X-Custom': REDACTED });
     });

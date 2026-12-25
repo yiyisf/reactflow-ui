@@ -74,9 +74,21 @@ const lastRef = (list: TaskDef[]) => list[list.length - 1]?.taskReferenceName;
 
 const COMPARE = /^(.+?)\s*(>=|<=|!=|=|>|<)\s*(.+)$/;
 
+/** 带引号的分支名按 JSON 字符串解析；写了一半时返回 null */
+function branchKey(raw: string): string | null {
+    if (!raw.startsWith('"')) return raw;
+    try {
+        const v: unknown = JSON.parse(raw);
+        return typeof v === 'string' ? v : null;
+    } catch {
+        return null;
+    }
+}
+
 class Compiler {
     readonly issues: SketchIssue[] = [];
-    readonly lineOf: Record<string, number> = {};
+    /** 没有原型：引用名可以是 constructor 这类词 */
+    readonly lineOf: Record<string, number> = Object.create(null);
     private readonly base: ReturnType<typeof indexBase>;
     private readonly kinds = new Map<string, RefKind>();
     private readonly refs = new Map<Line, string>();
@@ -267,10 +279,11 @@ class Compiler {
             this.line = c.no;
             const m = /^(.+?)[:：]$/.exec(c.text);
             if (!m) { this.issue('error', '分支要写成「值:」，再把步骤缩进写在下面；其他情况用「其余:」'); continue; }
-            const key = /^"/.test(m[1]) ? JSON.parse(m[1]) : m[1];
+            const key = branchKey(m[1]);
+            if (key === null) { this.issue('error', `分支「${m[1]}」的引号没有写完整，写成 "值": 或直接写 值:`); continue; }
             if (cmp && subject !== RAW_CONDITION && !['是', '否'].includes(key)) this.issue('error', '比较条件的分支只能是「是:」和「否:」');
             if (key === '其余') fallback = this.list(c.children);
-            else if (key in cases) this.issue('error', `分支「${key}」重复`);
+            else if (Object.prototype.hasOwnProperty.call(cases, key)) this.issue('error', `分支「${key}」重复`);
             else cases[key] = this.list(c.children);
         }
         if (!n.children.length) this.issue('error', '判断下面至少要有一个分支', line);

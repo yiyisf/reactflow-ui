@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import type { ConductorClient, PolledTask } from '../src/conductor';
 import { createHttpServer } from '../src/http';
 import { IncidentService } from '../src/incidents';
 import { registerDefinitions } from '../src/register';
-import { FileIncidentStore } from '../src/store';
+import { FileIncidentStore, SweepCursor } from '../src/store';
 import { createAiHandler } from '../src/worker';
 
 /** 不需要 Conductor 的部分，CI 每次都跑 */
@@ -73,6 +73,28 @@ describe('合并', () => {
     });
 });
 
+describe('巡检', () => {
+    it('一条取不到不影响其余，并报错让进度停在原处', async () => {
+        const started: string[] = [];
+        const client = {
+            search: async () => ['bad', 'good'].map((workflowId) => ({ workflowId, workflowType: 'x', status: 'FAILED' })),
+            getExecution: async (id: string) => { if (id === 'bad') throw new Error('404'); return { ...samples.mapping.chain[0], workflowId: id }; },
+            correlated: async () => [], start: async (_n: string, i: { workflowId: string }) => started.push(i.workflowId),
+        } as unknown as ConductorClient;
+        const svc = new IncidentService(client, new FileIncidentStore(dir()), { mergeWindowMs: 0, routes: [], executionUrl: null });
+        await expect(svc.sweep(0)).rejects.toThrow('1 个失败运行没有处理：bad');
+        expect(started).toEqual(['good']);
+    });
+    it('进度跨重启保留，文件损坏时当作首次启动', () => {
+        const d = dir();
+        expect(new SweepCursor(d).load()).toBeNull();
+        new SweepCursor(d).save(123);
+        expect(new SweepCursor(d).load()).toBe(123);
+        writeFileSync(join(d, 'sweep.json'), '{"si');
+        expect(new SweepCursor(d).load()).toBeNull();
+    });
+});
+
 describe('注册定义', () => {
     const saved = async (current: { version?: number } | null) => {
         const names: string[] = [];
@@ -87,13 +109,18 @@ describe('注册定义', () => {
 });
 
 describe('AI 任务处理', () => {
-    const task = (retryCount: number, inputData: Record<string, unknown>) => ({ retryCount, inputData } as unknown as PolledTask);
+    const task = (retryCount: number, inputData: Record<string, unknown>, workflowTask: PolledTask['workflowTask'] = { taskDefinition: { retryCount: 2 } }) => ({ retryCount, inputData, workflowTask } as unknown as PolledTask);
     const input = { goal: 'g', input: { a: 'x' }, output: { k: '甲|乙' }, fallback: { k: '甲' } };
     const handler = (e: Error) => createAiHandler({ cards: BUILTIN_CARDS, model: async () => { throw e; } });
     it('临时故障先交给 Conductor 重试，最后一次用保底结果', async () => {
         const h = handler(new ModelCallError('503', true));
         expect((await h(task(0, input))).status).toBe('FAILED');
         expect(await h(task(2, input))).toMatchObject({ status: 'COMPLETED', outputData: { decision: 'fallback' } });
+    });
+    it.each([
+        ['任务定义改为不重试', { taskDefinition: { retryCount: 0 } }], ['步骤上改为不重试', { retryCount: 0, taskDefinition: { retryCount: 2 } }], ['没有任务定义', { retryCount: 3, taskDefinition: null }],
+    ])('%s：第一次就用保底结果', async (_n, workflowTask) => {
+        expect(await handler(new ModelCallError('503', true))(task(0, input, workflowTask))).toMatchObject({ status: 'COMPLETED', outputData: { decision: 'fallback' } });
     });
     it('鉴权失败等不可重试的错误直接终止', async () => {
         const { fallback: _f, ...noFallback } = input;

@@ -33,6 +33,16 @@ describe('从执行记录提取事实', () => {
         expect(t).toContain('少了 response.body.instanceId');
         expect(facts('mapping').doneWrites).toEqual(['create_vm']);
     });
+    it('重试后成功的步骤不当作失败步骤', () => {
+        const e = structuredClone(all.auth.chain[0]);
+        const failed = e.tasks.at(-1)!;
+        const flaky = (status: string, seq: number): ExecutionTask => ({ ...failed, taskId: `f${seq}`, referenceTaskName: 'flaky', status, seq, startTime: seq, endTime: seq + 1, reasonForIncompletion: status === 'FAILED' ? '503 Service Unavailable' : undefined });
+        e.tasks = [flaky('FAILED', -2), flaky('COMPLETED', -1), ...e.tasks];
+        const f = buildIncidentFacts({ chain: [e], redact: redactForModel });
+        expect(f.failedStep).toBe(facts('auth').failedStep);
+        expect(f.ruleDiagnosis.category).toBe('auth');
+        expect(isUserTermination({ ...e, status: 'TERMINATED', tasks: e.tasks.slice(0, 2) })).toBe(true);
+    });
     it('子流程里的故障给出完整路径，运行 ID 指向最外层', () => {
         const f = facts('subworkflow');
         expect(f.path).toEqual(['lab_parent_setup', 'lab_child_mount']);

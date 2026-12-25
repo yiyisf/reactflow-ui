@@ -4,7 +4,7 @@
  * 流程定义里手写的凭据（HTTP 请求头 Authorization、请求体里的 password、apiKey 字段等）不发给模型服务：
  * - 字段名命中敏感名单（与接口导入同一套规则 `import/sensitive`）时，值替换为 `REDACTED`；
  *   敏感字段下面的对象 / 数组，所有标量都替换；
- * - `Bearer xxx` / `Basic xxx` 这类值无论字段名是什么都替换；
+ * - `Bearer xxx` / `Basic xxx` 这类值无论字段名是什么都替换；后面还有文字时只替换凭据，保留报错内容；
  * - 字符串里的 `password=…`、`"token": "…"`、`<secret>…</secret>` 只替换值部分。
  * `${...}` 引用不是凭据，原样保留。
  *
@@ -18,7 +18,21 @@ import { isSensitiveHeader } from '../../import/sensitive';
 /** 打码后的占位文本 */
 export const REDACTED = '[已隐藏]';
 
-const AUTH_VALUE_RE = /^\s*(bearer|basic|token|digest)\s+\S{4,}/i;
+const AUTH_VALUE_RE = /^\s*(bearer|basic|token|digest)\s+(\S{4,})(\s+\S[\s\S]*)?$/i;
+/** 普通单词，例如 `Token expired`、`Basic authentication` 里的第二个词 */
+const PLAIN_WORD_RE = /^[a-z]{1,15}[.,:;!]?$|^[A-Z][a-z]{1,14}[.,:;!]?$/;
+
+/** 不是凭据时返回 null */
+function redactAuthValue(text: string): string | null {
+    const m = AUTH_VALUE_RE.exec(text);
+    if (!m) return null;
+    const [, scheme, credential, rest] = m;
+    const kind = scheme.toLowerCase();
+    // Bearer 后面一律当作凭据；Digest 的凭据由多段 key=value 组成，整体替换
+    if (kind === 'digest' && text.includes('=')) return REDACTED;
+    if (kind !== 'bearer' && PLAIN_WORD_RE.test(credential)) return null;
+    return rest ? `${scheme} ${REDACTED}${rest}` : REDACTED;
+}
 
 const isScalar = (v: unknown): v is string | number | boolean => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 const isPlaceholder = (v: unknown) => typeof v === 'string' && v.includes('${');
@@ -34,8 +48,8 @@ function redactValue(value: unknown, sensitive: boolean): unknown {
     }
     if (sensitive && isScalar(value) && value !== '' && !isPlaceholder(value)) return REDACTED;
     if (typeof value === 'string') {
-        if (AUTH_VALUE_RE.test(value) && !isPlaceholder(value)) return REDACTED;
-        if (/[=:<]/.test(value)) return maskSecretsInText(value, () => REDACTED);
+        const text = (isPlaceholder(value) ? null : redactAuthValue(value)) ?? value;
+        return /[=:<]/.test(text) ? maskSecretsInText(text, () => REDACTED) : text;
     }
     return value;
 }

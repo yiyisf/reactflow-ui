@@ -34,9 +34,9 @@ CONDUCTOR_URL=http://127.0.0.1:8080/api OWNER_EMAIL=ops@example.com npm start
 | `NOTIFY_ROUTES` | `[]` | JSON 数组，每项有 `match`（流程名，`*` 只能写在末尾；按顺序取第一条匹配）、`kind`（`dingtalk` / `wecom` / `feishu` / `json`）、`url` |
 | `EXECUTION_URL` | 无 | 通知里的运行链接，`{workflowId}` 会被替换 |
 | `MERGE_WINDOW_MINUTES` | `30` | 同类故障在窗口内只诊断、通知一次 |
-| `SWEEP_INTERVAL_SECONDS` | `60` | 巡检间隔，`0` 关闭 |
+| `SWEEP_INTERVAL_SECONDS` | `60` | 巡检间隔，`0` 关闭。重启后从上次的位置继续，最多补查 24 小时 |
 | `CONCURRENCY` | `4` | 同时处理的 AI 任务数 |
-| `DATA_DIR` | `./data` | 故障记录目录 |
+| `DATA_DIR` | `./data` | 故障记录与巡检进度的目录 |
 | `HTTP_HOST`、`HTTP_PORT` | `127.0.0.1`、`8090` | 监听其他地址时必须设置 `API_TOKEN` |
 
 ## 接入异常诊断

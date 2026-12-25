@@ -6,14 +6,20 @@ import type { ConductorClient, PolledTask, TaskResult } from './conductor';
 export type Handler = (task: PolledTask) => Promise<TaskResult>;
 export type Log = (level: 'info' | 'warn' | 'error', message: string, extra?: Record<string, unknown>) => void;
 
-/** AI 任务的重试次数，注册任务定义与判断「是否最后一次」共用 */
+/** 注册任务定义时的默认重试次数，使用方可以在引擎里改 */
 export const AI_TASK_RETRIES = 2;
+
+/** 引擎实际会重试几次：步骤上的设置优先于任务定义；任务定义不存在时引擎不重试 */
+export function maxRetries(task: PolledTask): number {
+    const def = task.workflowTask?.taskDefinition;
+    return def ? task.workflowTask?.retryCount ?? def.retryCount ?? 0 : 0;
+}
 
 export function createAiHandler(deps: { model: ModelPort | null; cards: readonly AiTaskCard[] }): Handler {
     return async (task) => {
         try {
             const out = await runAiTask(task.inputData as unknown as AiTaskRequest, {
-                ...deps, redact: redactForModel, finalAttempt: task.retryCount >= AI_TASK_RETRIES,
+                ...deps, redact: redactForModel, finalAttempt: task.retryCount >= maxRetries(task),
             });
             return {
                 status: 'COMPLETED', outputData: out as unknown as Record<string, unknown>,

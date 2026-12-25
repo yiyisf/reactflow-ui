@@ -122,15 +122,21 @@ export class IncidentService {
             if (batch.length < SWEEP_PAGE) break;
         }
         let started = 0;
-        for (const row of rows) {
-            if (row.workflowType === RCA_WORKFLOW || this.store.byWorkflow(row.workflowId)) continue;
+        const errors: string[] = [];
+        const handle = async (row: (typeof rows)[number]) => {
+            if (row.workflowType === RCA_WORKFLOW || this.store.byWorkflow(row.workflowId)) return;
             const e = await this.client.getExecution(row.workflowId);
             // 子流程的失败由最外层流程统一诊断；配置了 failureWorkflow 的由引擎触发
-            if (e.parentWorkflowId || e.workflowDefinition?.failureWorkflow === RCA_WORKFLOW) continue;
-            if ((await this.client.correlated(RCA_WORKFLOW, row.workflowId)).length) continue;
+            if (e.parentWorkflowId || e.workflowDefinition?.failureWorkflow === RCA_WORKFLOW) return;
+            if ((await this.client.correlated(RCA_WORKFLOW, row.workflowId)).length) return;
             await this.client.start(RCA_WORKFLOW, { workflowId: row.workflowId }, row.workflowId);
             started++;
+        };
+        for (const row of rows) {
+            // 一条取不到不影响其余；最后报错，让进度停在原处，下个周期再查
+            await handle(row).catch((e) => errors.push(`${row.workflowId}：${e instanceof Error ? e.message : String(e)}`));
         }
+        if (errors.length) throw new Error(`${errors.length} 个失败运行没有处理：${errors.slice(0, 3).join('；')}`);
         return started;
     }
 }

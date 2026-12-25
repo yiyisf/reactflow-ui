@@ -6,7 +6,9 @@ export interface PolledTask {
     workflowInstanceId: string;
     taskDefName: string;
     inputData: Record<string, any>;
+    /** 已经重试过几次 */
     retryCount: number;
+    workflowTask?: { retryCount?: number | null; taskDefinition?: { retryCount?: number } | null };
 }
 export interface TaskResult {
     status: 'COMPLETED' | 'FAILED' | 'FAILED_WITH_TERMINAL_ERROR';

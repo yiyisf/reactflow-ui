@@ -461,7 +461,7 @@ import { WorkflowIdeProvider, WorkflowIDE } from '@yiyi_zhang/reactflow-ui';
 
 宿主（治理服务）侧必须做到：
 
-- `caller` 只取自已认证的身份。任何入口传入的 `_cmaster` 一律丢弃后重写；团队数字人（共享客户端）调用时，`caller` 是负责人。
+- `caller` 只取自已认证的身份。任何入口传入的 `_cmaster` 一律丢弃后重写；团队数字人（共享客户端）调用时，`caller` 是负责人；业务系统用 OpenAPI 账号调用时，`caller` 是系统账号本身，`caller.type` 写 `system`，`userName` 不能为空（没有名称时写账号）。
 - `untrusted` 只放平台自报、未经核实的信息，例如群内请求人。
 
 流程作者侧：

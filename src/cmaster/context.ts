@@ -37,6 +37,7 @@ export function parseCmasterContext(raw: unknown): CmasterContext | null {
         caller: {
             userId: caller.userId,
             userName: caller.userName,
+            ...(caller.type === 'system' ? { type: 'system' as const } : {}),
             ...(optStr(caller.orgId) ? { orgId: caller.orgId as string } : {}),
             ...(optStr(caller.orgName) ? { orgName: caller.orgName as string } : {}),
         },
@@ -97,7 +98,9 @@ export function describeCaller(ctx: CmasterContext): CallerSummary {
     const shared = via.shared === true;
     const simulated = ctx.simulated === true;
     let text: string;
-    if (shared && via.clientName) {
+    if (caller.type === 'system') {
+        text = `${caller.userName}（业务系统） · 通过 ${via.channel === 'openapi' ? 'OpenAPI' : 'MCP'}`;
+    } else if (shared && via.clientName) {
         text = `${via.clientName} 代 ${caller.userName}`;
     } else if (via.channel === 'mcp') {
         text = via.clientName ? `${caller.userName} · 通过 ${via.clientName}` : `${caller.userName} · 通过智能体`;

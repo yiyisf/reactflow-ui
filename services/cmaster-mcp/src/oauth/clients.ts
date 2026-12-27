@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { errors, type ClientMetadata, type KoaContextWithOIDC } from 'oidc-provider';
-import type { ClientRegistration } from '../governance/types.js';
+import type { OAuthRegistration } from '../governance/types.js';
 import { ALL_SCOPES, SCOPE_READ, SCOPE_RUN } from '../auth/scopes.js';
+import { isSystemClientId } from '../system/account.js';
 import type { OidcStore } from './store.js';
 
 /**
@@ -15,7 +16,7 @@ import type { OidcStore } from './store.js';
 export const CMASTER_CLIENT_PROPERTIES = ['cmaster_registration', 'cmaster_shared', 'cmaster_owner', 'cmaster_platform'] as const;
 
 export interface CmasterClientMeta {
-  cmaster_registration?: ClientRegistration;
+  cmaster_registration?: OAuthRegistration;
   /** 共享客户端（团队数字人，设计 4.7） */
   cmaster_shared?: boolean;
   /** 负责人（预注册平台、团队数字人） */
@@ -36,7 +37,7 @@ export function isClientIdUrl(id: unknown): boolean {
   return typeof id === 'string' && id.startsWith('https://');
 }
 
-export function registrationOf(meta: { client_id?: unknown } & CmasterClientMeta): ClientRegistration {
+export function registrationOf(meta: { client_id?: unknown } & CmasterClientMeta): OAuthRegistration {
   if (isClientIdUrl(meta.client_id)) return 'cimd';
   return meta.cmaster_registration === 'dcr' ? 'dcr' : 'registered';
 }
@@ -164,6 +165,7 @@ export class ClientRegistrationError extends Error {}
 export async function registerClient(store: OidcStore, input: RegisterClientInput): Promise<RegisteredClient> {
   const clientId = input.clientId ?? `cm-${randomUUID()}`;
   if (isClientIdUrl(clientId)) throw new ClientRegistrationError('预注册客户端的 client_id 不能是 HTTPS 地址（那是 CIMD 客户端）');
+  if (isSystemClientId(clientId)) throw new ClientRegistrationError('client_id 不能以 system: 开头（保留给业务系统的 OpenAPI 账号）');
   if (!input.redirectUris.length) throw new ClientRegistrationError('至少登记一个回调地址');
   if (input.kind === 'public' && !input.redirectUris.every(isLoopbackRedirect)) {
     throw new ClientRegistrationError('公共客户端只允许本机回调地址');

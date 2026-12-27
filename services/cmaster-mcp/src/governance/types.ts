@@ -12,7 +12,10 @@
  */
 
 export type RiskLevel = 'L0' | 'L1' | 'L2' | 'L3';
-export type ClientRegistration = 'registered' | 'cimd' | 'dcr';
+/** 走 OAuth 授权的客户端的注册方式 */
+export type OAuthRegistration = 'registered' | 'cimd' | 'dcr';
+/** system：业务系统的 OpenAPI 账号，经网关 AK/SK 认证（设计 4.9） */
+export type ClientRegistration = OAuthRegistration | 'system';
 /** 组织标识：按认证服务返回的原样传给治理服务（字符串或数字） */
 export type OrgId = string | number;
 
@@ -20,9 +23,9 @@ export type OrgId = string | number;
 export interface CallerContext {
   /** 登录名（X-User-Info.loginName），也是访问令牌的 sub */
   userId: string;
-  /** 所属事业部（X-User-Info.buId），登录时由认证服务给出 */
+  /** 所属事业部（X-User-Info.buId），登录时由认证服务给出；系统账号为空字符串 */
   buId: OrgId;
-  /** 所属组织（X-User-Info.structId），治理服务据此判断权限 */
+  /** 所属组织（X-User-Info.structId），治理服务据此判断权限；系统账号为空字符串，治理服务按账号判断 */
   structId: OrgId;
   clientId: string;
   clientName?: string;
@@ -37,11 +40,14 @@ export interface CallerContext {
   traceparent?: string;
 }
 
-/** 平台自报、未经核实的信息（只在共享客户端时传），只写入 _cmaster.untrusted 与审计 */
+/** 平台自报、未经核实的信息（只在共享客户端与系统账号时传），只写入 _cmaster.untrusted 与审计 */
 export interface UntrustedInfo {
   requester?: string;
   conversationId?: string;
 }
+
+/** 能否携带平台自报的请求人：拿不到或不核实真实用户的两类调用方 */
+export const mayReportRequester = (ctx: Pick<CallerContext, 'shared' | 'registration'>) => ctx.shared || ctx.registration === 'system';
 
 export interface CapabilitySideEffects {
   kind: 'read' | 'write' | 'delete';
@@ -170,7 +176,7 @@ export interface GovernanceClient {
   searchCapabilities(ctx: CallerContext, req: SearchCapabilitiesRequest, signal?: AbortSignal): Promise<SearchCapabilitiesResponse>;
   /** 能力没有开放给调用人或不存在时 not_found */
   getCapability(ctx: CallerContext, capabilityId: string, signal?: AbortSignal): Promise<CapabilityDetail>;
-  /** POST /api/workflow：返回 Conductor 的 workflowId。planId 写入 _cmaster 与审计；untrusted 只在共享客户端时传 */
+  /** POST /api/workflow：返回 Conductor 的 workflowId。planId 写入 _cmaster 与审计；untrusted 只在共享客户端与系统账号时传 */
   startWorkflow(ctx: CallerContext, req: StartWorkflowRequest, extra: StartExtra, signal?: AbortSignal): Promise<string>;
   /** GET /api/workflow/{workflowId}?includeTasks=false */
   getWorkflow(ctx: CallerContext, workflowId: string, signal?: AbortSignal): Promise<ConductorWorkflow>;

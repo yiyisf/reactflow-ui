@@ -39,6 +39,7 @@ describe('openListModel', () => {
                 exposedViaMcp: [true, false],
                 allowSharedClients: [false, true],
                 clientTypes: [['registered'], ['registered', 'dcr']],
+                allowedSystemAccounts: [undefined, ['svc-ops', 'svc-report']],
                 quota: [{ perMinute: 60 }, { perMinute: 10 }],
                 riskOverride: [undefined, 'L2'],
             },
@@ -46,6 +47,7 @@ describe('openListModel', () => {
             '经 MCP 开放：开放 → 不开放',
             '团队数字人：不允许 → 允许',
             '客户端类型：预注册 → 预注册、DCR',
+            '系统账号：未设置 → svc-ops、svc-report',
             '每分钟配额：60 次 → 10 次',
             '风险级别：未设置 → L2',
         ]);

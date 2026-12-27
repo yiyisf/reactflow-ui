@@ -69,6 +69,11 @@ OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智�
 | `KILL_SWITCH_INTERVAL_MS` / `KILL_SWITCH_STALE_MS` | `5000` / `30000` | 急停拉取间隔；超过多久没刷新成功就按「状态未知」拒绝写操作 |
 | `AUDIT_DATABASE_URL` | 必填 | 审计库连接串（写入账号只有 INSERT 与读链头所需的 SELECT） |
 | `RATE_USER_READ_PER_MIN` / `RATE_USER_WRITE_PER_MIN` / `RATE_CLIENT_PER_MIN` | `60` / `10` / `600` | 调用频率上限（按实例统计） |
+| `SYSTEM_MCP_ENABLED` | `0` | 业务系统入口（设计 4.9）。开启后单独监听一个端口，**只能放行网关** |
+| `SYSTEM_MCP_HOST` / `SYSTEM_MCP_PORT` | `0.0.0.0` / `8082` | 业务系统入口的监听地址 |
+| `SYSTEM_MCP_ALLOWED_HOSTS` | 同 `CMASTER_MCP_ALLOWED_HOSTS` | 网关转发到这个端口时的 `Host` 白名单，逗号分隔 |
+| `SYSTEM_GATEWAY_TYPE` | `openAPI` | 网关对 AK/SK 请求写入的 `gatewayType`；为空放行，其他取值拒绝 |
+| `RATE_SYSTEM_READ_PER_MIN` / `RATE_SYSTEM_WRITE_PER_MIN` | `600` / `60` | 每个系统账号的调用频率上限（按实例统计），不再计入上面的用户与客户端上限 |
 | `REVOCATION_READ_CACHE_MS` | `60000` | 只读调用的吊销状态缓存 |
 | `CMASTER_MCP_INTERNAL_HOST` / `CMASTER_MCP_INTERNAL_PORT` | `0.0.0.0` / `8081` | 内部接口单独监听；只在内网可达，网关不转发，网络策略只放行治理服务与清理机制 |
 | `CMASTER_ADMIN_ROLE` | `cmaster_admin` | 治理服务返回的管理员角色名 |
@@ -81,6 +86,35 @@ OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智�
 | `LOG_LEVEL` | `info` | 结构化日志级别；日志不含令牌与凭据 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` 等 `OTEL_*` | 空（不启用） | OpenTelemetry；启动命令须带 `--import ./dist/otel.js`（镜像已带），见 `docs/deploy.md`「可观测」 |
 
+## 业务系统接入（端口 8082）
+
+业务系统用现有 OpenAPI 账号调用，由系统统一对它的用户服务（设计 4.9）。网关做 AK/SK 认证，不需要 OAuth 授权，也不需要登记客户端；账号要有对应流程的现有权限，并由管理员在开放清单里放开。
+
+```ts
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+
+const transport = new StreamableHTTPClientTransport(new URL('https://<网关地址>/<业务系统 MCP 路由>'), {
+  // signWithAkSk：系统调用 OpenAPI 时已有的签名方法（按网关现有要求），返回带认证头的请求参数
+  fetch: async (url, init) => fetch(url, await signWithAkSk(url, init)),
+});
+const client = new Client({ name: 'ops-portal', version: '1.0.0' });
+await client.connect(transport);
+
+await client.callTool({
+  name: 'apply_plan',
+  arguments: { planId, planDigest, idempotencyKey: `order-${orderId}` },
+  // 系统自己的用户：只用于追溯，不参与权限判断
+  _meta: { 'cmaster/requester': currentUser, 'cmaster/conversationId': sessionId },
+});
+```
+
+- 同一账号的全部运行在 CMASTER 看来都属于这个系统。哪个用户能看哪次运行，由系统自己控制。
+- 执行前向用户展示计划并取得确认；同一次操作重试时用同一个 `idempotencyKey`。
+- 返回 401 / 403 时是普通 JSON-RPC 错误，不会引导客户端走 OAuth。
+
+本地调试：开发模式加 `SYSTEM_MCP_ENABLED=1`，直接带 `X-User-Info: {"loginName":"svc-demo"}` 访问 `http://localhost:8082/mcp`。模拟治理服务默认没有开放给任何系统，要在 `src/governance/mock.ts` 的能力上加 `systemAccounts`。
+
 ## 内部接口（端口 8081）
 
 只在内网可达，网关不转发；对外端口上没有 `/internal/*`。初版沿用内网互信：用户身份在请求头（与调用治理服务的身份头相同，默认 `X-User-Info`，取其中的 `loginName`），第二阶段改为服务请求签名（设计 3.4.5）。返回的字段与 SDK 的 `AgentGrantProvider` 契约一致，宿主经治理服务转发即可。
@@ -91,7 +125,7 @@ OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智�
 | `GET /internal/grants/mine` | 用户 | `AgentGrant[]` |
 | `POST /internal/grants/:grantId/revoke` | 用户 | 只能撤销自己的 |
 | `GET /internal/grants/:grantId/activity?cursor=` | 用户（本人）、管理员 | `{ items: AgentActivity[], nextCursor? }` |
-| `GET /internal/admin/clients` | 管理员 | `AgentClient[]`，含 CIMD 客户端（有授权或被停用过的） |
+| `GET /internal/admin/clients` | 管理员 | `AgentClient[]`，含 CIMD 客户端（有授权或被停用过的）与调用过的业务系统（`registration: system`） |
 | `POST /internal/admin/clients/:clientId/disable` `{ reason }` | 管理员；治理服务（客户端粒度急停） | 停用并吊销其名下全部授权，返回 `{ revokedGrants }` |
 | `POST /internal/admin/clients/:clientId/enable` `{ reason }` | 管理员 | 重新启用；已吊销的授权不恢复 |
 | `GET /internal/admin/grants?clientId=&userId=&cursor=` | 管理员 | `{ items: AdminAgentGrant[], nextCursor? }`，每页 50 条 |

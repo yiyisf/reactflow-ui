@@ -54,6 +54,7 @@ const FIELD_LABEL: Record<keyof OpenListPatch, string> = {
     exposedViaMcp: '经 MCP 开放',
     allowSharedClients: '团队数字人',
     clientTypes: '客户端类型',
+    allowedSystemAccounts: '系统账号',
     quota: '每分钟配额',
     riskOverride: '风险级别',
 };
@@ -66,6 +67,7 @@ function show(field: keyof OpenListPatch, v: unknown): string {
         const arr = Array.isArray(v) ? (v as ClientRegistration[]) : [];
         return arr.length ? CLIENT_TYPES.filter((t) => arr.includes(t.value)).map((t) => t.label).join('、') : '无';
     }
+    if (field === 'allowedSystemAccounts') return Array.isArray(v) && v.length ? v.join('、') : '无';
     if (field === 'quota') return `${(v as { perMinute?: number }).perMinute ?? '?'} 次`;
     return String(v);
 }

@@ -5,13 +5,14 @@ import type { RevocationChecker } from '../auth/revocation.js';
 import type { Logger } from '../log.js';
 import { type CmasterClientMeta, isClientIdUrl, registrationOf } from '../oauth/clients.js';
 import type { ListedRecord, OidcStore } from '../oauth/store.js';
+import { SYSTEM_ACCOUNT_MODEL, accountOfClientId, isSystemClientId, systemClientId } from '../system/account.js';
 import { grantsRevoked } from '../telemetry.js';
 
 /**
  * 授权管理（设计 4.5、7.4、12.3）。返回的字段与 SDK 的 AgentGrantProvider 契约一致（src/exposure/types.ts），
  * 宿主经治理服务转发即可直接使用。
  */
-export type Registration = 'registered' | 'cimd' | 'dcr';
+export type Registration = 'registered' | 'cimd' | 'dcr' | 'system';
 
 export interface AgentClientRef {
   id: string;
@@ -115,8 +116,9 @@ export class GrantService {
   // ------------------------------------------------------------------ 管理员
 
   async listClients(): Promise<AgentClient[]> {
-    const [stored, counts, disabled] = await Promise.all([
+    const [stored, systems, counts, disabled] = await Promise.all([
       this.o.store.listModel('Client'),
+      this.o.store.listModel(SYSTEM_ACCOUNT_MODEL),
       this.o.store.countGrantsByClient(),
       this.o.store.listDisabledClients(),
     ]);
@@ -133,6 +135,20 @@ export class GrantService {
         status: disabled.has(id) ? 'disabled' : 'active',
         grantCount: counts.get(id) ?? 0,
         createdAt: iso(Number(p.client_id_issued_at ?? c.createdAt)),
+      });
+    }
+    // 业务系统：调用过一次就会出现；没有授权记录，停用用同一个接口
+    const systemAt = new Map(systems.map((s) => [systemClientId(String(s.payload.account)), s.createdAt]));
+    for (const id of disabled.keys()) if (isSystemClientId(id) && !systemAt.has(id)) systemAt.set(id, disabled.get(id)!.at);
+    for (const [id, at] of systemAt) {
+      byId.set(id, {
+        id,
+        name: accountOfClientId(id),
+        registration: 'system',
+        shared: false,
+        status: disabled.has(id) ? 'disabled' : 'active',
+        grantCount: 0,
+        createdAt: iso(at),
       });
     }
     // CIMD 客户端不入库：有授权或被停用过的也列出来

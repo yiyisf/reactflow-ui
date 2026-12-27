@@ -212,7 +212,8 @@ describe('配置', () => {
       resourceUrl: 'https://cmaster-mcp.example.internal/mcp',
       issuer: 'https://cmaster-mcp.example.internal/oauth',
       allowedHosts: ['cmaster-mcp.example.internal'],
-      rateLimit: { userReadPerMinute: 60, userWritePerMinute: 10, clientPerMinute: 600 },
+      rateLimit: { userReadPerMinute: 60, userWritePerMinute: 10, clientPerMinute: 600, systemReadPerMinute: 600, systemWritePerMinute: 60 },
+      system: { enabled: false, port: 8082, gatewayType: 'openAPI', allowedHosts: ['cmaster-mcp.example.internal'] },
       governance: { userHeader: 'X-User-Info', gatewayType: 'mcp' },
     });
   });
@@ -229,6 +230,7 @@ describe('配置', () => {
     expect(() => loadConfig({ ...base, DCR_ALLOWED_SCOPES: 'openid' })).toThrow(/DCR_ALLOWED_SCOPES/);
     expect(() => loadConfig({ ...base, AUDIT_READ_DATABASE_URL: undefined })).toThrow(/AUDIT_READ_DATABASE_URL/);
     expect(() => loadConfig({ ...base, CMASTER_MCP_INTERNAL_PORT: '8080' })).toThrow(/INTERNAL_PORT/);
+    expect(() => loadConfig({ ...base, SYSTEM_MCP_ENABLED: '1', SYSTEM_MCP_PORT: '8081' })).toThrow(/SYSTEM_MCP_PORT/);
   });
 
   it('开发模式可以全用模拟实现', () => {

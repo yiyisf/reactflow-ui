@@ -391,6 +391,7 @@
           <tr><td>系统 API 账号</td><td>一个系统</td><td>AK / SK</td><td>现有网关</td><td>系统集成调用 OpenAPI</td></tr>
           <tr><td>MCP 用户委托（新增）</td><td>某人授权的某个智能体</td><td>MCP 访问令牌 + 刷新令牌</td><td>CMASTER MCP 服务</td><td>智能体调用 MCP</td></tr>
           <tr><td>团队数字人（负责人委托）</td><td>多人共用的数字人、定时任务，以负责人的名义</td><td>负责人一次性授权后的 MCP 令牌</td><td>CMASTER MCP 服务</td><td>拿不到真实用户的平台</td></tr>
+          <tr><td>业务系统（2026-12-27 新增）</td><td>一个系统，由它统一对用户服务</td><td>AK / SK（现有 OpenAPI 账号）</td><td>现有网关</td><td>系统后端经单独入口调用 MCP；调用人是系统账号本身</td></tr>
         </tbody>
       </table></div>
       <div class="cm-callout cm-callout--tip"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-check"/></svg><div><b>为什么个人的 MCP 访问要单独认证</b>智能体不是浏览器，拿不到页面会话；把会话交给智能体等于交出完整的登录身份。AK/SK 代表系统，不代表个人。MCP 规范要求绑定受众的 OAuth 令牌。</div></div>
@@ -399,6 +400,7 @@
         <thead><tr><th>网关路由</th><th>网关认证</th><th>配置要求</th></tr></thead>
         <tbody>
           <tr><td><span class="cm-code">/mcp</span></td><td>放行，不做 AK/SK</td><td>透传 <span class="cm-code">Authorization</span> 与 <span class="cm-code">Mcp-*</span> 请求头；原样返回 <span class="cm-code">WWW-Authenticate</span>；不缓冲流式响应；超时不短于 120 秒</td></tr>
+          <tr><td>业务系统入口</td><td>AK/SK 认证</td><td>写入 <span class="cm-code">X-User-Info</span>，转到 MCP 服务的 8082 端口；这个端口只放行网关</td></tr>
           <tr><td><span class="cm-code">/oauth/*</span>、<span class="cm-code">/.well-known/oauth-*</span></td><td>放行</td><td>透传表单请求体，不改写跳转地址</td></tr>
           <tr><td><span class="cm-code">/consent/*</span>、<span class="cm-code">/mcp-handoff</span></td><td>按现有页面路由</td><td>与现有登录页一致</td></tr>
           <tr><td>各服务 <span class="cm-code">/internal/*</span></td><td>不对外</td><td>—</td></tr>
@@ -485,7 +487,7 @@
         <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-workflow"/></svg>治理服务</h4><ul><li>内部接口 <span class="cm-code">/internal/mcp/*</span> 与管理员角色查询</li><li>MCP 渠道的 Conductor 原生运行接口（<span class="cm-code">X-User-Info</span>，<span class="cm-code">gatewayType: mcp</span>）</li><li>开放清单配置与判断、能力目录</li><li>启动运行时写入调用人 <span class="cm-code">_cmaster</span>（IDE、OpenAPI 同样写入）</li><li>审计写入</li></ul></div>
         <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-user"/></svg>认证服务 · 与服务端 M1 同期完成</h4><ul><li>交接入口、一次性交接码签发与兑换接口、回调白名单：6–9 人天；兑换结果新增 <span class="cm-code">buId</span>、<span class="cm-code">structId</span>（增量待评估）</li><li>清理机制登记 MCP 服务为清理对象：0.5 人天</li><li>可选：强制重新登录、登录页提示、日志关联：3–5 人天</li></ul></div>
         <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-workflow"/></svg>首批流程（平台提供）</h4><ul><li>权限检查只读 <span class="cm-code">_cmaster.caller</span>，并传给子流程</li><li>环境开关与变更前置审批</li><li>核实现有流程读取操作人的字段名</li></ul></div>
-        <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-network"/></svg>网关 · 只改配置</h4><ul><li>MCP 路由放行 AK/SK，透传 <span class="cm-code">Authorization</span></li><li>原样返回 <span class="cm-code">WWW-Authenticate</span>，支持流式与长超时</li><li><span class="cm-code">/internal/*</span> 不对外</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-network"/></svg>网关 · 只改配置</h4><ul><li>MCP 路由放行 AK/SK，透传 <span class="cm-code">Authorization</span></li><li>业务系统入口做 AK/SK 认证，转到单独端口</li><li>原样返回 <span class="cm-code">WWW-Authenticate</span>，支持流式与长超时</li><li><span class="cm-code">/internal/*</span> 不对外</li></ul></div>
         <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-database"/></svg>DBA · 现有 PG 实例</h4><ul><li>在 <span class="cm-code">public</span> 中建 <span class="cm-code">t_orch_mcp_*</span> 表与独立账号（逐表授权）</li><li>评估审计写入量对现有实例的影响</li></ul></div>
         <div class="card"><h4><svg class="ic ic-muted" aria-hidden="true"><use href="#i-git-pull-request"/></svg>SDK（本仓库）</h4><ul><li>能力登记、开放清单管理页、授权管理</li><li>运行视图显示调用链与流程权限检查的失败原因</li><li>契约与演示站模拟实现；可以独立发版</li></ul></div>
       </div>

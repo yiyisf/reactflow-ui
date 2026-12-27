@@ -8,10 +8,13 @@ export interface RateLimitOptions {
   userReadPerMinute: number;
   userWritePerMinute: number;
   clientPerMinute: number;
+  /** 系统账号（一个账号服务很多用户），替代上面三项；不填时与个人用户相同 */
+  systemReadPerMinute?: number;
+  systemWritePerMinute?: number;
   now?: () => number;
 }
 
-export type RateLimitVerdict = { allowed: true } | { allowed: false; scope: 'user' | 'client'; retryAfterSeconds: number };
+export type RateLimitVerdict = { allowed: true } | { allowed: false; scope: 'user' | 'client' | 'system'; retryAfterSeconds: number };
 
 const WINDOW_MS = 60_000;
 
@@ -32,9 +35,17 @@ export class RateLimiter {
   }
 
   /** 记一次调用；超限时不计数并返回拒绝 */
-  hit(userId: string, clientId: string, write: boolean): RateLimitVerdict {
+  hit(userId: string, clientId: string, write: boolean, system = false): RateLimitVerdict {
     const now = this.tick();
     const retryAfterSeconds = Math.max(1, Math.ceil((this.windowStart + WINDOW_MS - now) / 1000));
+    if (system) {
+      const key = `s:${write ? 'w' : 'r'}:${userId}`;
+      const limit = write ? (this.options.systemWritePerMinute ?? this.options.userWritePerMinute) : (this.options.systemReadPerMinute ?? this.options.userReadPerMinute);
+      const count = this.counts.get(key) ?? 0;
+      if (count >= limit) return { allowed: false, scope: 'system', retryAfterSeconds };
+      this.counts.set(key, count + 1);
+      return { allowed: true };
+    }
     const userKey = `u:${write ? 'w' : 'r'}:${userId}`;
     const clientKey = `c:${clientId}`;
     const userLimit = write ? this.options.userWritePerMinute : this.options.userReadPerMinute;

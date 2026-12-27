@@ -98,6 +98,17 @@ describe('describeCaller', () => {
         expect(describeCaller(ctx({ via: { channel: 'mcp' } })).text).toBe('张三 · 通过智能体');
     });
 
+    it('业务系统标明身份，解析时保留 caller.type', () => {
+        const parsed = parseCmasterContext({
+            v: 1,
+            caller: { type: 'system', userId: 'svc-ops', userName: '运维门户', buId: '', structId: '' },
+            via: { channel: 'mcp', clientId: 'system:svc-ops', clientName: 'svc-ops' },
+            untrusted: { requester: '李四', conversationId: null },
+        })!;
+        expect(parsed.caller).toEqual({ type: 'system', userId: 'svc-ops', userName: '运维门户' });
+        expect(describeCaller(parsed)).toMatchObject({ text: '运维门户（业务系统） · 通过 MCP', untrustedRequester: '李四' });
+    });
+
     it('沙箱模拟', () => {
         const s = describeCaller(ctx({ via: { channel: 'ide' }, simulated: true }));
         expect(s.text).toBe('张三 · 模拟操作用户');

@@ -10,6 +10,7 @@ export const REGISTRATION_LABEL: Record<ClientRegistration, string> = {
     registered: '预注册',
     cimd: 'CIMD',
     dcr: 'DCR',
+    system: '业务系统',
 };
 
 /** DCR 客户端的名称由客户端自报，未经核实 */

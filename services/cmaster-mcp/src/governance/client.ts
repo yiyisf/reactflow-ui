@@ -114,7 +114,7 @@ export class HttpGovernanceClient implements GovernanceClient {
     h['x-cmaster-client-shared'] = ctx.shared ? 'true' : 'false';
     h['x-cmaster-grant-id'] = ctx.grantId;
     h['x-cmaster-scope'] = ctx.scopes.join(' ');
-    h['x-cmaster-token-jti'] = ctx.tokenJti;
+    if (ctx.tokenJti) h['x-cmaster-token-jti'] = ctx.tokenJti;
     h['x-request-id'] = ctx.requestId;
     // 有 OpenTelemetry 时写入当前链路；没有时透传入站的 traceparent
     injectTraceHeaders(h);

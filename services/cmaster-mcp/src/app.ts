@@ -20,6 +20,7 @@ import type { RateLimiter } from './policy/rateLimit.js';
 import type { AuditWriter } from './audit/writer.js';
 import type { Logger } from './log.js';
 import { createMcpServerFactory } from './mcp/server.js';
+import type { ToolDeps } from './mcp/tools.js';
 
 export interface AppDeps {
   version: string;
@@ -52,15 +53,7 @@ export function createApp(deps: AppDeps): Express {
 
   if (deps.allowedHosts.length) app.use(hostHeaderValidation(deps.allowedHosts));
 
-  // 请求 ID 一律由本服务生成（不采信外部传入的值）；traceparent 只接受合法格式
-  app.use((req, res, next) => {
-    const requestId = randomUUID();
-    req.headers['x-request-id'] = requestId;
-    res.setHeader('X-Request-Id', requestId);
-    const tp = req.headers.traceparent;
-    if (typeof tp !== 'string' || !TRACEPARENT.test(tp)) delete req.headers.traceparent;
-    next();
-  });
+  app.use(assignRequestId);
 
   app.get('/healthz', (_req, res) => {
     res.json({ status: 'ok', killSwitchFresh: deps.killSwitches.fresh, auditPending: deps.audit.pending });
@@ -81,9 +74,7 @@ export function createApp(deps: AppDeps): Express {
 
   deps.mount?.(app);
 
-  const factory = createMcpServerFactory({ ...deps });
-  const legacy = legacyStatelessFallback(factory, (err) => deps.logger.warn('mcp_request_error', { error: String(err) }));
-  const node = toNodeHandler({ fetch: legacy }, { onerror: (err) => deps.logger.error('mcp_adapter_error', { error: String(err) }) });
+  const node = createMcpNodeHandler(deps);
 
   app.all(
     resource.pathname,
@@ -94,17 +85,37 @@ export function createApp(deps: AppDeps): Express {
     (req: Request, res: Response) => void node(req, res, req.body),
   );
 
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    const status = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 500;
-    if (status >= 500) deps.logger.error('http_error', { error: String(err) });
-    res.status(status).json({ error: status === 413 ? 'request_too_large' : status < 500 ? 'invalid_request' : 'server_error' });
-  });
+  app.use(httpErrorHandler(deps.logger));
 
   return app;
 }
 
+/** 请求 ID 一律由本服务生成（不采信外部传入的值）；traceparent 只接受合法格式 */
+export function assignRequestId(req: Request, res: Response, next: NextFunction) {
+  const requestId = randomUUID();
+  req.headers['x-request-id'] = requestId;
+  res.setHeader('X-Request-Id', requestId);
+  const tp = req.headers.traceparent;
+  if (typeof tp !== 'string' || !TRACEPARENT.test(tp)) delete req.headers.traceparent;
+  next();
+}
+
+/** 2025-11-25 无状态 MCP 处理函数；调用上下文取自 req.auth，由各入口的认证中间件写入 */
+export function createMcpNodeHandler(deps: ToolDeps & { version: string }) {
+  const legacy = legacyStatelessFallback(createMcpServerFactory(deps), (err) => deps.logger.warn('mcp_request_error', { error: String(err) }));
+  return toNodeHandler({ fetch: legacy }, { onerror: (err) => deps.logger.error('mcp_adapter_error', { error: String(err) }) });
+}
+
+export function httpErrorHandler(logger: Logger) {
+  return (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const status = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 500;
+    if (status >= 500) logger.error('http_error', { error: String(err) });
+    res.status(status).json({ error: status === 413 ? 'request_too_large' : status < 500 ? 'invalid_request' : 'server_error' });
+  };
+}
+
 /** 写操作判断：tools/call 的工具在写工具清单里 */
-function isWriteRequest(body: unknown): boolean {
+export function isWriteRequest(body: unknown): boolean {
   const msgs = Array.isArray(body) ? body : [body];
   return msgs.some((m) => {
     const msg = m as { method?: unknown; params?: { name?: unknown } } | null;
@@ -112,7 +123,7 @@ function isWriteRequest(body: unknown): boolean {
   });
 }
 
-function rpcId(body: unknown): string | number | null {
+export function rpcId(body: unknown): string | number | null {
   const id = (body as { id?: unknown } | null)?.id;
   return typeof id === 'string' || typeof id === 'number' ? id : null;
 }

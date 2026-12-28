@@ -19,8 +19,8 @@ COPY --from=build /app/dist ./dist
 COPY public ./public
 COPY migrations ./migrations
 USER node
-# 8080 对外（经网关）；8081 内部接口（只在内网，网关不转发）
-EXPOSE 8080 8081
+# 8080 对外（经网关）；8081 内部接口（只在内网，网关不转发）；8082 系统账号入口（SYSTEM_MCP_ENABLED=1 时监听，只放行网关）
+EXPOSE 8080 8081 8082
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.CMASTER_MCP_INTERNAL_PORT||8081)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 # otel.js 在没有配置 OTEL_EXPORTER_OTLP_ENDPOINT 时什么也不做

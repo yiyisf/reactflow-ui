@@ -16,6 +16,8 @@ export type CmasterChannel = 'mcp' | 'ide' | 'openapi';
 
 /** 操作用户：已认证的身份。团队数字人（共享客户端）调用时是负责人 */
 export interface CmasterCaller {
+    /** 缺省为 user；system 是业务系统的 OpenAPI 账号（设计 4.9），没有组织信息 */
+    type?: 'user' | 'system';
     userId: string;
     userName: string;
     orgId?: string;

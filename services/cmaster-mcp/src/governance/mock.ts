@@ -13,6 +13,7 @@ import {
   GovernanceError,
   GovernanceUnavailableError,
   TERMINAL_STATUSES,
+  mayReportRequester,
 } from './types.js';
 
 /**
@@ -26,6 +27,8 @@ import {
 export interface MockCapability extends CapabilityDetail {
   allowShared: boolean;
   clientTypes: Array<'registered' | 'cimd' | 'dcr'>;
+  /** 开放给哪些系统账号；默认不开放给任何系统（设计 4.9） */
+  systemAccounts?: string[];
   /** 开放给哪些用户；不填表示所有用户（模拟「按组织开放」） */
   users?: string[];
   exposed: boolean;
@@ -208,7 +211,7 @@ export class MockGovernanceClient implements GovernanceClient {
         nextStep: '用 search_capabilities 查看你可以使用的能力。',
       });
     }
-    const { allowShared: _s, clientTypes: _t, users: _u, exposed: _e, ...detail } = cap;
+    const { allowShared: _s, clientTypes: _t, users: _u, systemAccounts: _a, exposed: _e, ...detail } = cap;
     return structuredClone(detail);
   }
 
@@ -228,7 +231,7 @@ export class MockGovernanceClient implements GovernanceClient {
     }
     const workflowId = randomUUID();
     const startTime = this.now();
-    const u = ctx.shared ? cleanUntrusted(untrusted) : undefined;
+    const u = mayReportRequester(ctx) ? cleanUntrusted(untrusted) : undefined;
     this.workflows.set(workflowId, {
       workflowId,
       workflowName: req.name,
@@ -241,7 +244,7 @@ export class MockGovernanceClient implements GovernanceClient {
         ...structuredClone(req.input),
         _cmaster: {
           v: 1,
-          caller: { userId: ctx.userId, buId: ctx.buId, structId: ctx.structId },
+          caller: { type: callerType(ctx), userId: ctx.userId, buId: ctx.buId, structId: ctx.structId },
           via: { channel: 'mcp', clientId: ctx.clientId, clientName: ctx.clientName, grantId: ctx.grantId, shared: ctx.shared },
           untrusted: { requester: u?.requester ?? null, conversationId: u?.conversationId ?? null },
           requestId: ctx.requestId,
@@ -266,7 +269,7 @@ export class MockGovernanceClient implements GovernanceClient {
   async findByCorrelationId(ctx: CallerContext, workflowName: string, correlationId: string): Promise<ConductorWorkflow[]> {
     this.enter('findByCorrelationId', ctx);
     return [...this.workflows.values()]
-      .filter((w) => w.workflowName === workflowName && w.correlationId === correlationId && callerOf(w) === ctx.userId)
+      .filter((w) => w.workflowName === workflowName && w.correlationId === correlationId && isCaller(w, ctx))
       .map(({ input: _i, ...view }) => structuredClone(view));
   }
 
@@ -295,12 +298,14 @@ export class MockGovernanceClient implements GovernanceClient {
   private ownWorkflow(ctx: CallerContext, workflowId: string): MockWorkflow {
     const wf = this.workflows.get(workflowId);
     // 只有发起人能查看与终止（按 _cmaster.caller 判断）
-    if (!wf || callerOf(wf) !== ctx.userId) throw new GovernanceError({ code: 'not_found', message: `运行 ${workflowId} 不存在。` });
+    if (!wf || !isCaller(wf, ctx)) throw new GovernanceError({ code: 'not_found', message: `运行 ${workflowId} 不存在。` });
     return wf;
   }
 
   private isOpenTo(cap: MockCapability, ctx: CallerContext): boolean {
     if (!cap.exposed) return false;
+    // 系统账号没有组织信息，只看这项能力是否点名开放给它
+    if (ctx.registration === 'system') return cap.systemAccounts?.includes(ctx.userId) ?? false;
     if (cap.users && !cap.users.includes(ctx.userId)) return false;
     if (ctx.shared && !cap.allowShared) return false;
     if (!cap.clientTypes.includes(ctx.registration)) return false;
@@ -308,8 +313,12 @@ export class MockGovernanceClient implements GovernanceClient {
   }
 }
 
-function callerOf(wf: MockWorkflow): string | undefined {
-  return (wf.input._cmaster as { caller?: { userId?: string } } | undefined)?.caller?.userId;
+const callerType = (ctx: CallerContext) => (ctx.registration === 'system' ? 'system' : 'user');
+
+/** 发起人判断：类型与账号都一致（系统账号可能与某个人的登录名相同） */
+function isCaller(wf: MockWorkflow, ctx: CallerContext): boolean {
+  const caller = (wf.input._cmaster as { caller?: { type?: string; userId?: string } } | undefined)?.caller;
+  return caller?.userId === ctx.userId && caller.type === callerType(ctx);
 }
 
 function cleanUntrusted(u?: UntrustedInfo): UntrustedInfo | undefined {

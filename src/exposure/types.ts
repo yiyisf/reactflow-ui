@@ -9,8 +9,11 @@
 
 export type RiskLevel = 'L0' | 'L1' | 'L2' | 'L3';
 
-/** 客户端注册方式：预注册、客户端元数据文档、动态注册（名称由客户端自报，未经核实） */
-export type ClientRegistration = 'registered' | 'cimd' | 'dcr';
+/**
+ * 客户端注册方式：预注册、客户端元数据文档、动态注册（名称由客户端自报，未经核实）。
+ * system 是业务系统的 OpenAPI 账号（经网关 AK/SK 认证，设计 4.9），没有授权记录；不用于 OpenListEntry.clientTypes。
+ */
+export type ClientRegistration = 'registered' | 'cimd' | 'dcr' | 'system';
 
 export type CapabilityReviewStatus = 'pending' | 'approved' | 'rejected';
 
@@ -80,6 +83,8 @@ export interface OpenListEntry {
     /** 团队数字人（共享客户端）能否调用，默认 false */
     allowSharedClients: boolean;
     clientTypes: ClientRegistration[];
+    /** 开放给哪些系统账号（OpenAPI 账号的 loginName）；不返回或为空表示不开放给任何系统（设计 4.9） */
+    allowedSystemAccounts?: string[];
     quota: { perMinute: number };
     updatedAt: string;
     updatedBy: string;
@@ -87,7 +92,7 @@ export interface OpenListEntry {
     sideEffects?: CapabilitySideEffects;
 }
 
-export type OpenListPatch = Partial<Pick<OpenListEntry, 'riskOverride' | 'exposedViaMcp' | 'allowSharedClients' | 'clientTypes' | 'quota'>>;
+export type OpenListPatch = Partial<Pick<OpenListEntry, 'riskOverride' | 'exposedViaMcp' | 'allowSharedClients' | 'clientTypes' | 'allowedSystemAccounts' | 'quota'>>;
 
 export interface OpenListChange {
     at: string;

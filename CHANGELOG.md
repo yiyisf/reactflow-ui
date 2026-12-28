@@ -4,6 +4,15 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Added · 业务系统用 OpenAPI 账号调用 MCP（设计 4.9）
+- 契约：`ClientRegistration` 新增 `system`；`OpenListEntry`、`OpenListPatch` 新增可选字段 `allowedSystemAccounts`；`_cmaster.caller` 新增可选字段 `type`。旧数据不受影响；宿主代码对 `ClientRegistration` 做穷举判断时要补上 `system`。
+- 界面：授权管理里业务系统的注册方式显示「业务系统」；运行视图显示「<系统名>（业务系统） · 通过 MCP」；开放清单的修改记录能显示系统账号的变化。
+- CMASTER MCP 服务（不在 npm 包内）：新增业务系统入口，默认关闭。
+
+---
+
 ## [1.4.0] - 2026-12-17
 
 > 主题：**AI 能力开放**与 **AI IDE 会话记忆**。这是 1.3.3 之后的正式版，npm `latest` 指向本版本。

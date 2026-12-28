@@ -16,6 +16,7 @@
 | --- | --- | --- |
 | 8080 | `/mcp`、`/oauth/*`、`/consent/*`、`/.well-known/*` | 只经现有网关（HTTPS 对外） |
 | 8081 | `/internal/*`、`/healthz` | 只在内网：治理服务、离职 / 调岗清理机制、监控。网络策略只放行这几方 |
+| 8082 | 业务系统入口 `/mcp`（设计 4.9），`SYSTEM_MCP_ENABLED=1` 时才监听 | **只放行网关**。它相信网关写入的 `X-User-Info`，能直连它就能冒充任意系统账号 |
 
 网关路由（设计 3.5.2，只改配置）：
 
@@ -24,6 +25,7 @@
 | `/mcp` | 放行，不做 AK / SK | 原样透传 `Authorization`、`MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name`；原样返回 `WWW-Authenticate`；关闭响应缓冲（SSE）；读超时 ≥ 120 秒 |
 | `/oauth/*`、`/.well-known/oauth-protected-resource*`、`/.well-known/oauth-authorization-server*` | 放行 | 透传表单请求体；不改写 `Location` |
 | `/consent/*` | 放行 | 与现有页面路由一致 |
+| 业务系统入口（路径由网关定，例如 `/openapi/mcp`） | **AK / SK**，与现有 OpenAPI 路由相同 | 转到 8082 的 `/mcp`；写入并覆盖 `X-User-Info`；关闭响应缓冲；读超时 ≥ 120 秒 |
 | `/internal/*` | **不转发** | 8080 上本来也没有这些路由 |
 
 网关在前面时设 `CMASTER_MCP_TRUST_PROXY=1`，并保证 `X-Forwarded-Proto` 为 `https`。`CMASTER_MCP_PUBLIC_URL` 必须是用户与智能体看到的 HTTPS 地址。
@@ -72,7 +74,7 @@
 | --- | --- | --- |
 | 访问令牌签名密钥（ES256 私钥 JWKS） | 公司密钥管理服务 → `CMASTER_MCP_SIGNING_JWKS` 或 `_FILE` | 季度。新密钥先**追加到末尾**（只用于验证），全部实例重载后**移到最前**（开始签名），旧密钥至少保留 10 分钟（令牌 5 分钟 + 公钥缓存）后删除 |
 | Cookie 签名密钥 | 密钥管理服务 → `CMASTER_MCP_COOKIE_KEYS` | 把新密钥放最前、旧的保留一个授权会话周期（10 分钟）后删除 |
-| 预注册客户端密钥 | `npm run client:register`，只显示一次，库里只存摘要 | 90 天过期；用同一个 `--id` 重新登记即轮换，新密钥交平台负责人 |
+| 预注册客户端密钥 | `npm run client:register`（只能在带开发依赖的源码目录执行，生产镜像里没有；待改为管理员接口，见迁移说明 D6），只显示一次，库里只存摘要 | 90 天过期；用同一个 `--id` 重新登记即轮换，旧密钥立即失效，新密钥交平台负责人 |
 
 ## 多实例的行为
 
@@ -100,4 +102,5 @@
 - [ ] 8081 只放行治理服务、清理机制与监控
 - [ ] 每个实例的 `CMASTER_MCP_INSTANCE_ID` 不同
 - [ ] 启动日志有 `jobs_started`；首次运行后 `t_orch_mcp_job` 三个任务的 `last_status` 都是 `success`；`job_alert`、`job_failed` 与 `cmaster_mcp.job.since_completed` 已配告警
+- [ ] 启用业务系统入口时：从网关以外的机器连不上 8082；外部请求自带的 `X-User-Info` 会被网关覆盖；用测试账号能调用 `search_capabilities`
 - [ ] 首批平台客户端已预注册，CIMD 可信域名按兼容性矩阵填好

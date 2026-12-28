@@ -13,8 +13,10 @@ import {
   GovernanceError,
   GovernanceUnavailableError,
   TERMINAL_STATUSES,
+  mayReportRequester,
 } from '../governance/types.js';
 import { ToolError } from '../mcp/errors.js';
+import { isSystemClientId } from '../system/account.js';
 import type { Logger } from '../log.js';
 import type { CapabilitySnapshot, PlanRecord, PlanStore, RunKey, RunRecord } from './store.js';
 
@@ -232,7 +234,8 @@ export class PlanService {
   /** 只有经本服务启动、且由调用人自己启动的运行可以查看和取消；治理服务还会按 _cmaster 再判断一次 */
   private async ownRun(ctx: CallerContext, runId: string): Promise<RunRecord> {
     const run = await this.o.store.findRunByWorkflowId(runId);
-    if (!run || run.userId !== ctx.userId) throw new ToolError('not_found', `运行 ${runId} 不存在。`);
+    // 系统账号可能与某个人的登录名相同，两者的运行互不可见
+    if (!run || run.userId !== ctx.userId || isSystemClientId(run.clientId) !== isSystemClientId(ctx.clientId)) throw new ToolError('not_found', `运行 ${runId} 不存在。`);
     return run;
   }
 
@@ -242,7 +245,7 @@ export class PlanService {
       workflowId = await this.o.governance.startWorkflow(
         ctx,
         { name: run.workflowName, version: run.workflowVersion, input: params, correlationId: run.correlationId },
-        { planId: run.planId, untrusted: ctx.shared ? untrusted : undefined },
+        { planId: run.planId, untrusted: mayReportRequester(ctx) ? untrusted : undefined },
         signal,
       );
     } catch (err) {

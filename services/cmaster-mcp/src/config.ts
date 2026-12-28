@@ -90,6 +90,16 @@ const EnvSchema = z.object({
   /** 视为 CMASTER 管理员的角色名（治理服务 /internal/mcp/users/{id}/admin-roles 返回） */
   CMASTER_ADMIN_ROLE: z.string().default('cmaster_admin'),
   /** 10 分钟内经清理接口吊销的授权数超过多少时告警 */
+  /** 系统账号入口（设计 4.9）：业务系统经网关 AK/SK 调用。默认关闭；端口只能放行网关 */
+  SYSTEM_MCP_ENABLED: bool,
+  SYSTEM_MCP_HOST: z.string().default('0.0.0.0'),
+  SYSTEM_MCP_PORT: intFrom(8082),
+  /** 网关对 AK/SK 请求写入 X-User-Info 的 gatewayType */
+  SYSTEM_GATEWAY_TYPE: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/).default('openAPI'),
+  /** 网关转发到系统账号端口时的 Host 白名单，逗号分隔；默认与对外端口相同 */
+  SYSTEM_MCP_ALLOWED_HOSTS: z.string().optional(),
+  RATE_SYSTEM_READ_PER_MIN: intFrom(600),
+  RATE_SYSTEM_WRITE_PER_MIN: intFrom(60),
   MASS_REVOCATION_THRESHOLD: intFrom(200),
 
   RATE_USER_READ_PER_MIN: intFrom(60),
@@ -136,7 +146,8 @@ export interface Config {
     chainHead: { intervalMs: number; webhookUrl?: string };
   };
   internal: { host: string; port: number; adminRole: string; massRevocationThreshold: number };
-  rateLimit: { userReadPerMinute: number; userWritePerMinute: number; clientPerMinute: number };
+  system: { enabled: boolean; host: string; port: number; gatewayType: string; allowedHosts: string[] };
+  rateLimit: { userReadPerMinute: number; userWritePerMinute: number; clientPerMinute: number; systemReadPerMinute: number; systemWritePerMinute: number };
   revocationReadCacheMs: number;
   jobs: { enabled: boolean; auditVerifyFullEveryMs: number };
   logLevel: 'debug' | 'info' | 'warn' | 'error';
@@ -168,6 +179,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (e.AUDIT_STORE === 'pg' && !e.AUDIT_DATABASE_URL) problems.push('缺少 AUDIT_DATABASE_URL');
   if (e.AUDIT_STORE === 'pg' && !e.AUDIT_READ_DATABASE_URL) problems.push('缺少 AUDIT_READ_DATABASE_URL（审计只读账号）');
   if (e.CMASTER_MCP_INTERNAL_PORT === e.CMASTER_MCP_PORT) problems.push('CMASTER_MCP_INTERNAL_PORT 不能与对外端口相同');
+  if (e.SYSTEM_MCP_ENABLED && [e.CMASTER_MCP_PORT, e.CMASTER_MCP_INTERNAL_PORT].includes(e.SYSTEM_MCP_PORT)) {
+    problems.push('SYSTEM_MCP_PORT 不能与对外端口、内部端口相同');
+  }
   if (e.OAUTH_STORE === 'memory' && !e.CMASTER_MCP_DEV) problems.push('OAUTH_STORE=memory 只能在开发模式使用');
   if (e.OAUTH_STORE === 'pg' && !e.OAUTH_DATABASE_URL) problems.push('缺少 OAUTH_DATABASE_URL');
   if (e.AUTH_HANDOFF_MODE === 'dev' && !e.CMASTER_MCP_DEV) problems.push('AUTH_HANDOFF_MODE=dev 只能在开发模式使用');
@@ -245,6 +259,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       userReadPerMinute: e.RATE_USER_READ_PER_MIN,
       userWritePerMinute: e.RATE_USER_WRITE_PER_MIN,
       clientPerMinute: e.RATE_CLIENT_PER_MIN,
+      systemReadPerMinute: e.RATE_SYSTEM_READ_PER_MIN,
+      systemWritePerMinute: e.RATE_SYSTEM_WRITE_PER_MIN,
+    },
+    system: {
+      enabled: e.SYSTEM_MCP_ENABLED,
+      host: e.SYSTEM_MCP_HOST,
+      port: e.SYSTEM_MCP_PORT,
+      gatewayType: e.SYSTEM_GATEWAY_TYPE,
+      allowedHosts: e.SYSTEM_MCP_ALLOWED_HOSTS ? e.SYSTEM_MCP_ALLOWED_HOSTS.split(',').map((h) => h.trim()).filter(Boolean) : allowedHosts,
     },
     revocationReadCacheMs: e.REVOCATION_READ_CACHE_MS,
     jobs: { enabled: e.JOBS_ENABLED, auditVerifyFullEveryMs: e.AUDIT_VERIFY_FULL_DAYS * 24 * 60 * 60_000 },

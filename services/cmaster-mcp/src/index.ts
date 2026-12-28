@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import type { Server } from 'node:http';
 import { createLocalJWKSet } from 'jose';
 import pg from 'pg';
 import { createApp } from './app.js';
@@ -28,6 +29,7 @@ import type { AuditStore } from './audit/types.js';
 import { type AuditReader, MemoryAuditReader, PgAuditReader } from './audit/reader.js';
 import { startChainHeadExport } from './audit/export.js';
 import { GrantService } from './internal/grants.js';
+import { createSystemApp } from './system/app.js';
 import { createInternalApp } from './internal/app.js';
 import { observeGauges, observeJobs } from './telemetry.js';
 import { JobScheduler, type JobDefinition } from './jobs/scheduler.js';
@@ -136,6 +138,7 @@ async function main() {
     onGrantRevoked: (grantId) => revocation.forget((x) => x.grantId === grantId),
   });
 
+  const rateLimiter = new RateLimiter(config.rateLimit);
   const app = createApp({
     version: VERSION,
     resourceUrl: config.resourceUrl,
@@ -148,7 +151,7 @@ async function main() {
     governance,
     plans,
     killSwitches,
-    rateLimiter: new RateLimiter(config.rateLimit),
+    rateLimiter,
     audit,
     logger,
     mount: (a) =>
@@ -193,6 +196,30 @@ async function main() {
     logger.info('internal_listening', { host: config.internal.host, port: config.internal.port });
   });
 
+  let systemServer: Server | undefined;
+  if (config.system.enabled) {
+    const systemApp = createSystemApp({
+      version: VERSION,
+      allowedHosts: config.system.allowedHosts,
+      trustProxy: config.trustProxy,
+      userHeader: config.governance.userHeader,
+      gatewayType: config.system.gatewayType,
+      store: oidcStore,
+      revocation,
+      governance,
+      plans,
+      killSwitches,
+      rateLimiter,
+      audit,
+      logger,
+    });
+    systemServer = systemApp.listen(config.system.port, config.system.host, () => {
+      logger.info('system_listening', { host: config.system.host, port: config.system.port, note: '只能放行网关' });
+    });
+    systemServer.requestTimeout = 130_000;
+    systemServer.headersTimeout = 15_000;
+  }
+
   // 内置定时任务（2026-12-17）：清理过期数据、预建审计分区、审计巡检；多实例按租约只由一个实例执行
   let scheduler: JobScheduler | undefined;
   if (config.jobs.enabled && oauthPool) {
@@ -214,6 +241,7 @@ async function main() {
     await scheduler?.stop();
     server.close();
     internalServer.close();
+    systemServer?.close();
     await audit.stop();
     await pool?.end();
     await oauthPool?.end();

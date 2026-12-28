@@ -14,7 +14,7 @@ import { MockGovernanceClient } from '../src/governance/mock.js';
 import { PlanService } from '../src/plans/service.js';
 import { MemoryPlanStore } from '../src/plans/store.js';
 import { KillSwitchCache } from '../src/governance/killSwitch.js';
-import { RateLimiter } from '../src/policy/rateLimit.js';
+import { RateLimiter, type RateLimitOptions } from '../src/policy/rateLimit.js';
 import { AuditWriter } from '../src/audit/writer.js';
 import { MemoryAuditStore } from '../src/audit/memoryStore.js';
 import { silentLogger } from '../src/log.js';
@@ -25,10 +25,14 @@ import { MemoryOidcStore } from '../src/oauth/store.js';
 import { OidcRevocationStore } from '../src/oauth/revocationStore.js';
 import { MemoryAuditReader } from '../src/audit/reader.js';
 import { GrantService } from '../src/internal/grants.js';
+import { createSystemApp } from '../src/system/app.js';
 import { createInternalApp } from '../src/internal/app.js';
 
 export interface OAuthHarness {
   url: string;
+  /** 系统账号入口（单独端口） */
+  systemUrl: string;
+  killSwitches: KillSwitchCache;
   /** 内部接口（单独端口） */
   internalUrl: string;
   issuer: string;
@@ -41,7 +45,7 @@ export interface OAuthHarness {
   close(): Promise<void>;
 }
 
-export async function startOAuthHarness(opts: { dcrMaxClients?: number; dcrMaxPerUser?: number; cimdAllowedHosts?: string[]; defaultResource?: boolean; scopesSupported?: string[]; massRevocationThreshold?: number; logger?: import('../src/log.js').Logger } = {}): Promise<OAuthHarness> {
+export async function startOAuthHarness(opts: { dcrMaxClients?: number; dcrMaxPerUser?: number; cimdAllowedHosts?: string[]; defaultResource?: boolean; scopesSupported?: string[]; massRevocationThreshold?: number; rateLimit?: Partial<RateLimitOptions>; logger?: import('../src/log.js').Logger } = {}): Promise<OAuthHarness> {
   const server: Server = createServer();
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -73,6 +77,8 @@ export async function startOAuthHarness(opts: { dcrMaxClients?: number; dcrMaxPe
     onGrantRevoked: (grantId) => revocation.forget((x) => x.grantId === grantId),
   });
 
+  const plans = new PlanService({ governance, store: new MemoryPlanStore(), logger: silentLogger, staleStartMs: 15_000 });
+  const rateLimiter = new RateLimiter({ userReadPerMinute: 1000, userWritePerMinute: 1000, clientPerMinute: 10_000, ...opts.rateLimit });
   const app = createApp({
     version: '0.0.0-test',
     resourceUrl: resource,
@@ -83,9 +89,9 @@ export async function startOAuthHarness(opts: { dcrMaxClients?: number; dcrMaxPe
     verifier: createTokenVerifier({ issuer, audience: resource, getKey: createLocalJWKSet(publicJwks(signingJwks)) }),
     revocation,
     governance,
-    plans: new PlanService({ governance, store: new MemoryPlanStore(), logger: silentLogger, staleStartMs: 15_000 }),
+    plans,
     killSwitches,
-    rateLimiter: new RateLimiter({ userReadPerMinute: 1000, userWritePerMinute: 1000, clientPerMinute: 10_000 }),
+    rateLimiter,
     audit,
     logger: silentLogger,
     mount: (a) =>
@@ -117,8 +123,29 @@ export async function startOAuthHarness(opts: { dcrMaxClients?: number; dcrMaxPe
   });
   const internalUrl = `http://127.0.0.1:${(internalServer.address() as AddressInfo).port}`;
 
+  const systemApp = createSystemApp({
+    version: '0.0.0-test',
+    allowedHosts: [],
+    trustProxy: false,
+    userHeader: 'X-User-Info',
+    gatewayType: 'openAPI',
+    store,
+    revocation,
+    governance,
+    plans,
+    killSwitches,
+    rateLimiter,
+    audit,
+    logger: silentLogger,
+  });
+  const systemServer: Server = await new Promise((r) => {
+    const srv = systemApp.listen(0, '127.0.0.1', () => r(srv));
+  });
+
   return {
     url,
+    systemUrl: `http://127.0.0.1:${(systemServer.address() as AddressInfo).port}`,
+    killSwitches,
     internalUrl,
     issuer,
     resource,
@@ -131,6 +158,8 @@ export async function startOAuthHarness(opts: { dcrMaxClients?: number; dcrMaxPe
       killSwitches.stop();
       server.closeAllConnections();
       internalServer.closeAllConnections();
+      systemServer.closeAllConnections();
+      await new Promise<void>((r) => systemServer.close(() => r()));
       await new Promise<void>((r) => server.close(() => r()));
       await new Promise<void>((r) => internalServer.close(() => r()));
     },

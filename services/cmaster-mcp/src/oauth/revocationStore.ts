@@ -1,4 +1,5 @@
 import type { RevocationStore, RevocationSubject } from '../auth/revocation.js';
+import { isSystemClientId } from '../system/account.js';
 import { tokenKey } from './adapter.js';
 import type { OidcStore } from './store.js';
 
@@ -12,6 +13,8 @@ export class OidcRevocationStore implements RevocationStore {
   constructor(private readonly store: OidcStore) {}
 
   async check(s: RevocationSubject): Promise<'user' | 'grant' | 'client' | null> {
+    // 系统账号没有令牌与授权记录，只看是否被停用（设计 4.9）
+    if (isSystemClientId(s.clientId)) return (await this.store.getClientDisabled(s.clientId)) ? 'client' : null;
     const [revokedAt, disabled, grant] = await Promise.all([
       this.store.getUserRevokedAt(s.userId),
       this.store.getClientDisabled(s.clientId),

@@ -372,7 +372,7 @@
       <p class="prose">MCP 服务内置一个标准的 OAuth 2.1 授权服务器（<span class="cm-code">oidc-provider</span>）。登录复用现有认证服务，授权在这里新做。</p>
       <div class="grid g2">
         <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-key-round"/></svg>令牌</h4><ul><li>授权码 + PKCE（S256），令牌绑定 MCP 端点（RFC 8707），授权响应带 <span class="cm-code">iss</span>（RFC 9207）</li><li>访问令牌 JWT，5 分钟；刷新令牌轮换，绝对 30 天、7 天未用即失效</li><li>与 OpenAPI 认证完全隔离：独立签发方、密钥、受众、scope</li></ul></div>
-        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>客户端注册</h4><ul><li>服务端智能体平台（TS SDK 1.32.2、Python SDK 1.26.0）：管理员预注册，<span class="cm-code">client_secret_basic</span>；CMASTER 提供 TS 与 Python 参考客户端</li><li>本地工具 opencode、pi、DSH、mcporter：CIMD 优先；可配置 <span class="cm-code">client_id</span> 的用预注册公共客户端；只支持 DCR 的受限开启（只允许本机回调，开放清单可按能力排除）</li><li>协议：首批调用方都是 2025-11-25，首期 <span class="cm-code">/mcp</span> 按 2025-11-25 提供</li><li>团队数字人与定时任务：以负责人名义一次性授权（共享客户端）</li></ul></div>
+        <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>客户端注册</h4><ul><li>服务端智能体平台、团队数字人：用 API 账号，不注册客户端，由管理员预先放开</li><li>本地工具 opencode、pi、DSH、mcporter：CIMD 优先；可配置 <span class="cm-code">client_id</span> 的用预注册公共客户端；只支持 DCR 的受限开启（只允许本机回调，开放清单可按能力排除）</li><li>协议：首批调用方都是 2025-11-25，首期 <span class="cm-code">/mcp</span> 按 2025-11-25 提供</li><li>团队数字人与定时任务：以负责人名义一次性授权（共享客户端）</li></ul></div>
       </div>
       <div class="tw"><table class="t">
         <thead><tr><th>scope</th><th>能做什么</th><th>默认</th></tr></thead>
@@ -390,12 +390,11 @@
           <tr><td>页面用户</td><td>一个人，用浏览器</td><td>登录会话</td><td>认证服务</td><td>使用 CMASTER 页面；MCP 授权时确认是谁</td></tr>
           <tr><td>系统 API 账号</td><td>一个系统</td><td>AK / SK</td><td>现有网关</td><td>系统集成调用 OpenAPI</td></tr>
           <tr><td>MCP 用户委托（新增）</td><td>某人授权的某个智能体</td><td>MCP 访问令牌 + 刷新令牌</td><td>CMASTER MCP 服务</td><td>智能体调用 MCP</td></tr>
-          <tr><td>团队数字人（负责人委托）</td><td>多人共用的数字人、定时任务，以负责人的名义</td><td>负责人一次性授权后的 MCP 令牌</td><td>CMASTER MCP 服务</td><td>拿不到真实用户的平台</td></tr>
-          <tr><td>业务系统（2026-12-27 新增）</td><td>一个系统，由它统一对用户服务</td><td>AK / SK（现有 OpenAPI 账号）</td><td>现有网关</td><td>系统后端经单独入口调用 MCP；调用人是系统账号本身</td></tr>
+          <tr><td>平台与业务系统（API 账号）</td><td>服务端平台、团队数字人、定时任务、业务系统，由它统一对用户服务</td><td>AK / SK（现有 OpenAPI 账号）</td><td>现有网关</td><td>经单独入口调用 MCP，管理员预先放开；调用人是 API 账号本身</td></tr>
         </tbody>
       </table></div>
       <div class="cm-callout cm-callout--tip"><svg class="ic ic-lg" aria-hidden="true"><use href="#i-check"/></svg><div><b>为什么个人的 MCP 访问要单独认证</b>智能体不是浏览器，拿不到页面会话；把会话交给智能体等于交出完整的登录身份。AK/SK 代表系统，不代表个人。MCP 规范要求绑定受众的 OAuth 令牌。</div></div>
-      <div class="card"><h4><svg class="ic ic-ai" aria-hidden="true"><use href="#i-bot"/></svg>团队数字人：以负责人名义授权</h4><ul><li>数字人不能在现有权限体系授权，所以由一个真人负责人一次性授权（共享客户端），确认页提示「所有能用这个数字人的人都将以你的权限运行」</li><li>发起人就是负责人：流程按负责人判断数据权限，专用审批系统里的发起人也是负责人，流程与审批系统都不用改</li><li>可用流程沿用按组织开放的权限；开放清单逐项允许共享客户端，默认不允许</li><li>群内请求人只进审计与审批单（注明平台自报），不参与判断；负责人撤销或离职即停用</li></ul></div>
+      <div class="card"><h4><svg class="ic ic-ai" aria-hidden="true"><use href="#i-bot"/></svg>平台与团队数字人：API 账号，管理员预先放开</h4><ul><li>平台不需要回调地址、登录页或授权页，用现有 AK/SK 调用</li><li>两个条件都满足才能用：流程已授权给这个账号，且管理员在开放清单里放开</li><li>流程里的调用人是 API 账号；平台自报的用户只用于追溯，不参与权限判断</li><li>必须由真人发起审批或按个人判断数据权限的流程，不放开给 API 账号</li></ul></div>
       <div class="tw"><table class="t">
         <thead><tr><th>网关路由</th><th>网关认证</th><th>配置要求</th></tr></thead>
         <tbody>
@@ -410,7 +409,7 @@
       <h2 id="risk">权限与风险分级</h2>
       <p class="prose">有效权限是几层的交集，任何一层不允许就拒绝；风险级别是能力的属性，不由调用方声明，按参数只升不降。</p>
       <div class="card"><p class="cm-mono" style="font-size: 13px; line-height: 24px; color: var(--cm-text-primary);">能否调用 = 开放清单（流程是否开放给当前用户、当前客户端）∩ 用户对客户端的授权 ∩ 客户端的登记上限 ∩ 实时约束（配额、预算、熔断、急停）<br>调用之后 = 流程自身的控制（按场景的权限检查、环境开关、变更前置审批）</p></div>
-      <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>开放清单（治理服务可配置）</h4><ul><li>按能力配置：是否经 MCP 开放、是否允许共享客户端（团队数字人）、允许的客户端、风险级别（只能调高）、配额与影响上限；环境不在这里管，由流程配置决定</li><li>CMASTER 管理员修改，每次修改写审计；下一次调用即生效，已在运行的用急停停止</li><li>首批：通用运维基础变更类流程（应用运维领域），流程内已有变更前置审批</li></ul></div>
+      <div class="card"><h4><svg class="ic ic-data" aria-hidden="true"><use href="#i-file-text"/></svg>开放清单（治理服务可配置）</h4><ul><li>按能力配置：是否经 MCP 开放、开放给哪些 API 账号、允许的客户端、风险级别（只能调高）、配额与影响上限；环境不在这里管，由流程配置决定</li><li>CMASTER 管理员修改，每次修改写审计；下一次调用即生效，已在运行的用急停停止</li><li>首批：通用运维基础变更类流程（应用运维领域），流程内已有变更前置审批</li></ul></div>
       <div class="grid g4">
         <div class="card"><h4>L0 · 只读</h4><p>查流程、看结果、解释流程</p><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>自动放行</span></div>
         <div class="card"><h4>L1 · 测试环境写入</h4><p>在 TEST 运行能力；配额与预算</p><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>自动放行</span></div>
@@ -511,8 +510,8 @@
           <tr><td>业务权限与操作用户字段</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>流程按场景检查；新增标准字段 <span class="cm-code">_cmaster</span>，三个入口统一写入</td></tr>
           <tr><td>环境与审批</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>都在流程内；审批是业务场景内的专用审批系统，MCP 不涉及</td></tr>
           <tr><td>首批调用方与协议</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>opencode、pi、DSH、mcporter；TS / Python SDK；首期 2025-11-25</td></tr>
-          <tr><td>客户端注册</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>服务端平台预注册；本地工具 CIMD 优先，DCR 开启（受限）</td></tr>
-          <tr><td>团队数字人</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>以负责人名义授权；首批试用负责人已有人选</td></tr>
+          <tr><td>客户端注册</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>服务端平台用 API 账号，不注册；本地工具 CIMD 优先，DCR 开启（受限）</td></tr>
+          <tr><td>团队数字人</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>用 API 账号，管理员预先放开（2026-12-28 改定）</td></tr>
           <tr><td>认证服务、网关覆盖身份头、PG 实例、角色与组织</td><td><span class="cm-badge cm-badge--success"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-check"/></svg>已确认</span></td><td>见设计文档第 15.1 节</td></tr>
           <tr><td>网关路由、PG schema、CIMD 域名、技术验证、首批流程改造</td><td><span class="cm-badge cm-badge--running"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-clock"/></svg>M1 前就绪</span></td><td>见设计文档第 15.2 节</td></tr>
           <tr><td>审计保留期、链头外送、服务签名、mTLS、领域调用代理、审批收件箱、新协议端点、关闭 DCR、企业托管授权</td><td><span class="cm-badge cm-badge--skipped"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-history"/></svg>后续改进</span></td><td>记录，不影响开工（第 15.3 节）</td></tr>

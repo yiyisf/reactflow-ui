@@ -5,7 +5,7 @@ v1.4.0「AI 能力开放」的协议层服务（方案 B）：对外提供远程
 - 设计：`docs/design/v1.4.0-MCP能力开放与权限管控设计.md`
 - 实施计划与进度：`docs/v1.4.0-server-m1-plan.md`
 - 部署：`docs/deploy.md`；客户端兼容性：`docs/v1.4.0-mcp-compatibility-matrix.md`（仓库根目录的 docs/）
-- 服务端平台接入：`examples/ts-platform-client/`、`examples/python-platform-client/`
+- 服务端平台接入：用 API 账号，见下文「业务系统接入」；`examples/` 里的 OAuth 参考客户端首批不用
 - 治理服务接口约定：`src/governance/types.ts`；给治理服务团队的说明：`docs/design/v1.4.0-治理服务配合改造.md`
 
 这是独立的 Node 包，有自己的锁文件，不参与 SDK 的构建与发布。
@@ -33,7 +33,7 @@ npm run dev
 
 开发模式只用于本机：`NODE_ENV=production` 时不能开启；模拟治理服务、内存存储、模拟登录都只在开发模式可用。
 
-预注册客户端（服务端平台、团队数字人、固定 client_id 的本地工具）：
+预注册客户端（只用于本机开发与测试；首批平台、数字人用 API 账号，不登记）：
 
 ```bash
 OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智能体平台" --kind confidential \
@@ -88,7 +88,7 @@ OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智�
 
 ## 业务系统接入（端口 8082）
 
-业务系统用现有 OpenAPI 账号调用，由系统统一对它的用户服务（设计 4.9）。网关做 AK/SK 认证，不需要 OAuth 授权，也不需要登记客户端；账号要有对应流程的现有权限，并由管理员在开放清单里放开。
+服务端智能体平台、团队数字人、定时任务与业务系统用现有 OpenAPI 账号调用，由平台统一对它的用户服务（设计 4.9）。网关做 AK/SK 认证，不需要 OAuth 授权，不需要回调地址，也不需要登记客户端；账号要有对应流程的现有权限，并由管理员在开放清单里放开。
 
 ```ts
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';

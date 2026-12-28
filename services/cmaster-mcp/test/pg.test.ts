@@ -11,6 +11,7 @@ import { PgAuditStore } from '../src/audit/pgStore.js';
 import { AuditWriter } from '../src/audit/writer.js';
 import { verifyChain } from '../src/audit/chain.js';
 import { PgOidcStore } from '../src/oauth/pgStore.js';
+import { ClientConflictError, matchesClientSecret, registerClient, rotateClientSecret } from '../src/oauth/clients.js';
 import { AlreadyConsumedError } from '../src/oauth/store.js';
 import { createAdapterFactory } from '../src/oauth/adapter.js';
 import { PgPlanStore } from '../src/plans/pgStore.js';
@@ -136,6 +137,23 @@ describe('授权数据 t_orch_mcp_*（PostgreSQL）', () => {
     await rt.revokeByGrantId('g-pg-1');
     expect(await rt.find(token)).toBeUndefined();
     expect(await grant.find('g-pg-1')).toBeDefined();
+  });
+
+  it('客户端登记不覆盖已有的；修改时载荷已变则不写入', async () => {
+    const store = new PgOidcStore(pool);
+    const reg = await registerClient(store, { clientId: 'pg-plat', name: '平台', kind: 'confidential', redirectUris: ['https://a.example.internal/cb'], owner: { id: 'u1', name: '王五' } });
+    await expect(registerClient(store, { clientId: 'pg-plat', name: '另一个', kind: 'confidential', redirectUris: ['https://b.example.internal/cb'] })).rejects.toBeInstanceOf(ClientConflictError);
+    const before = (await store.find('Client', 'pg-plat'))!.payload;
+    const rotated = await rotateClientSecret(store, 'pg-plat', { overlapDays: 7 });
+    const after = (await store.find('Client', 'pg-plat'))!.payload;
+    const client = { clientSecret: after.client_secret as string, cmaster_previous_secrets: after.cmaster_previous_secrets };
+    expect(matchesClientSecret(client, reg.clientSecret!)).toBe(true);
+    expect(matchesClientSecret(client, rotated.clientSecret!)).toBe(true);
+    expect(await store.replace('Client', 'pg-plat', before, { ...before, client_name: '过时的修改' })).toBe(false);
+    expect(await store.replace('Client', 'missing', {}, {})).toBe(false);
+    expect((await store.find('Client', 'pg-plat'))!.payload).toEqual(after);
+    expect((await store.listModel('Client')).find((c) => c.key === 'pg-plat')?.expiresAt).toBeNull();
+    await store.destroy('Client', 'pg-plat');
   });
 
   it('过期记录读不到；Session 可按 uid 查', async () => {

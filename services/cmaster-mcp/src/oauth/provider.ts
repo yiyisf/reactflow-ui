@@ -8,7 +8,7 @@ import { createAdapterFactory } from './adapter.js';
 import {
   CMASTER_CLIENT_PROPERTIES,
   type CmasterClientMeta,
-  compareHashedSecret,
+  matchesClientSecret,
   createClientMetadataValidator,
   registrationOf,
 } from './clients.js';
@@ -213,9 +213,9 @@ export function createAuthorizationServer(o: AuthorizationServerOptions): Provid
   const provider = new Provider(o.issuer, config);
   provider.proxy = o.trustProxy;
 
-  // 客户端密钥只存摘要（设计 3.4.4（3）），按摘要做常量时间比对
-  provider.Client.prototype.compareClientSecret = function compareClientSecret(this: { clientSecret?: string }, actual: string) {
-    return compareHashedSecret(this.clientSecret, actual);
+  // 客户端密钥只存摘要（设计 3.4.4（3）），按摘要做常量时间比对；轮换后的并存期内旧密钥也有效
+  provider.Client.prototype.compareClientSecret = function compareClientSecret(this: { clientSecret?: string; cmaster_previous_secrets?: unknown }, actual: string) {
+    return matchesClientSecret(this, actual);
   };
 
   installAuditAndLimits(provider, o);

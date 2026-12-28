@@ -33,14 +33,15 @@ npm run dev
 
 开发模式只用于本机：`NODE_ENV=production` 时不能开启；模拟治理服务、内存存储、模拟登录都只在开发模式可用。
 
-预注册客户端（服务端平台、团队数字人、固定 client_id 的本地工具）：
+预注册客户端（服务端平台、团队数字人、固定 client_id 的本地工具）由管理员经内部接口登记。开发模式下管理员是 `admin`：
 
 ```bash
-OAUTH_DATABASE_URL=postgres://… npm run client:register -- --name "运维智能体平台" --kind confidential \
-  --redirect https://agent.example.internal/oauth/callback [--shared --owner u123:张三 --platform 数字人平台]
+curl -X POST http://localhost:8081/internal/admin/clients -H 'content-type: application/json' \
+  -H 'X-User-Info: {"loginName":"admin","buId":"B1","gatewayType":"web","structId":"S1"}' \
+  -d '{"name":"运维智能体平台","kind":"confidential","redirectUris":["https://agent.example.internal/oauth/callback"],"owner":{"id":"u123","name":"张三"},"reason":"本地联调"}'
 ```
 
-机密客户端的密钥只显示一次，库里只存摘要，90 天后过期。
+机密客户端的密钥只返回一次，库里只存摘要，90 天后过期，到期前用 `rotate-secret` 轮换。`npm run client:register` 直接写库、不写审计，只用于本机开发。
 
 ## 配置（环境变量）
 
@@ -126,6 +127,9 @@ await client.callTool({
 | `POST /internal/grants/:grantId/revoke` | 用户 | 只能撤销自己的 |
 | `GET /internal/grants/:grantId/activity?cursor=` | 用户（本人）、管理员 | `{ items: AgentActivity[], nextCursor? }` |
 | `GET /internal/admin/clients` | 管理员 | `AgentClient[]`，含 CIMD 客户端（有授权或被停用过的）与调用过的业务系统（`registration: system`） |
+| `POST /internal/admin/clients` | 管理员 | 登记预注册客户端：`{ clientId?, name, kind, redirectUris, scopes?, shared?, owner, platform?, reason }`；返回 201 与密钥（只返回这一次）；已登记过返回 409 |
+| `PATCH /internal/admin/clients/:clientId` | 管理员 | 修改 `name`、`redirectUris`、`owner`、`platform`，带 `reason`；只能改预注册客户端 |
+| `POST /internal/admin/clients/:clientId/rotate-secret` `{ overlapDays?, reason }` | 管理员 | 换新密钥（只返回这一次）。旧密钥再有效 `overlapDays` 天（0–30，默认 7），0 表示立即失效；最多并存 3 个旧密钥 |
 | `POST /internal/admin/clients/:clientId/disable` `{ reason }` | 管理员；治理服务（客户端粒度急停） | 停用并吊销其名下全部授权，返回 `{ revokedGrants }` |
 | `POST /internal/admin/clients/:clientId/enable` `{ reason }` | 管理员 | 重新启用；已吊销的授权不恢复 |
 | `GET /internal/admin/grants?clientId=&userId=&cursor=` | 管理员 | `{ items: AdminAgentGrant[], nextCursor? }`，每页 50 条 |

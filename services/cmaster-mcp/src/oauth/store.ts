@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 /**
  * 授权服务器的数据存储（设计 12.1「授权数据存储」，PG schema public，表名以 t_orch_mcp_ 开头）。
  *
@@ -57,6 +59,10 @@ export class AlreadyConsumedError extends Error {
 
 export interface OidcStore {
   upsert(model: string, key: string, payload: Record<string, unknown>, expiresAt: number | null, idx: UpsertIndexes): Promise<void>;
+  /** 只在不存在时写入；已存在时返回 false，不覆盖 */
+  insert(model: string, key: string, payload: Record<string, unknown>, idx: Pick<UpsertIndexes, 'clientId'>): Promise<boolean>;
+  /** 载荷与 expected 相同时才替换（防止并发修改互相覆盖）；已被别人改过或不存在时返回 false */
+  replace(model: string, key: string, expected: Record<string, unknown>, payload: Record<string, unknown>): Promise<boolean>;
   find(model: string, key: string): Promise<StoredRecord | undefined>;
   findBy(model: string, field: 'uid' | 'userCode', value: string): Promise<{ key: string; record: StoredRecord } | undefined>;
   /** 原子地标记为已消费；已消费过时抛 AlreadyConsumedError（防并发重放） */
@@ -120,6 +126,21 @@ export class MemoryOidcStore implements OidcStore {
     this.check();
     const prev = this.rows.get(this.k(model, key));
     this.rows.set(this.k(model, key), { model, key, payload: structuredClone(payload), expiresAt, consumedAt: prev?.consumedAt ?? null, idx, createdAt: prev?.createdAt ?? this.clock() });
+  }
+
+  async insert(model: string, key: string, payload: Record<string, unknown>, idx: Pick<UpsertIndexes, 'clientId'>) {
+    this.check();
+    if (this.rows.has(this.k(model, key))) return false;
+    await this.upsert(model, key, payload, null, idx);
+    return true;
+  }
+
+  async replace(model: string, key: string, expected: Record<string, unknown>, payload: Record<string, unknown>) {
+    this.check();
+    const r = this.rows.get(this.k(model, key));
+    if (!r || !isDeepStrictEqual(r.payload, expected)) return false;
+    r.payload = structuredClone(payload);
+    return true;
   }
 
   async find(model: string, key: string) {

@@ -4,6 +4,9 @@ import type { GovernanceClient } from '../governance/types.js';
 import { GovernanceUnavailableError } from '../governance/types.js';
 import { parseUserInfoHeader } from '../governance/client.js';
 import type { Logger } from '../log.js';
+import { AuditWriteError } from '../audit/writer.js';
+import { ClientConflictError, ClientNotFoundError, ClientRegistrationError } from '../oauth/clients.js';
+import { type ClientAdminService, RegisterClientBody, RotateSecretBody, UpdateClientBody } from './clients.js';
 import { type GrantService, GrantServiceError, type RevokeReason } from './grants.js';
 
 /**
@@ -20,6 +23,9 @@ import { type GrantService, GrantServiceError, type RevokeReason } from './grant
  *
  * 管理员（CMASTER 管理员角色，经治理服务查询）：
  *   GET  /internal/admin/clients                 → AgentClient[]
+ *   POST /internal/admin/clients                 登记预注册客户端 → 201，密钥只返回这一次
+ *   PATCH /internal/admin/clients/:id            修改名称、回调地址、负责人、平台
+ *   POST /internal/admin/clients/:id/rotate-secret { overlapDays?, reason } → 新密钥只返回这一次
  *   POST /internal/admin/clients/:id/disable     { reason } → { revokedGrants }
  *   POST /internal/admin/clients/:id/enable      { reason }
  *   GET  /internal/admin/grants?clientId=&userId=&cursor= → { items: AdminAgentGrant[], nextCursor? }
@@ -27,6 +33,7 @@ import { type GrantService, GrantServiceError, type RevokeReason } from './grant
  */
 export interface InternalAppDeps {
   grants: GrantService;
+  clients: ClientAdminService;
   governance: GovernanceClient;
   /** 用户信息请求头（默认 X-User-Info，JSON，取 loginName；与调用治理服务时一致） */
   userHeader: string;
@@ -128,6 +135,33 @@ export function createInternalApp(d: InternalAppDeps): Express {
   );
 
   app.post(
+    '/internal/admin/clients',
+    handle(async (req, res) => {
+      const actor = await requireAdmin(req);
+      const created = await d.clients.register(actor, parse(RegisterClientBody, req.body));
+      res.status(201).set('Cache-Control', 'no-store').json(created);
+    }),
+  );
+
+  app.patch(
+    '/internal/admin/clients/:clientId',
+    handle(async (req) => {
+      const actor = await requireAdmin(req);
+      await d.clients.update(actor, String(req.params.clientId), parse(UpdateClientBody, req.body));
+      return undefined;
+    }),
+  );
+
+  app.post(
+    '/internal/admin/clients/:clientId/rotate-secret',
+    handle(async (req, res) => {
+      const actor = await requireAdmin(req);
+      const rotated = await d.clients.rotate(actor, String(req.params.clientId), parse(RotateSecretBody, req.body));
+      res.set('Cache-Control', 'no-store').json(rotated);
+    }),
+  );
+
+  app.post(
     '/internal/admin/clients/:clientId/disable',
     handle(async (req) => {
       const actor = await requireAdmin(req);
@@ -170,6 +204,12 @@ export function createInternalApp(d: InternalAppDeps): Express {
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof HttpError || err instanceof GrantServiceError) {
       return void res.status(err.status).json({ code: err.code, message: err.message });
+    }
+    if (err instanceof ClientRegistrationError) return void res.status(400).json({ code: 'invalid_request', message: err.message });
+    if (err instanceof ClientNotFoundError) return void res.status(404).json({ code: 'not_found', message: err.message });
+    if (err instanceof ClientConflictError) return void res.status(409).json({ code: 'conflict', message: err.message });
+    if (err instanceof AuditWriteError) {
+      return void res.status(503).json({ code: 'unavailable', message: '审计暂时写不进去，本次操作没有执行。请稍后重试。' });
     }
     if (err instanceof GovernanceUnavailableError) {
       return void res.status(503).json({ code: 'unavailable', message: '暂时无法确认管理员角色（治理服务不可用），请稍后重试。' });

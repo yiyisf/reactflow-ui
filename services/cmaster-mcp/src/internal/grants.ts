@@ -3,7 +3,7 @@ import type { AuditWriter } from '../audit/writer.js';
 import type { AuditEvent } from '../audit/types.js';
 import type { RevocationChecker } from '../auth/revocation.js';
 import type { Logger } from '../log.js';
-import { type CmasterClientMeta, isClientIdUrl, registrationOf } from '../oauth/clients.js';
+import { type CmasterClientMeta, isClientIdUrl, livePreviousSecrets, registrationOf } from '../oauth/clients.js';
 import type { ListedRecord, OidcStore } from '../oauth/store.js';
 import { SYSTEM_ACCOUNT_MODEL, accountOfClientId, isSystemClientId, systemClientId } from '../system/account.js';
 import { grantsRevoked } from '../telemetry.js';
@@ -46,6 +46,13 @@ export interface AgentActivity {
 
 export interface AgentClient extends AgentClientRef {
   owner?: { id: string; name: string };
+  platform?: string;
+  /** 只有预注册客户端返回 */
+  redirectUris?: string[];
+  /** 当前密钥的到期时间；到期前要轮换，否则平台无法换取与刷新令牌 */
+  secretExpiresAt?: string;
+  /** 轮换后旧密钥最晚到什么时候还能用 */
+  previousSecretValidUntil?: string;
   status: 'active' | 'disabled';
   grantCount: number;
   createdAt: string;
@@ -126,12 +133,18 @@ export class GrantService {
     for (const c of stored) {
       const p = c.payload as Record<string, unknown> & CmasterClientMeta;
       const id = String(p.client_id ?? c.key);
+      const registration = registrationOf({ client_id: id, cmaster_registration: p.cmaster_registration });
+      const previous = livePreviousSecrets(p.cmaster_previous_secrets).map((s) => s.expires_at);
       byId.set(id, {
         id,
         name: String(p.client_name ?? id),
-        registration: registrationOf({ client_id: id, cmaster_registration: p.cmaster_registration }),
+        registration,
         shared: p.cmaster_shared === true,
         owner: p.cmaster_owner,
+        platform: p.cmaster_platform,
+        ...(registration === 'registered' ? { redirectUris: p.redirect_uris as string[] } : {}),
+        ...(p.client_secret_expires_at ? { secretExpiresAt: iso(Number(p.client_secret_expires_at)) } : {}),
+        ...(previous.length ? { previousSecretValidUntil: iso(Math.max(...previous)) } : {}),
         status: disabled.has(id) ? 'disabled' : 'active',
         grantCount: counts.get(id) ?? 0,
         createdAt: iso(Number(p.client_id_issued_at ?? c.createdAt)),

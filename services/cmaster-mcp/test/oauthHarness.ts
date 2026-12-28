@@ -26,6 +26,7 @@ import { OidcRevocationStore } from '../src/oauth/revocationStore.js';
 import { MemoryAuditReader } from '../src/audit/reader.js';
 import { GrantService } from '../src/internal/grants.js';
 import { createSystemApp } from '../src/system/app.js';
+import { ClientAdminService } from '../src/internal/clients.js';
 import { createInternalApp } from '../src/internal/app.js';
 
 export interface OAuthHarness {
@@ -117,7 +118,7 @@ export async function startOAuthHarness(opts: { dcrMaxClients?: number; dcrMaxPe
     logger: opts.logger ?? silentLogger,
     massRevocation: { windowMs: 600_000, threshold: opts.massRevocationThreshold ?? 200 },
   });
-  const internal = createInternalApp({ grants, governance, userHeader: 'X-User-Info', adminRole: 'cmaster_admin', logger: opts.logger ?? silentLogger });
+  const internal = createInternalApp({ clients: new ClientAdminService({ store: store, audit, logger: silentLogger }), grants, governance, userHeader: 'X-User-Info', adminRole: 'cmaster_admin', logger: opts.logger ?? silentLogger });
   const internalServer: Server = await new Promise((r) => {
     const srv = internal.listen(0, '127.0.0.1', () => r(srv));
   });

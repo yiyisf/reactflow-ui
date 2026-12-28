@@ -11,6 +11,10 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 - 界面：授权管理里业务系统的注册方式显示「业务系统」；运行视图显示「<系统名>（业务系统） · 通过 MCP」；开放清单的修改记录能显示系统账号的变化。
 - CMASTER MCP 服务（不在 npm 包内）：新增业务系统入口，默认关闭。
 
+### Added · 预注册客户端的登记与密钥轮换（设计 4.4）
+- 契约：`AgentGrantProvider` 新增可选方法 `registerClient`、`updateClient`、`rotateClientSecret`，新类型 `AgentClientDraft`、`AgentClientCredentials`；`AgentClient` 新增可选字段 `platform`、`redirectUris`、`secretExpiresAt`、`previousSecretValidUntil`。没有新界面。
+- CMASTER MCP 服务（不在 npm 包内）：对应的管理员接口；轮换时新旧密钥并存，默认 7 天。
+
 ---
 
 ## [1.4.0] - 2026-12-17

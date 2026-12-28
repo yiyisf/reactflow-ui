@@ -13,7 +13,7 @@ import type { OidcStore } from './store.js';
  *
  * CMASTER 扩展的客户端元数据（不接受客户端自己声明，只由管理员登记写入）：
  */
-export const CMASTER_CLIENT_PROPERTIES = ['cmaster_registration', 'cmaster_shared', 'cmaster_owner', 'cmaster_platform'] as const;
+export const CMASTER_CLIENT_PROPERTIES = ['cmaster_registration', 'cmaster_shared', 'cmaster_owner', 'cmaster_platform', 'cmaster_previous_secrets'] as const;
 
 export interface CmasterClientMeta {
   cmaster_registration?: OAuthRegistration;
@@ -23,6 +23,13 @@ export interface CmasterClientMeta {
   cmaster_owner?: { id: string; name: string };
   /** 所属平台名称，确认页展示 */
   cmaster_platform?: string;
+  /** 轮换后仍在并存期的旧密钥：只存摘要，expires_at 是秒级时间戳 */
+  cmaster_previous_secrets?: PreviousSecret[];
+}
+
+export interface PreviousSecret {
+  hash: string;
+  expires_at: number;
 }
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -71,6 +78,7 @@ export function createClientMetadataValidator(options: ClientPolicyOptions) {
       m.cmaster_shared = false;
       delete m.cmaster_owner;
       delete m.cmaster_platform;
+      delete m.cmaster_previous_secrets;
       return;
     }
     if (m.cmaster_registration !== 'dcr') m.cmaster_registration = 'registered';
@@ -119,6 +127,7 @@ function applyDcrPolicy(ctx: KoaContextWithOIDC, m: ClientMetadata & CmasterClie
   m.cmaster_shared = false;
   delete m.cmaster_owner;
   delete m.cmaster_platform;
+  delete m.cmaster_previous_secrets;
 }
 
 // ---------------------------------------------------------------- 客户端密钥：只存摘要
@@ -136,7 +145,19 @@ export function compareHashedSecret(stored: string | undefined, presented: strin
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-// ---------------------------------------------------------------- 预注册（管理员登记；批次 3 起经管理接口调用）
+const epoch = () => Math.floor(Date.now() / 1000);
+
+/** 还在并存期内的旧密钥 */
+export function livePreviousSecrets(list: unknown, now = epoch()): PreviousSecret[] {
+  return Array.isArray(list) ? (list as PreviousSecret[]).filter((s) => s?.expires_at > now) : [];
+}
+
+/** 当前密钥或并存期内的旧密钥，任一匹配即可 */
+export function matchesClientSecret(client: { clientSecret?: string; cmaster_previous_secrets?: unknown }, presented: string): boolean {
+  return [client.clientSecret, ...livePreviousSecrets(client.cmaster_previous_secrets).map((s) => s.hash)].some((h) => compareHashedSecret(h, presented));
+}
+
+// ---------------------------------------------------------------- 预注册（管理员经内部接口登记，src/internal/clients.ts）
 
 export interface RegisterClientInput {
   clientId?: string;
@@ -158,21 +179,33 @@ export interface RegisteredClient {
   /** 只在登记时返回一次，库里只有摘要 */
   clientSecret?: string;
   clientSecretExpiresAt?: number;
+  /** 轮换时：旧密钥最晚到什么时候还能用 */
+  previousSecretValidUntil?: number;
 }
 
 export class ClientRegistrationError extends Error {}
+/** 已登记过，或正在被别人修改 */
+export class ClientConflictError extends Error {}
+export class ClientNotFoundError extends Error {}
+
+const SECRET_TTL_DAYS = 90;
+const DAY = 86400;
+/** 并存的旧密钥上限：防止反复轮换留下很多有效密钥 */
+const MAX_PREVIOUS_SECRETS = 3;
+
+function checkRedirectUris(kind: 'confidential' | 'public', uris: string[]) {
+  if (!uris.length) throw new ClientRegistrationError('至少登记一个回调地址');
+  if (kind === 'public' && !uris.every(isLoopbackRedirect)) throw new ClientRegistrationError('公共客户端只允许本机回调地址');
+  if (kind === 'confidential' && !uris.every((u) => URL.parse(u)?.protocol === 'https:' && !u.includes('#'))) {
+    throw new ClientRegistrationError('服务端平台的回调地址必须是 HTTPS，且不能带 #');
+  }
+}
 
 export async function registerClient(store: OidcStore, input: RegisterClientInput): Promise<RegisteredClient> {
   const clientId = input.clientId ?? `cm-${randomUUID()}`;
   if (isClientIdUrl(clientId)) throw new ClientRegistrationError('预注册客户端的 client_id 不能是 HTTPS 地址（那是 CIMD 客户端）');
   if (isSystemClientId(clientId)) throw new ClientRegistrationError('client_id 不能以 system: 开头（保留给业务系统的 OpenAPI 账号）');
-  if (!input.redirectUris.length) throw new ClientRegistrationError('至少登记一个回调地址');
-  if (input.kind === 'public' && !input.redirectUris.every(isLoopbackRedirect)) {
-    throw new ClientRegistrationError('公共客户端只允许本机回调地址');
-  }
-  if (input.kind === 'confidential' && !input.redirectUris.every((u) => URL.parse(u)?.protocol === 'https:')) {
-    throw new ClientRegistrationError('服务端平台的回调地址必须是 HTTPS');
-  }
+  checkRedirectUris(input.kind, input.redirectUris);
   const scopes = input.scopes ?? [SCOPE_READ, SCOPE_RUN];
   const unknown = scopes.filter((s) => !(ALL_SCOPES as readonly string[]).includes(s));
   if (unknown.length) throw new ClientRegistrationError(`未知的 scope：${unknown.join(' ')}`);
@@ -196,10 +229,73 @@ export async function registerClient(store: OidcStore, input: RegisterClientInpu
   let clientSecretExpiresAt: number | undefined;
   if (input.kind === 'confidential') {
     clientSecret = randomBytes(32).toString('base64url');
-    clientSecretExpiresAt = Math.floor(Date.now() / 1000) + (input.secretTtlDays ?? 90) * 86400;
+    clientSecretExpiresAt = Math.floor(Date.now() / 1000) + (input.secretTtlDays ?? SECRET_TTL_DAYS) * DAY;
     payload.client_secret = hashClientSecret(clientSecret);
     payload.client_secret_expires_at = clientSecretExpiresAt;
   }
-  await store.upsert('Client', clientId, payload, null, { clientId });
+  if (!(await store.insert('Client', clientId, payload, { clientId }))) {
+    throw new ClientConflictError(`客户端 ${clientId} 已经登记过。要换密钥请轮换，要改信息请修改。`);
+  }
   return { clientId, clientSecret, clientSecretExpiresAt };
+}
+
+type StoredClient = Record<string, unknown> & CmasterClientMeta;
+
+async function changeRegistered<T>(store: OidcStore, clientId: string, change: (current: StoredClient) => { next: StoredClient; result: T }): Promise<T> {
+  const current = (await store.find('Client', clientId))?.payload as StoredClient | undefined;
+  if (!current || current.cmaster_registration !== 'registered') {
+    throw new ClientNotFoundError(`没有找到预注册客户端 ${clientId}。动态注册、CIMD 客户端与业务系统不能在这里修改。`);
+  }
+  const { next, result } = change(current);
+  if (!(await store.replace('Client', clientId, current, next))) {
+    throw new ClientConflictError('这个客户端刚被别人修改过，本次操作没有执行。请刷新后重试。');
+  }
+  return result;
+}
+
+/** 修改名称、回调地址、负责人、平台；是否共享与授权范围关系到用户同意的内容，不能改，需要时另外登记 */
+export function updateClient(store: OidcStore, clientId: string, patch: Partial<Pick<RegisterClientInput, 'name' | 'redirectUris' | 'owner' | 'platform'>>): Promise<void> {
+  return changeRegistered(store, clientId, (current) => {
+    if (patch.redirectUris) checkRedirectUris(current.token_endpoint_auth_method === 'none' ? 'public' : 'confidential', patch.redirectUris);
+    const next: StoredClient = {
+      ...current,
+      ...(patch.name ? { client_name: patch.name } : {}),
+      ...(patch.redirectUris ? { redirect_uris: patch.redirectUris } : {}),
+      ...(patch.owner ? { cmaster_owner: patch.owner } : {}),
+      ...(patch.platform ? { cmaster_platform: patch.platform } : {}),
+    };
+    return { next, result: undefined };
+  });
+}
+
+/**
+ * 轮换密钥：新密钥立即可用，旧密钥在并存期内继续有效（不超过它原来的有效期）。
+ * 并存期内再次轮换不会缩短更早密钥的期限：平台可能还在用最早那一个。overlapDays 为 0 时全部旧密钥立即失效。
+ */
+export function rotateClientSecret(store: OidcStore, clientId: string, options: { overlapDays: number }): Promise<RegisteredClient> {
+  return changeRegistered(store, clientId, (current) => {
+    if (typeof current.client_secret !== 'string') throw new ClientRegistrationError('公共客户端没有密钥，不需要轮换');
+    const now = epoch();
+    const previous =
+      options.overlapDays === 0
+        ? []
+        : livePreviousSecrets(
+            [...(current.cmaster_previous_secrets ?? []), { hash: current.client_secret, expires_at: Math.min(Number(current.client_secret_expires_at), now + options.overlapDays * DAY) }],
+            now,
+          );
+    if (previous.length > MAX_PREVIOUS_SECRETS) {
+      throw new ClientConflictError(`已有 ${MAX_PREVIOUS_SECRETS} 个旧密钥还在并存期内。请等它们到期，或把 overlapDays 设为 0，让全部旧密钥立即失效。`);
+    }
+    const clientSecret = randomBytes(32).toString('base64url');
+    const clientSecretExpiresAt = now + SECRET_TTL_DAYS * DAY;
+    const { cmaster_previous_secrets: _old, ...rest } = current;
+    const next: StoredClient = {
+      ...rest,
+      client_secret: hashClientSecret(clientSecret),
+      client_secret_expires_at: clientSecretExpiresAt,
+      ...(previous.length ? { cmaster_previous_secrets: previous } : {}),
+    };
+    const previousSecretValidUntil = previous.length ? Math.max(...previous.map((s) => s.expires_at)) : undefined;
+    return { next, result: { clientId, clientSecret, clientSecretExpiresAt, previousSecretValidUntil } };
+  });
 }

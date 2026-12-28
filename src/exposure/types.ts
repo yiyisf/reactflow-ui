@@ -190,10 +190,42 @@ export interface AgentActivity {
 export interface AgentClient extends AgentClientRef {
     /** 负责人（预注册的平台、团队数字人） */
     owner?: { id: string; name: string };
+    platform?: string;
+    /** 只有预注册客户端返回 */
+    redirectUris?: string[];
+    /** 当前密钥的到期时间；到期前要轮换，否则平台无法换取与刷新令牌 */
+    secretExpiresAt?: string;
+    /** 轮换后旧密钥最晚到什么时候还能用 */
+    previousSecretValidUntil?: string;
     status: 'active' | 'disabled';
     grantCount: number;
     createdAt: string;
     lastUsedAt?: string;
+}
+
+/** 登记预注册客户端：服务端智能体平台、团队数字人，或固定 client_id 的本地工具（设计 4.4） */
+export interface AgentClientDraft {
+    /** 不填时自动生成 */
+    clientId?: string;
+    name: string;
+    /** confidential：服务端平台，有密钥；public：本地工具，没有密钥，只允许本机回调地址 */
+    kind: 'confidential' | 'public';
+    redirectUris: string[];
+    /** 默认查看 + 运行 */
+    scopes?: AgentScope[];
+    /** 共享客户端（团队数字人）；登记后不能改 */
+    shared?: boolean;
+    /** 服务端平台必填 */
+    owner?: { id: string; name: string };
+    platform?: string;
+}
+
+/** 登记或轮换的结果。clientSecret 只返回这一次，不要写日志或持久化 */
+export interface AgentClientCredentials {
+    clientId: string;
+    clientSecret?: string;
+    clientSecretExpiresAt?: string;
+    previousSecretValidUntil?: string;
 }
 
 export interface AgentGrantProvider {
@@ -208,6 +240,12 @@ export interface AgentGrantProvider {
     listClients?(signal?: AbortSignal): Promise<AgentClient[]>;
     /** 管理员：停用客户端并吊销其名下全部授权；必须带原因 */
     disableClient?(clientId: string, reason: string): Promise<void>;
+    /** 管理员：登记预注册客户端；必须带原因 */
+    registerClient?(draft: AgentClientDraft, reason: string): Promise<AgentClientCredentials>;
+    /** 管理员：修改预注册客户端；是否共享与授权范围不能改 */
+    updateClient?(clientId: string, patch: Partial<Pick<AgentClientDraft, 'name' | 'redirectUris' | 'owner' | 'platform'>>, reason: string): Promise<void>;
+    /** 管理员：轮换密钥。旧密钥在 overlapDays 天内（0–30，默认 7）继续有效，0 表示全部旧密钥立即失效 */
+    rotateClientSecret?(clientId: string, options: { overlapDays?: number }, reason: string): Promise<AgentClientCredentials>;
     /** 管理员（beta.1）：按客户端或用户查看具体授权，结果带授权人 */
     listGrants?(
         filter: { clientId?: string; userId?: string },

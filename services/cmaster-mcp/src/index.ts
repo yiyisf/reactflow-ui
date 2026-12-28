@@ -30,6 +30,7 @@ import { type AuditReader, MemoryAuditReader, PgAuditReader } from './audit/read
 import { startChainHeadExport } from './audit/export.js';
 import { GrantService } from './internal/grants.js';
 import { createSystemApp } from './system/app.js';
+import { ClientAdminService } from './internal/clients.js';
 import { createInternalApp } from './internal/app.js';
 import { observeGauges, observeJobs } from './telemetry.js';
 import { JobScheduler, type JobDefinition } from './jobs/scheduler.js';
@@ -186,6 +187,7 @@ async function main() {
     massRevocation: { windowMs: 10 * 60_000, threshold: config.internal.massRevocationThreshold },
   });
   const internalApp = createInternalApp({
+    clients: new ClientAdminService({ store: oidcStore, audit, logger }),
     grants: grantService,
     governance,
     userHeader: config.governance.userHeader,

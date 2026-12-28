@@ -23,6 +23,22 @@ export class PgOidcStore implements OidcStore {
     );
   }
 
+  async insert(model: string, key: string, payload: Record<string, unknown>, idx: Pick<UpsertIndexes, 'clientId'>) {
+    const res = await this.pool.query(
+      `INSERT INTO ${this.t('oidc_payload')} (model, id, payload, client_id) VALUES ($1, $2, $3, $4) ON CONFLICT (model, id) DO NOTHING`,
+      [model, key, JSON.stringify(payload), idx.clientId ?? null],
+    );
+    return res.rowCount === 1;
+  }
+
+  async replace(model: string, key: string, expected: Record<string, unknown>, payload: Record<string, unknown>) {
+    const res = await this.pool.query(
+      `UPDATE ${this.t('oidc_payload')} SET payload = $4::jsonb, updated_at = now() WHERE model = $1 AND id = $2 AND payload = $3::jsonb`,
+      [model, key, JSON.stringify(expected), JSON.stringify(payload)],
+    );
+    return res.rowCount === 1;
+  }
+
   async find(model: string, key: string): Promise<StoredRecord | undefined> {
     const res = await this.pool.query(
       `SELECT payload, extract(epoch FROM expires_at)::bigint AS exp, extract(epoch FROM consumed_at)::bigint AS consumed

@@ -1,11 +1,12 @@
 /**
- * 预注册客户端（设计 4.4）：服务端智能体平台、团队数字人、固定 client_id 的本地工具。批次 3 起也可以经管理接口登记。
+ * 预注册客户端（设计 4.4）：服务端智能体平台、团队数字人、固定 client_id 的本地工具。
+ * 只用于本机开发；实际环境由管理员经内部接口 POST /internal/admin/clients 登记（会写审计）。
  *
  *   OAUTH_DATABASE_URL=postgres://… npm run client:register -- \
  *     --name "运维智能体平台" --kind confidential --redirect https://agent.example.internal/oauth/callback \
  *     [--scope "cmaster.capability.read cmaster.run"] [--shared] [--owner u123:张三] [--platform "运维智能体平台"] [--id my-client]
  *
- * 机密客户端的密钥只在这里显示一次，库里只存摘要；90 天后过期，届时重新登记同一个 --id 即轮换。
+ * 机密客户端的密钥只在这里显示一次，库里只存摘要；90 天后过期。已登记过的 --id 不能重复登记，换密钥用 rotate-secret 接口。
  */
 import pg from 'pg';
 import { registerClient } from '../src/oauth/clients.js';

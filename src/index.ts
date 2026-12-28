@@ -152,6 +152,8 @@ export type {
     AgentClient,
     AgentGrantProvider,
     AdminAgentGrant,
+    AgentClientDraft,
+    AgentClientCredentials,
     KillSwitch,
     KillSwitchTarget,
 } from './exposure';

@@ -4,7 +4,7 @@
 
 ## 前提
 
-CMASTER 管理员为平台预注册一个机密客户端（`npm run client:register -- --kind confidential …`），得到 `client_id`、`client_secret`（只显示一次，90 天过期）。回调地址必须是 HTTPS 且与登记的一致。
+CMASTER 管理员为平台预注册一个机密客户端（`kind: confidential`，见服务 README「内部接口」），得到 `client_id`、`client_secret`（只显示一次，90 天过期；管理员轮换后旧密钥默认再有效 7 天，请在这期间换上新密钥）。回调地址必须是 HTTPS 且与登记的一致。
 
 ## 接入
 

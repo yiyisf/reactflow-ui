@@ -69,7 +69,7 @@ export interface CapabilityAnalysis {
     blockers: Array<{ taskRef?: string; message: string }>;
 }
 
-/** 开放清单里的一项（设计 5.2.1）。开放给谁沿用 CMASTER 按组织开放流程的权限，这里不配置 */
+/** 开放清单里的一项（设计 5.2.1）。开放给谁沿用 CMASTER 现有的流程授权（个人按人或按组织，API 账号按账号），这里不配置 */
 export interface OpenListEntry {
     capabilityId: string;
     workflowName: string;

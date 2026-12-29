@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { ViewMode } from '../../types/workflow';
 import './ModeSlider.css';
 
@@ -10,8 +10,8 @@ const MODES: { id: ViewMode; label: string; title: string }[] = [
 ];
 
 export default function ModeSlider() {
-    const viewMode = useWorkflowStore((s) => s.viewMode);
-    const setViewMode = useWorkflowStore((s) => s.setViewMode);
+    const viewMode = useActiveWorkflowStore((s) => s.viewMode);
+    const setViewMode = useActiveWorkflowStore((s) => s.setViewMode);
     const btnRefs = useRef<(HTMLButtonElement | null)[]>([]);
     const [knob, setKnob] = useState({ x: 2, w: 0 });
 

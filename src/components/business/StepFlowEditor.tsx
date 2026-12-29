@@ -18,6 +18,7 @@ import { LoopDoWhileCard } from './LoopDoWhileCard';
 import { RunStoryTimeline } from './RunStoryTimeline';
 import { executeLocalSandboxDryRunAsync, type SandboxCmasterOptions } from '../../utils/localSandboxEngine';
 import { validateWorkflow } from '../../utils/validator';
+import { useActiveRuleEngine, useComponentKeyboardScope } from '../../store/ideStoresContext';
 import type { LibraryCatalog } from '../../library/catalog';
 import { applyUpgradeToValues, collectReferencedOutputKeys } from '../../library/diff';
 import type { WorkflowLevel } from '../../types/workflowLibrary';
@@ -111,6 +112,10 @@ export const StepFlowEditor: React.FC<StepFlowEditorProps> = ({
   onRedo,
   validationResults,
 }) => {
+  const editorRootRef = useRef<HTMLDivElement>(null);
+  const { isKeyboardActive, markActive } = useComponentKeyboardScope(editorRootRef);
+  const activeRuleEngine = useActiveRuleEngine();
+
   const model: BusinessWorkflowModel = useMemo(() => {
     return decompileWorkflowDefToStepModel(workflowDef, registry);
   }, [workflowDef, registry]);
@@ -141,8 +146,8 @@ export const StepFlowEditor: React.FC<StepFlowEditorProps> = ({
   // ── 校验：业务字段校验 + 工作流校验器（按任务引用名归类） ──
   const issues = useMemo(() => {
     const map = validateBusinessSteps(steps, registry);
-    return mergeWorkflowValidation(map, validationResults ?? (workflowDef ? validateWorkflow(workflowDef) : null));
-  }, [steps, registry, validationResults, workflowDef]);
+    return mergeWorkflowValidation(map, validationResults ?? (workflowDef ? validateWorkflow(workflowDef, { ruleEngine: activeRuleEngine }) : null));
+  }, [steps, registry, validationResults, workflowDef, activeRuleEngine]);
 
   const simStale = useMemo(
     () => !!simResults && simDefSnapshot !== JSON.stringify(workflowDef ?? null),
@@ -192,6 +197,7 @@ export const StepFlowEditor: React.FC<StepFlowEditorProps> = ({
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
+      if (!isKeyboardActive()) return;
       const key = e.key.toLowerCase();
       if (key === 's') {
         if (!onSave || !workflowDef) return;
@@ -211,7 +217,7 @@ export const StepFlowEditor: React.FC<StepFlowEditorProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onSave, workflowDef, readOnly, undo, redo, picker, confirmState]);
+  }, [isKeyboardActive, onSave, workflowDef, readOnly, undo, redo, picker, confirmState]);
 
   const updateModelAndEmit = (newSteps: BusinessStep[]) => {
     emit(compileStepModelToWorkflowDef({ ...model, steps: newSteps }, registry));
@@ -343,6 +349,9 @@ export const StepFlowEditor: React.FC<StepFlowEditorProps> = ({
   return (
     <BusinessEditorContext.Provider value={ctxValue}>
     <div
+      ref={editorRootRef}
+      onPointerDownCapture={markActive}
+      onFocusCapture={markActive}
       style={{
         display: 'flex',
         flexDirection: 'column',

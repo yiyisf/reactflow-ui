@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import type { WorkflowInstance } from '../../types/conductor';
 import type { WorkflowTemplate, TemplateCategory } from '../../template/types';
@@ -21,7 +21,7 @@ export const TemplateExtractor: React.FC<TemplateExtractorProps> = ({
   onClose,
   onPublished,
 }) => {
-  const { theme, themeColor } = useWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+  const { theme, themeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
   // 提取初始结果
   const initialResult = useMemo(() => {
     return extractTemplateFromInstance({

@@ -9,7 +9,6 @@ import ReactFlow, {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 
-import useWorkflowStore from '../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
 import { TASK_TYPES, CATEGORY_VISIBILITY } from '../config/taskTypes';
 import TaskNode from './nodes/TaskNode';
@@ -34,7 +33,7 @@ import { useConfirm } from '../hooks/useConfirm';
 import { useToast } from '../hooks/useToast';
 import { ExecutionActions } from '../types/workflow';
 import useAiStoreSingleton from '../store/aiStore';
-import { useIdeStoresOptional } from '../store/ideStoresContext';
+import { useActiveWorkflowStore, useActiveWorkflowStoreApi, useIdeStoresOptional } from '../store/ideStoresContext';
 import { parseWorkflow } from '../parser/conductorParser';
 import { getLayoutedElements } from '../layout/autoLayout';
 import { buildDataFlowGraph } from '../services/wlsp/workflowLsp';
@@ -77,7 +76,8 @@ const WorkflowDesigner: React.FC<WorkflowDesignerProps> = ({
     onRequestImport,
     executionActions,
 }) => {
-    const { nodes, edges, onNodesChange, onEdgesChange, mode, viewMode, selectedTask, setSelectedTask, selectTaskAction, theme, edgeType, addNode, nodesLocked, executionData, validationResults, isDetailPanelOpen, setIsDetailPanelOpen, workflowDef, setWorkflow, dynamicRuntimeTasksByFork, layoutDirection, simState, isSimRunning, workflowLoadKey, showDataLineage } = useWorkflowStore(useShallow((s) => ({
+    const wfStoreApi = useActiveWorkflowStoreApi();
+    const { nodes, edges, onNodesChange, onEdgesChange, mode, viewMode, selectedTask, setSelectedTask, selectTaskAction, theme, edgeType, addNode, nodesLocked, executionData, validationResults, isDetailPanelOpen, setIsDetailPanelOpen, workflowDef, setWorkflow, dynamicRuntimeTasksByFork, layoutDirection, simState, isSimRunning, workflowLoadKey, showDataLineage } = useActiveWorkflowStore(useShallow((s) => ({
             nodes: s.nodes,
             edges: s.edges,
             onNodesChange: s.onNodesChange,
@@ -280,12 +280,12 @@ const WorkflowDesigner: React.FC<WorkflowDesignerProps> = ({
     useShortcuts({ confirm, showToast, onSave });
 
     // 沙箱试运行的提示（空流程、执行出错）
-    const sandboxNotice = useWorkflowStore((s) => s.sandboxNotice);
+    const sandboxNotice = useActiveWorkflowStore((s) => s.sandboxNotice);
     useEffect(() => {
         if (!sandboxNotice) return;
         showToast(sandboxNotice.text, sandboxNotice.type);
-        useWorkflowStore.getState().clearSandboxNotice();
-    }, [sandboxNotice, showToast]);
+        wfStoreApi.getState().clearSandboxNotice();
+    }, [sandboxNotice, showToast, wfStoreApi]);
 
     // 监听选中任务变化，自动定位 (Locate)
     useEffect(() => {

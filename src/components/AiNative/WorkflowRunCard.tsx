@@ -3,7 +3,7 @@ import { CircleCheck, CircleX, Play, X } from 'lucide-react';
 import { parseWorkflowInputParams } from '../../types/conductor';
 import type { WorkflowDef, WorkflowInstance } from '../../types/conductor';
 import { coerceRunInputs } from './runInputs';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import UnsavedRunNotice from '../UnsavedRunNotice';
 import { CMASTER_RESERVED_INPUT } from '../../cmaster/types';
 import { stripReservedInput } from '../../cmaster/context';
@@ -64,7 +64,7 @@ const WorkflowRunCard: React.FC<WorkflowRunCardProps> = ({
     const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const cancelledRef = useRef(false);
     // R19：运行卡片同样按「名称 + 版本」启动已保存的版本；只在填写表单时计算，避免运行中反复序列化定义
-    const hasUnsavedChanges = useWorkflowStore(st => phase === 'form' && st.workflowDef !== null && st.hasUnsavedChanges());
+    const hasUnsavedChanges = useActiveWorkflowStore(st => phase === 'form' && st.workflowDef !== null && st.hasUnsavedChanges());
 
     useEffect(() => {
         return () => {

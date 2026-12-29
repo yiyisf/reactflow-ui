@@ -9,10 +9,9 @@ import React from 'react';
 import WorkflowDesigner from '../WorkflowDesigner';
 import TaskDetailPanel from '../TaskDetailPanel';
 import ExecutionTaskPanel from '../ExecutionTaskPanel';
-import useWorkflowStore from '../../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
 import useAiStoreSingleton from '../../store/aiStore';
-import { useIdeStoresOptional } from '../../store/ideStoresContext';
+import { useIdeStoresOptional, useActiveWorkflowStore } from '../../store/ideStoresContext';
 import type { ExecutionActions } from '../../types/workflow';
 import type { WorkflowDef } from '../../types/conductor';
 
@@ -27,7 +26,7 @@ const CanvasPreview: React.FC<CanvasPreviewProps> = ({
     onRequestImport,
     executionActions,
 }) => {
-    const { mode, theme, selectedTask, isDetailPanelOpen, setIsDetailPanelOpen, selectTaskAction, setSelectedTask } = useWorkflowStore(useShallow((s) => ({
+    const { mode, theme, selectedTask, isDetailPanelOpen, setIsDetailPanelOpen, selectTaskAction, setSelectedTask } = useActiveWorkflowStore(useShallow((s) => ({
             mode: s.mode,
             theme: s.theme,
             selectedTask: s.selectedTask,

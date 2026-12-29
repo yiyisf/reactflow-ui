@@ -14,7 +14,7 @@
 import React from 'react';
 import { ArrowUpDown, Check, Sparkles, TriangleAlert, X } from 'lucide-react';
 import type { ProposedChange } from '../../store/aiStore';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 
 interface ReviewBarProps {
     proposal: ProposedChange | null;
@@ -29,7 +29,7 @@ const LEVEL_LABEL: Record<string, { label: string; color: string; bg: string }> 
 };
 
 const ReviewBar: React.FC<ReviewBarProps> = ({ proposal, onAccept, onReject }) => {
-    const currentDef = useWorkflowStore(s => s.workflowDef);
+    const currentDef = useActiveWorkflowStore(s => s.workflowDef);
 
     if (!proposal) return null;
 

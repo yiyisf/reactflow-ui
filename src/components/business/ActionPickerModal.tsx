@@ -7,7 +7,7 @@ import type { LibraryCatalog } from '../../library/catalog';
 import { collectLibraryDomains, filterPickableActions, libraryDomainOf } from '../../library/projections';
 import { useLibraryCatalogSnapshot } from '../../library/useLibraryCatalog';
 import { useShallow } from 'zustand/react/shallow';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { X } from 'lucide-react';
 import { CmIcon } from '../icons/CmIcon';
 
@@ -46,7 +46,7 @@ export const ActionPickerModal: React.FC<ActionPickerModalProps> = ({
   libraryCatalog,
 }) => {
   const catalogState = useLibraryCatalogSnapshot(libraryCatalog);
-  const { theme, themeColor } = useWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+  const { theme, themeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
   const [selectedCategory, setSelectedCategory] = useState<ActionCategory | 'all'>('all');
   /** 选中的业务域；非 null 时只显示该业务域下的流程库动作（与分类选中互斥） */
   const [selectedDomain, setSelectedDomain] = useState<string | null>(null);

@@ -1,9 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
-import useWorkflowStore from '../../store/workflowStore';
 import { useShallow } from 'zustand/react/shallow';
 import useAiStoreSingleton from '../../store/aiStore';
 import useLibraryStoreSingleton from '../../store/libraryStore';
-import { useIdeStoresOptional } from '../../store/ideStoresContext';
+import {
+  useIdeStoresOptional,
+  useActiveWorkflowStore,
+  useActiveWorkflowStoreApi,
+  useIsIdeKeyboardActive,
+} from '../../store/ideStoresContext';
 import { AgentRunner } from '../../services/ai/agentRunner';
 import { toolRegistry as toolRegistrySingleton } from '../../services/ai/toolRegistry';
 import { AI_NOT_CONFIGURED_MESSAGE, isAiConfigured, type AIServiceConfig } from '../../services/aiService';
@@ -45,7 +49,9 @@ const ICON_14 = { size: 14, strokeWidth: 1.75, 'aria-hidden': true } as const;
 const ON_AI = 'var(--cm-surface-0)';
 
 export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConfig }) => {
-  const { inlineCopilotTaskRef, setInlineCopilotTaskRef, selectedTask, workflowDef, taskMap, addNode, updateTask, selectTaskAction } = useWorkflowStore(useShallow((s) => ({
+  const wfStoreApi = useActiveWorkflowStoreApi();
+  const isKeyboardActive = useIsIdeKeyboardActive();
+  const { inlineCopilotTaskRef, setInlineCopilotTaskRef, selectedTask, workflowDef, taskMap, addNode, updateTask, selectTaskAction } = useActiveWorkflowStore(useShallow((s) => ({
           inlineCopilotTaskRef: s.inlineCopilotTaskRef,
           setInlineCopilotTaskRef: s.setInlineCopilotTaskRef,
           selectedTask: s.selectedTask,
@@ -60,7 +66,7 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
   const activeAiStore = ideStores?.aiStore ?? useAiStoreSingleton;
   const storeConfig = activeAiStore((s) => s.config);
   const isStreaming = activeAiStore((s) => s.isStreaming);
-  const mode = useWorkflowStore((s) => s.mode);
+  const mode = useActiveWorkflowStore((s) => s.mode);
   const runnerRef = useRef<AgentRunner | null>(null);
   useEffect(() => () => { runnerRef.current?.abort(); }, []);
   const [prompt, setPrompt] = useState('');
@@ -71,12 +77,13 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
   const targetRef = inlineCopilotTaskRef || selectedTask?.taskReferenceName || null;
   const targetTask = targetRef ? taskMap[targetRef] : null;
 
-  // Global keyboard shortcut: Cmd+K / Ctrl+K opens Inline Canvas Copilot
+  // Global keyboard shortcut: Cmd+K / Ctrl+K opens Inline Canvas Copilot (scoped to active IDE instance)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (!isKeyboardActive()) return;
         e.preventDefault();
-        const state = useWorkflowStore.getState();
+        const state = wfStoreApi.getState();
         if (state.inlineCopilotTaskRef) {
           state.setInlineCopilotTaskRef(null);
         } else {
@@ -87,12 +94,13 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
           state.setInlineCopilotTaskRef(fallbackRef);
         }
       } else if (e.key === 'Escape' && inlineCopilotTaskRef) {
+        if (!isKeyboardActive()) return;
         setInlineCopilotTaskRef(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [inlineCopilotTaskRef, setInlineCopilotTaskRef]);
+  }, [wfStoreApi, isKeyboardActive, inlineCopilotTaskRef, setInlineCopilotTaskRef]);
 
   useEffect(() => {
     if (inlineCopilotTaskRef) {
@@ -105,7 +113,7 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
 
   const upstreamTasks =
     workflowDef && targetRef && targetRef !== '__canvas_root__'
-      ? getUpstreamAncestors(workflowDef as any, targetRef)
+      ? getUpstreamAncestors(workflowDef, targetRef)
       : [];
 
   // Quick actions are ordinary (undoable) canvas edits through the store's own actions — not AI.
@@ -158,7 +166,7 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
     // "prompt as node name" fallback when nothing is configured.
     const config = { ...storeConfig, ...(aiConfig ?? {}) };
     if (!isAiConfigured(config)) {
-      setStatusMsg({ tone: 'warning', text: ideStores ? '未配置 AI 服务。请点击 AI 对话面板右上角的设置按钮填写 API Key 后重试。' : AI_NOT_CONFIGURED_MESSAGE });
+      setStatusMsg({ tone: 'warning', text: ideStores?.hasCommandCenter ? '未配置 AI 服务。请点击 AI 对话面板右上角的设置按钮填写 API Key 后重试。' : AI_NOT_CONFIGURED_MESSAGE });
       return;
     }
     if (isStreaming) {
@@ -173,7 +181,7 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
       upstreamTasks.map((u) => u.taskReferenceName),
     );
 
-    if (ideStores) {
+    if (ideStores?.hasCommandCenter) {
       // Inside <AiWorkflowIDE>: hand the instruction to the chat's AgentRunner, which applies the
       // host's aiPermissions, system prompt and proposal pipeline (normalize / verify / pin,
       // builds on a pending proposal instead of replacing it).
@@ -184,19 +192,29 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
       return;
     }
 
-    // Standalone canvas (WorkflowIDE): run the same AgentRunner against the shared stores.
+    // Inside <WorkflowIDE> or standalone canvas: run AgentRunner against the active instance's stores.
+    const activeLibraryStore = ideStores?.libraryStore ?? useLibraryStoreSingleton;
+    const activeToolRegistry = ideStores?.toolRegistry ?? toolRegistrySingleton;
     if (aiConfig) activeAiStore.getState().setConfig({ ...aiConfig });
     const runner = runnerRef.current ?? new AgentRunner(
-      () => ({ aiPermissions: { canEdit: useWorkflowStore.getState().mode !== 'run' } }),
-      { aiStore: useAiStoreSingleton, libraryStore: useLibraryStoreSingleton, toolRegistry: toolRegistrySingleton },
+      () => ({ aiPermissions: { canEdit: wfStoreApi.getState().mode !== 'run' } }),
+      {
+        aiStore: activeAiStore,
+        libraryStore: activeLibraryStore,
+        toolRegistry: activeToolRegistry,
+        workflowStore: wfStoreApi,
+        ruleEngine: ideStores?.ruleEngine,
+        schemaRegistry: ideStores?.schemaRegistry,
+        libraryCatalog: ideStores?.libraryCatalog,
+      },
     );
     runnerRef.current = runner;
     setLoading(true);
     setStatusMsg({ tone: 'working', text: '正在基于当前节点上下文生成变更方案…' });
     try {
-      const before = useAiStoreSingleton.getState().pendingProposal?.id;
+      const before = activeAiStore.getState().pendingProposal?.id;
       await runner.send(instruction);
-      const st = useAiStoreSingleton.getState();
+      const st = activeAiStore.getState();
       if (st.pendingProposal && st.pendingProposal.id !== before) {
         setPrompt('');
         setStatusMsg({ tone: 'success', text: '已生成变更方案，请在画布上方确认应用或放弃。' });

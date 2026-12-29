@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { ExecutionActions } from '../types/workflow';
 import { getStatusMeta } from '../utils/statusMeta';
@@ -29,7 +29,7 @@ const formatTime = (ts?: number) =>
  * 运行态任务详情面板 — 与定义态 TaskDetailPanel 样式对齐，全高侧边布局
  */
 const ExecutionTaskPanel: React.FC<ExecutionTaskPanelProps> = ({ executionActions }) => {
-    const { selectedTask, selectedTaskInstance, setSelectedTask, setSelectedTaskInstance, executionData, workflowInstance } = useWorkflowStore(useShallow((s) => ({
+    const { selectedTask, selectedTaskInstance, setSelectedTask, setSelectedTaskInstance, executionData, workflowInstance } = useActiveWorkflowStore(useShallow((s) => ({
             selectedTask: s.selectedTask,
             selectedTaskInstance: s.selectedTaskInstance,
             setSelectedTask: s.setSelectedTask,

@@ -357,7 +357,12 @@ function generateInitialSessionId(): string {
 
 // ─── Store factory ────────────────────────────────────────────────────────────
 
-const createAiStoreCreator = (): StateCreator<AiStore> =>
+export interface CreateAiStoreOptions {
+    /** Reads the active canvas WorkflowDef for this IDE instance (falls back to default workflowStore singleton). */
+    getBaselineDef?: () => WorkflowDef | null;
+}
+
+const createAiStoreCreator = (options?: CreateAiStoreOptions): StateCreator<AiStore> =>
         (set, get) => ({
             config: {
                 provider: 'auto',
@@ -566,7 +571,7 @@ const createAiStoreCreator = (): StateCreator<AiStore> =>
             setProposal: (proposal) => {
                 const id = `prop_${Date.now()}`;
                 // Snapshot the current canvas state so ReviewBar can detect stale proposals
-                const currentDef = useWorkflowStore.getState().workflowDef;
+                const currentDef = options?.getBaselineDef ? options.getBaselineDef() : useWorkflowStore.getState().workflowDef;
                 const baselineHash = JSON.stringify(currentDef);
                 set(s => ({
                     pendingProposal: { ...proposal, id, baselineHash },
@@ -745,8 +750,11 @@ export function mergePersistedAiState<T extends { config: AiConfig; metrics: AiM
  *                    `<AiWorkflowIDE>` on the same page to avoid them clobbering
  *                    each other's persisted config.
  */
-export function createAiStore(persistKey: string | false = 'ai-workflow-config') {
-    const storeCreator = createAiStoreCreator();
+export function createAiStore(
+    persistKey: string | false = 'ai-workflow-config',
+    options?: CreateAiStoreOptions,
+) {
+    const storeCreator = createAiStoreCreator(options);
     if (persistKey === false) {
         return create<AiStore>()(storeCreator);
     }

@@ -1,7 +1,7 @@
 import { WORKFLOW_RULES, TASK_RULES } from './validationRules';
 import { WorkflowDef, TaskDef } from '../types/conductor';
 import { ValidationItem, ValidationResults } from '../types/workflow';
-import { ruleEngine } from '../services/ai/ruleEngine';
+import { ruleEngine, type RuleEngine } from '../services/ai/ruleEngine';
 import { buildDataFlowGraph } from '../services/wlsp/workflowLsp';
 import { analyzeCmasterUsage } from '../cmaster/analyze';
 
@@ -91,7 +91,10 @@ const executeRules = (target: any, rules: ValidationRule[], context: ValidationC
 /**
  * 校验整个工作流定义
  */
-export const validateWorkflow = (workflowDef: WorkflowDef | null): ValidationResults => {
+export const validateWorkflow = (
+    workflowDef: WorkflowDef | null,
+    options?: { ruleEngine?: RuleEngine },
+): ValidationResults => {
     const errors: ValidationItem[] = [];
     const warnings: ValidationItem[] = [];
     const context: ValidationContext = {
@@ -229,8 +232,9 @@ export const validateWorkflow = (workflowDef: WorkflowDef | null): ValidationRes
     }
 
     // 4. Custom rules from rule engine (injected by integrators)
-    if (ruleEngine.hasRules()) {
-        const custom = ruleEngine.runAll(workflowDef);
+    const activeRuleEngine = options?.ruleEngine ?? ruleEngine;
+    if (activeRuleEngine.hasRules()) {
+        const custom = activeRuleEngine.runAll(workflowDef);
         errors.push(...custom.errors);
         warnings.push(...custom.warnings);
     }

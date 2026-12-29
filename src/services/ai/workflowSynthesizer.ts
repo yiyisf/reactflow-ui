@@ -641,8 +641,9 @@ export function applyTaskConfigurations(
 export function verifyWorkflowSemantics(
     def: WorkflowDef,
     autoFixedPrior: string[] = [],
+    options?: { ruleEngine?: import('./ruleEngine').RuleEngine },
 ): VerificationSummary {
-    const baseValidation = validateWorkflow(def);
+    const baseValidation = validateWorkflow(def, { ruleEngine: options?.ruleEngine });
     const errors: ValidationItem[] = [...baseValidation.errors];
     const warnings: ValidationItem[] = [...baseValidation.warnings];
 

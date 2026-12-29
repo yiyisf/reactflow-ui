@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import type { CapabilityExposureProvider } from '../../exposure/types';
 import { CapabilityExposurePanel } from './CapabilityExposurePanel';
 
@@ -15,7 +15,7 @@ export interface CapabilityExposureEntryProps {
 
 /** 工具栏入口「登记为 AI 能力」（v1.4.0）。宿主接了 `capabilities` 扩展点、画布上有命名的流程时显示 */
 export function CapabilityExposureEntry({ provider, disabled, onChanged }: CapabilityExposureEntryProps) {
-    const workflowDef = useWorkflowStore((s) => s.workflowDef);
+    const workflowDef = useActiveWorkflowStore((s) => s.workflowDef);
     const [open, setOpen] = useState(false);
     if (!provider || disabled) return null;
     const hasName = !!workflowDef?.name;

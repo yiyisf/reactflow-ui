@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import type { WorkflowDef } from '../../types/conductor';
 import type { WorkflowTemplate, TemplateCategory } from '../../template/types';
@@ -31,7 +31,7 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
   templateStore = defaultTemplateStore,
   onSandboxRun,
 }) => {
-  const { theme, themeColor } = useWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+  const { theme, themeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
   const [selectedCategory, setSelectedCategory] = useState<TemplateCategory | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeWizardTemplate, setActiveWizardTemplate] = useState<WorkflowTemplate | null>(null);

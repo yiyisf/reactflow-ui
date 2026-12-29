@@ -108,7 +108,12 @@ export type { RunStoryTimelineProps } from './components/business/RunStoryTimeli
 // ── 流程库数据源（LibraryProvider）：Provider 接口 / 目录 / 投影 ─────────────
 export * from './library';
 export type { WorkflowLevel, WorkflowLibraryItem } from './types/workflowLibrary';
+export { SchemaRegistry } from './services/ai/schemaRegistry';
 export type { TaskSchema } from './services/ai/schemaRegistry';
+export { RuleEngine } from './services/ai/ruleEngine';
+export type { CustomValidationRule } from './services/ai/ruleEngine';
+export { createWorkflowStore } from './store/workflowStore';
+export type { WorkflowStoreInstance, WorkflowStoreOptions } from './store/workflowStore';
 
 // ── v1.3.0: 扩展点注册（IdeProviders）与接入埋点（TelemetrySink） ───────────
 export { WorkflowIdeProvider, useIdeProviders } from './providers/WorkflowIdeProvider';

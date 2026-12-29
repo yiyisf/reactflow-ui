@@ -45,7 +45,7 @@ export interface CustomValidationRule {
     validate: (workflowDef: WorkflowDef) => ValidationItem[];
 }
 
-class RuleEngine {
+export class RuleEngine {
     private rules: CustomValidationRule[] = [];
 
     setRules(rules: CustomValidationRule[]): void {

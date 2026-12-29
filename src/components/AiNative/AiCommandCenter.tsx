@@ -29,8 +29,7 @@ import {
     X,
 } from 'lucide-react';
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import useWorkflowStore from '../../store/workflowStore';
-import { useIdeStores } from '../../store/ideStoresContext';
+import { useIdeStores, useActiveWorkflowStore, useActiveWorkflowStoreApi } from '../../store/ideStoresContext';
 import { AgentRunner, formatPlanForModel, formatClarificationAnswer } from '../../services/ai/agentRunner';
 import type { AgentRunnerOptions } from '../../services/ai/agentRunner';
 import { resolveMemoryBudgets, type MemoryBudgetConfig } from '../../services/ai/conversationMemory';
@@ -324,7 +323,8 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
     onReject,
     onRegisterRunnerReset,
 }) => {
-    const { aiStore, libraryStore, toolRegistry, libraryCatalog, sessionManager } = useIdeStores();
+    const { workflowStore, aiStore, libraryStore, toolRegistry, ruleEngine, schemaRegistry, libraryCatalog, sessionManager } = useIdeStores();
+    const wfStoreApi = useActiveWorkflowStoreApi();
     useLibraryCatalogSnapshot(libraryCatalog);
     const {
         activeSessionId,
@@ -376,15 +376,15 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
         setPendingAutoSend,
     } = aiStore();
 
-    const workflowDef = useWorkflowStore(s => s.workflowDef);
-    const selectedTask = useWorkflowStore(s => s.selectedTask);
-    const isSandboxInstance = useWorkflowStore(s => s.workflowInstance?.isSandbox === true);
-    const selectTaskAction = useWorkflowStore(s => s.selectTaskAction);
-    const mode = useWorkflowStore(s => s.mode);
-    const workflowInstance = useWorkflowStore(s => s.workflowInstance);
-    const executionData = useWorkflowStore(s => s.executionData);
-    const validationResults = useWorkflowStore(s => s.validationResults);
-    const taskMap = useWorkflowStore(s => s.taskMap);
+    const workflowDef = useActiveWorkflowStore(s => s.workflowDef);
+    const selectedTask = useActiveWorkflowStore(s => s.selectedTask);
+    const isSandboxInstance = useActiveWorkflowStore(s => s.workflowInstance?.isSandbox === true);
+    const selectTaskAction = useActiveWorkflowStore(s => s.selectTaskAction);
+    const mode = useActiveWorkflowStore(s => s.mode);
+    const workflowInstance = useActiveWorkflowStore(s => s.workflowInstance);
+    const executionData = useActiveWorkflowStore(s => s.executionData);
+    const validationResults = useActiveWorkflowStore(s => s.validationResults);
+    const taskMap = useActiveWorkflowStore(s => s.taskMap);
     const libraryItems = libraryStore(s => s.items);
 
     const [inputValue, setInputValue] = useState('');
@@ -430,6 +430,9 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
             aiStore,
             libraryStore,
             toolRegistry,
+            workflowStore: workflowStore ?? wfStoreApi,
+            ruleEngine,
+            schemaRegistry,
             libraryCatalog,
             acquireTurnLock: sessionManager ? () => sessionManager.acquireTurnLock() : undefined,
         },
@@ -727,13 +730,13 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
 
     const handleRepairAction = useCallback((action: RepairAction) => {
         if (!isRepairActionExecutable(action, {
-            onRerunFromTask: useWorkflowStore.getState().workflowInstance?.isSandbox ? undefined : executionActions?.onRerunFromTask,
-            onSkipTask: useWorkflowStore.getState().workflowInstance?.isSandbox ? undefined : executionActions?.onSkipTask,
-            onRetry: useWorkflowStore.getState().workflowInstance?.isSandbox ? undefined : executionActions?.onRetry,
+            onRerunFromTask: wfStoreApi.getState().workflowInstance?.isSandbox ? undefined : executionActions?.onRerunFromTask,
+            onSkipTask: wfStoreApi.getState().workflowInstance?.isSandbox ? undefined : executionActions?.onSkipTask,
+            onRetry: wfStoreApi.getState().workflowInstance?.isSandbox ? undefined : executionActions?.onRetry,
             canEditDefinition: canEditForRepair,
         })) return;
         onAiEvent?.({ type: 'repair:confirmed', timestamp: Date.now(), repairActionType: action.type });
-        const instance = useWorkflowStore.getState().workflowInstance;
+        const instance = wfStoreApi.getState().workflowInstance;
         const wfId = instance?.workflowId ?? '';
         const diagnosis = aiStore.getState().pendingRepair?.diagnosis ?? '';
         switch (action.type) {
@@ -751,7 +754,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
                 break;
             case 'modify_def': {
                 clearRepair();
-                useWorkflowStore.getState().setMode('edit');
+                wfStoreApi.getState().setMode('edit');
                 const modelText = `请根据下面的故障诊断修改工作流定义，并生成变更方案供我确认：\n诊断：${diagnosis}\n修改建议：${action.label}${action.description ? `（${action.description}）` : ''}`;
                 runner.send(`按修复建议修改工作流：${action.label}`, { modelText });
                 break;
@@ -760,7 +763,7 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
         aiStore.getState().addSessionNote(`用户执行了修复操作：${action.label}`, { source: 'card', category: 'decision' });
         onAiEvent?.({ type: 'repair:executed', timestamp: Date.now(), repairActionType: action.type });
         clearRepair();
-    }, [executionActions, clearRepair, onAiEvent, pollRepairOutcome, canEditForRepair, aiStore, runner]);
+    }, [wfStoreApi, executionActions, clearRepair, onAiEvent, pollRepairOutcome, canEditForRepair, aiStore, runner]);
 
     const handleDismissRepair = useCallback(() => {
         clearRepair();
@@ -770,10 +773,10 @@ const AiCommandCenter: React.FC<AiCommandCenterProps> = ({
     const handleUndo = useCallback(() => {
         const prev = popUndo();
         if (!prev) return;
-        useWorkflowStore.getState().setWorkflow(prev);
-        useWorkflowStore.getState().setMode('edit');
+        wfStoreApi.getState().setWorkflow(prev);
+        wfStoreApi.getState().setMode('edit');
         onAiEvent?.({ type: 'undo:applied', timestamp: Date.now() });
-    }, [popUndo, onAiEvent]);
+    }, [wfStoreApi, popUndo, onAiEvent]);
 
     const welcomeChips = buildWelcomeChips(!!workflowDef, libraryItems);
     const hasLibrary = libraryItems.length > 0 || !!libraryCatalog?.hasProvider();

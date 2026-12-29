@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import './ParameterSuggester.css';
 import { WlspCompletionItem, ValueType } from '../../services/wlsp/workflowLsp';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { X, Zap } from 'lucide-react';
 
 export interface Suggestion {
@@ -46,8 +46,8 @@ const ParameterSuggester: React.FC<ParameterSuggesterProps> = ({
     onRequestAiHint,
     aiLoading = false,
 }) => {
-    const theme = useWorkflowStore((s) => s.theme);
-    const themeColor = useWorkflowStore((s) => s.themeColor);
+    const theme = useActiveWorkflowStore((s) => s.theme);
+    const themeColor = useActiveWorkflowStore((s) => s.themeColor);
     const [activeCategory, setActiveCategory] = useState<'all' | 'upstream' | 'workflow_input' | 'variable' | 'system'>('all');
     const [query, setQuery] = useState('');
     const [activeIndex, setActiveIndex] = useState(0);

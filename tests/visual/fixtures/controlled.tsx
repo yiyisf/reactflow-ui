@@ -23,7 +23,7 @@ function Host() {
     const [def, setDef] = useState<WorkflowDef>(INITIAL);
     w.__hostDef = def;
     w.__loadFlow = setDef;
-    return <WorkflowIDE workflowDef={def} onWorkflowChange={setDef} uiMode="pro" theme="dark" />;
+    return <WorkflowIDE workflowDef={def} onWorkflowChange={setDef} uiMode="pro" theme="dark" workflowStore={useWorkflowStore} />;
 }
 
 createRoot(document.getElementById('root')!).render(<Host />);

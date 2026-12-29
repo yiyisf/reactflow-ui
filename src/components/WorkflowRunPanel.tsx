@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore, useActiveWorkflowStoreApi } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { parseWorkflowInputParams, WorkflowInputParam } from '../types/conductor';
 import { WorkflowInstance } from '../types/conductor';
@@ -26,7 +26,8 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
     onPollExecution,
     executionPollInterval = 3000,
 }) => {
-    const { workflowDef, showRunPanel, setShowRunPanel, setRunState, importExecutionJSON, setMode, hasUnsavedChanges } = useWorkflowStore(useShallow((s) => ({
+    const wfStoreApi = useActiveWorkflowStoreApi();
+    const { workflowDef, showRunPanel, setShowRunPanel, setRunState, importExecutionJSON, setMode, hasUnsavedChanges } = useActiveWorkflowStore(useShallow((s) => ({
             workflowDef: s.workflowDef,
             // R19：定义或保存基线一变就重新计算（hasUnsavedChanges 读的是 store 当前值）
             // 只在面板打开时计算，避免拖拽等高频更新时反复序列化整个定义
@@ -61,7 +62,7 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
     // R2: one poller at a time. Cancelled on unmount, on re-trigger and when the user leaves run mode.
     const pollerRef = useRef<ExecutionPoller | null>(null);
     useEffect(() => {
-        const unsubscribe = useWorkflowStore.subscribe((state, prev) => {
+        const unsubscribe = wfStoreApi.subscribe((state, prev) => {
             if (prev.mode === 'run' && state.mode !== 'run' && pollerRef.current) {
                 pollerRef.current.cancel();
                 pollerRef.current = null;
@@ -73,7 +74,7 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
             pollerRef.current?.cancel();
             pollerRef.current = null;
         };
-    }, []);
+    }, [wfStoreApi]);
 
     // Reset state when panel opens
     useEffect(() => {
@@ -185,7 +186,7 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
                 maxInterval: 15000,
                 maxFailures: 5,
                 // Never pull a user who went back to editing into run mode.
-                shouldContinue: () => useWorkflowStore.getState().mode === 'run',
+                shouldContinue: () => wfStoreApi.getState().mode === 'run',
                 onInstance: (instance) => importExecutionJSON(instance),
                 onDone: () => setRunState('done', workflowId, null),
                 onGiveUp: (message) => setRunState('error', workflowId, message),
@@ -197,7 +198,7 @@ const WorkflowRunPanel: React.FC<WorkflowRunPanelProps> = ({
             setIsSubmitting(false);
         }
     }, [onTriggerExecution, onPollExecution, workflowDef, getInputObject, params,
-        setRunState, setShowRunPanel, importExecutionJSON, setMode, executionPollInterval]);
+        setRunState, setShowRunPanel, importExecutionJSON, setMode, executionPollInterval, wfStoreApi]);
 
     if (!showRunPanel || !workflowDef) return null;
 

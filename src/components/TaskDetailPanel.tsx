@@ -1,6 +1,6 @@
 import { restoreRedacted, unresolvedRedactionMessage } from '../services/ai/redact';
 import { memo, useState, useEffect, useMemo, useRef } from 'react';
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveSchemaRegistry, useActiveWorkflowStore, useActiveWorkflowStoreApi } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { TaskDef } from '../types/conductor';
 import { AIServiceConfig, AI_NOT_CONFIGURED_MESSAGE, callAICopilot, generateTaskParameters, isAiConfigured } from '../services/aiService';
@@ -52,7 +52,9 @@ function detectDynamicForkMode(task: TaskDef | null | undefined): 'classic' | 't
 }
 
 const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailPanelProps) => {
-    const { mode, updateTask, workflowDef, executionData, workflowInstance, lastRefactorNotice, clearRefactorNotice } = useWorkflowStore(useShallow((s) => ({
+    const wfStoreApi = useActiveWorkflowStoreApi();
+    const activeSchemaRegistry = useActiveSchemaRegistry();
+    const { mode, updateTask, workflowDef, executionData, workflowInstance, lastRefactorNotice, clearRefactorNotice } = useActiveWorkflowStore(useShallow((s) => ({
             mode: s.mode,
             updateTask: s.updateTask,
             workflowDef: s.workflowDef,
@@ -88,9 +90,10 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
             workflowDef as any,
             activeTaskRef,
             executionData,
-            workflowInstance?.input
+            workflowInstance?.input,
+            { schemaRegistry: activeSchemaRegistry },
         );
-    }, [workflowDef, activeTaskRef, executionData, workflowInstance?.input]);
+    }, [workflowDef, activeTaskRef, executionData, workflowInstance?.input, activeSchemaRegistry]);
 
     // 草稿式 JSON 输入框的写入函数（快捷片段插入时使用），按 data-field 索引
     const draftAppliers = useRef<Record<string, (text: string) => void>>({});
@@ -135,7 +138,7 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
         const requestId = ++aiFillRequestRef.current;
         const requestRef = effectiveTask.taskReferenceName;
         try {
-            const { workflowDef } = useWorkflowStore.getState();
+            const { workflowDef } = wfStoreApi.getState();
             const inputParamNames = parseWorkflowInputParams(workflowDef?.inputParameters, workflowDef).map(p => p.name);
             // Only real upstream ancestors (DAG order) — downstream tasks' outputs don't exist yet.
             const upstreamTasks = getUpstreamAncestors(workflowDef, effectiveTask.taskReferenceName)
@@ -190,7 +193,7 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
         try {
             const config: Partial<AIServiceConfig> = { ...aiConfig };
 
-            const { workflowDef } = useWorkflowStore.getState();
+            const { workflowDef } = wfStoreApi.getState();
             const prompt = generateParameterHintPrompt(effectiveTask!, workflowDef);
             const response = await callAICopilot(
                 [{ role: 'system', content: 'You are a Conductor workflow expert. Return only valid JSON.' }, { role: 'user', content: prompt }],

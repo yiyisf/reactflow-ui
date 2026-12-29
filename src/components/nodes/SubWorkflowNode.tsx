@@ -7,7 +7,7 @@ import { useNodeLayout } from '../../hooks/useNodeLayout';
 import { useNodeExecution } from '../../hooks/useNodeExecution';
 import { TASK_TYPES } from '../../config/taskTypes';
 import { GitMerge } from 'lucide-react';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { getNodeMeta, getNodeHeader } from '../../utils/nodeMeta';
 
 type SubWorkflowNodeProps = NodeProps<WorkflowNodeData>;
@@ -21,7 +21,7 @@ const SUB_WORKFLOW_COLOR = 'var(--color-accent)';
 const SubWorkflowNode = ({ id, data, selected }: SubWorkflowNodeProps) => {
     const { sourcePosition, targetPosition } = useNodeLayout(data);
     const { execution, isRunning, durationText } = useNodeExecution(data.taskReferenceName);
-    const viewMode = useWorkflowStore(s => s.viewMode);
+    const viewMode = useActiveWorkflowStore(s => s.viewMode);
 
     const taskConfig = useMemo(() => TASK_TYPES.find(t => t.type === 'SUB_WORKFLOW'), []);
     const IconComponent = taskConfig?.icon || GitMerge;

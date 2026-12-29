@@ -39,6 +39,6 @@ const aiConfig = {
 } as unknown as AiConfig;
 
 createRoot(document.getElementById('root')!).render(
-    <WorkflowIDE workflowDef={DEF} uiMode="pro" theme="dark" aiConfig={aiConfig} />,
+    <WorkflowIDE workflowDef={DEF} uiMode="pro" theme="dark" aiConfig={aiConfig} workflowStore={useWorkflowStore} />,
 );
 document.documentElement.dataset.fixtureReady = '1';

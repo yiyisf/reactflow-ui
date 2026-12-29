@@ -106,6 +106,12 @@ export interface AgentRunnerStores {
     aiStore: UseBoundStore<StoreApi<AiStore>>;
     libraryStore: UseBoundStore<StoreApi<LibraryStore>>;
     toolRegistry: ToolRegistry;
+    /** 本 IDE 实例的画布 store（缺省回退模块默认实例以保持旧测试兼容） */
+    workflowStore?: import('../../store/workflowStore').WorkflowStoreInstance;
+    /** 本 IDE 实例的自定义校验规则引擎 */
+    ruleEngine?: import('./ruleEngine').RuleEngine;
+    /** 本 IDE 实例的任务 Schema 注册表 */
+    schemaRegistry?: import('./schemaRegistry').SchemaRegistry;
     /** 本 IDE 实例的流程库目录；提供后用于固定子工作流版本与服务端检索 */
     libraryCatalog?: LibraryCatalog;
     /** 跨标签页生成互斥锁获取函数（由 SessionManager 提供；返回 null 表示当前会话正被其他标签页占用，应拒绝本次发送） */
@@ -155,8 +161,8 @@ export function formatClarificationAnswer(
     return `关于你的问题「${clarification.question}」，我的选择是：${option.label}${desc}${ctx}\n请按这个选择继续。`;
 }
 
-function snapshotWorkflow(): WorkflowSnapshot {
-    const s = useWorkflowStore.getState();
+function snapshotWorkflow(wfStore: import('../../store/workflowStore').WorkflowStoreInstance): WorkflowSnapshot {
+    const s = wfStore.getState();
     return {
         workflowDef: s.workflowDef,
         edges: s.edges,
@@ -182,6 +188,10 @@ export class AgentRunner {
         private stores: AgentRunnerStores,
     ) {}
 
+    private wfStore(): import('../../store/workflowStore').WorkflowStoreInstance {
+        return this.stores.workflowStore ?? useWorkflowStore;
+    }
+
     abort(): void {
         this.controller?.abort();
     }
@@ -201,13 +211,14 @@ export class AgentRunner {
     }
 
     private toolExecutionContext(workingDraft?: WorkflowDef | null): ToolExecutionContext {
-        const s = useWorkflowStore.getState();
+        const s = this.wfStore().getState();
         return {
             workflowDef: s.workflowDef,
             workingDraft: workingDraft ?? this.stores.aiStore.getState().workingDraft,
             validationResults: s.validationResults,
             libraryItems: this.stores.libraryStore.getState().items,
             resolveLatestVersion: this.latestVersionResolver(),
+            ruleEngine: this.stores.ruleEngine,
         };
     }
 
@@ -228,13 +239,13 @@ export class AgentRunner {
 
     private buildFreshSystemPrompt(userInput: string, earlierDigest: string | null, systemPromptBudget: number): string {
         const { systemPrompt, systemPromptExtra, promptCatalogLimit, promptSchemaLimit } = this.getOptions();
-        const viewMode = useWorkflowStore.getState().viewMode;
+        const viewMode = this.wfStore().getState().viewMode;
         const aiState = this.stores.aiStore.getState();
         const pendingProposalDef = aiState.pendingProposal?.proposedDef;
         const sessionMemory = formatSessionMemory(aiState.sessionNotes, earlierDigest) ?? undefined;
         return buildSystemPrompt(
             userInput,
-            snapshotWorkflow(),
+            snapshotWorkflow(this.wfStore()),
             this.stores.libraryStore.getState().items,
             {
                 systemPrompt,
@@ -246,6 +257,8 @@ export class AgentRunner {
                 sessionMemory,
                 previousIntent: aiState.lastIntent,
                 maxPromptTokens: systemPromptBudget,
+                ruleEngine: this.stores.ruleEngine,
+                schemaRegistry: this.stores.schemaRegistry,
             },
         );
     }
@@ -728,10 +741,10 @@ export class AgentRunner {
         const composed = () => [prefix, narration, ...trailers].filter(t => t && t.trim()).join('\n\n').trim();
 
         // 画布上原有的校验错误：自愈只针对本次方案新引入的错误
-        const canvasDef = useWorkflowStore.getState().workflowDef;
+        const canvasDef = this.wfStore().getState().workflowDef;
         const baselineErrors = new Set(
             canvasDef && Array.isArray(canvasDef.tasks) && canvasDef.tasks.length > 0
-                ? verifyWorkflowSemantics(canvasDef).errors.map(errorKey)
+                ? verifyWorkflowSemantics(canvasDef, [], { ruleEngine: this.stores.ruleEngine }).errors.map(errorKey)
                 : [],
         );
 
@@ -770,7 +783,7 @@ export class AgentRunner {
             // A17：按当前模式和权限决定发给模型、也允许执行的工具。模式每步重新读取：
             // 会话进行中切到运行态时，编辑工具从下一次调用起就失效
             const resolveToolAccess = () => {
-                const mode = useWorkflowStore.getState().mode;
+                const mode = this.wfStore().getState().mode;
                 let defs = mode === 'run' || !editAllowed
                     ? RUN_MODE_TOOL_DEFINITIONS
                     : [...TOOL_DEFINITIONS.filter(d => !EDIT_MODE_EXCLUDED_TOOLS.has(d.function.name)), ...customDefs];
@@ -779,7 +792,7 @@ export class AgentRunner {
                 }
                 return { mode, activeDefs: defs, allowedToolNames: new Set(defs.map(d => d.function.name)) };
             };
-            const proposalsAllowed = () => useWorkflowStore.getState().mode !== 'run' && editAllowed;
+            const proposalsAllowed = () => this.wfStore().getState().mode !== 'run' && editAllowed;
 
             const existingMsg = ai.getState().messages.find(m => m.id === assistantMsgId);
             prefix = existingMsg?.content ?? '';
@@ -1024,7 +1037,7 @@ export class AgentRunner {
                         onAiEvent?.({ type: 'stage:completed', timestamp: Date.now(), phase: currentPhase });
                         resultContent = result.text ?? '阶段已完成。';
                     } else if (result.type === 'propose' && result.proposed && result.diff) {
-                        const verification = result.verification ?? verifyWorkflowSemantics(result.proposed);
+                        const verification = result.verification ?? verifyWorkflowSemantics(result.proposed, [], { ruleEngine: this.stores.ruleEngine });
                         // Errors the canvas already had are not this proposal's fault — self-heal
                         // only spends rounds on errors the proposal introduced.
                         const newErrors = verification.errors.filter(e => !baselineErrors.has(errorKey(e)));

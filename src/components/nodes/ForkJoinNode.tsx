@@ -2,7 +2,7 @@ import { memo, useMemo, useEffect } from 'react';
 import { Handle, Position, NodeProps, useUpdateNodeInternals } from 'reactflow';
 import NodeWrapper from './NodeWrapper';
 import NodeLayout from './NodeLayout';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { WorkflowNodeData } from '../../types/workflow';
 import { useNodeLayout } from '../../hooks/useNodeLayout';
@@ -22,7 +22,7 @@ const FORK_JOIN_COLOR = 'var(--color-accent)';
 export const ForkNode = memo(({ id, data, selected }: ForkJoinNodeProps) => {
     const { layoutDirection, sourcePosition, targetPosition } = useNodeLayout(data);
     const { mode, execution, isRunning, durationText } = useNodeExecution(data.taskReferenceName);
-    const { addForkBranch } = useWorkflowStore(useShallow((s) => ({ addForkBranch: s.addForkBranch })));
+    const { addForkBranch } = useActiveWorkflowStore(useShallow((s) => ({ addForkBranch: s.addForkBranch })));
     const updateNodeInternals = useUpdateNodeInternals();
 
     // 监听分支数量变化，更新 Handle
@@ -32,7 +32,7 @@ export const ForkNode = memo(({ id, data, selected }: ForkJoinNodeProps) => {
     }, [branchCount, id, updateNodeInternals]);
 
     const isDynamic = data.isDynamic || data.taskType === 'FORK_JOIN_DYNAMIC';
-    const viewMode = useWorkflowStore(s => s.viewMode);
+    const viewMode = useActiveWorkflowStore(s => s.viewMode);
 
     const taskConfig = useMemo(() => TASK_TYPES.find(t => t.type === 'FORK_JOIN'), []);
     const IconComponent = taskConfig?.icon || GitBranch;
@@ -162,7 +162,7 @@ ForkNode.displayName = 'ForkNode';
 export const JoinNode = memo(({ id, data, selected }: ForkJoinNodeProps) => {
     const { layoutDirection, sourcePosition, targetPosition } = useNodeLayout(data);
     const { execution, isRunning, durationText } = useNodeExecution(data.taskReferenceName);
-    const viewMode = useWorkflowStore(s => s.viewMode);
+    const viewMode = useActiveWorkflowStore(s => s.viewMode);
 
     const taskConfig = useMemo(() => TASK_TYPES.find(t => t.type === 'JOIN'), []);
     const IconComponent = taskConfig?.icon || GitMerge;

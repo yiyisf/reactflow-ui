@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 
 interface FullscreenEditorProps {
@@ -33,7 +33,7 @@ const FullscreenEditor = ({
     onSave,
     onClose,
 }: FullscreenEditorProps) => {
-    const { theme, themeColor } = useWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+    const { theme, themeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
     const [draft, setDraft] = useState(value);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
 

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { WorkflowDef, WorkflowInputParam, parseWorkflowInputParams, serializeWorkflowInputParams } from '../types/conductor';
 import { X } from 'lucide-react';
@@ -23,7 +23,7 @@ const TABS: { id: TabId; label: string }[] = [
  * 工作流设置面板 - Tab 分组形式，编辑工作流级全部配置字段
  */
 const WorkflowSettingsPanel = ({ isOpen, onClose }: WorkflowSettingsPanelProps) => {
-    const { workflowDef, updateWorkflowProperties, mode } = useWorkflowStore(useShallow((s) => ({
+    const { workflowDef, updateWorkflowProperties, mode } = useActiveWorkflowStore(useShallow((s) => ({
             workflowDef: s.workflowDef,
             updateWorkflowProperties: s.updateWorkflowProperties,
             mode: s.mode,

@@ -9,10 +9,17 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo, forwardRef, useImperativeHandle } from 'react';
 import { ReactFlowProvider } from 'reactflow';
-import useWorkflowStore from './store/workflowStore';
+import { createWorkflowStore, type WorkflowStoreInstance } from './store/workflowStore';
 import { createAiStore } from './store/aiStore';
 import { createLibraryStore } from './store/libraryStore';
-import { IdeStoresProvider } from './store/ideStoresContext';
+import {
+    IdeStoresProvider,
+    markIdeInstanceActive,
+    nextIdeInstanceId,
+    useActiveWorkflowStore,
+    useActiveWorkflowStoreApi,
+    useIdeStores,
+} from './store/ideStoresContext';
 import AiCommandCenter from './components/AiNative/AiCommandCenter';
 import CanvasPreview from './components/AiNative/CanvasPreview';
 import ReviewBar from './components/AiNative/ReviewBar';
@@ -36,9 +43,9 @@ import type { ExecutionActions, ThemeMode, ThemeColor, LayoutDirection, ViewMode
 import type { CustomTool } from './services/ai/toolRegistry';
 import { ToolRegistry } from './services/ai/toolRegistry';
 import type { CustomValidationRule } from './services/ai/ruleEngine';
-import { ruleEngine } from './services/ai/ruleEngine';
+import { RuleEngine } from './services/ai/ruleEngine';
 import type { TaskSchema } from './services/ai/schemaRegistry';
-import { schemaRegistry } from './services/ai/schemaRegistry';
+import { SchemaRegistry } from './services/ai/schemaRegistry';
 import { DEFAULT_PROMPT_CATALOG_LIMIT } from './services/ai/systemPrompt';
 import type { PartialAcceptSelection } from './services/ai/toolExecutor';
 import { applyPartialProposal, describeDiff } from './services/ai/toolExecutor';
@@ -326,6 +333,16 @@ export interface AiWorkflowIDEProps {
     onSessionChange?: (session: ConversationSessionMeta) => void;
     /** 分层记忆预算与后台自动整理配置 */
     memory?: MemoryBudgetConfig;
+    /**
+     * UI 偏好（主题、布局方向、连线样式等）在 localStorage 中的存储键名。
+     * 缺省为 `'conductor-ui-prefs'`（与旧版本兼容）；同页挂载多个配置不同的实例时请传唯一键名，传 `false` 则完全不写 localStorage。
+     */
+    prefsStorageKey?: string | false;
+    /**
+     * 可选：由宿主预创建的独立画布 Store 实例（`createWorkflowStore()`）。
+     * 缺省时每次挂载 `<AiWorkflowIDE>` 都会自动创建独立的 Store 实例，卸载即回收。
+     */
+    workflowStore?: WorkflowStoreInstance;
 }
 
 export interface AiWorkflowIDERef {
@@ -346,7 +363,7 @@ export interface AiWorkflowIDERef {
     getAiMetrics: () => AiMetrics;
 }
 
-// ─── Inner component (needs ReactFlowProvider above it) ──────────────────────
+// ─── Inner component (needs ReactFlowProvider + outer IdeStoresProvider above it) ──
 
 const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((props, ref) => {
     const {
@@ -387,7 +404,9 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         memory,
     } = props;
 
-    const workflowStore = useWorkflowStore();
+    const baseStores = useIdeStores();
+    const wfStoreApi = useActiveWorkflowStoreApi();
+    const workflowStore = useActiveWorkflowStore();
 
     // 扩展点解析：专用 prop > providers prop > 外层 WorkflowIdeProvider
     const resolvedProviders = useResolvedProviders(providersProp, {
@@ -397,23 +416,23 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     const libraryProvider = resolvedProviders.library;
     const sessionProvider = resolvedProviders.sessions;
 
-    // 接入埋点（无 telemetry sink 时为空操作；只上报事件名与简单属性，不含内容）
+    // 接入埋点（绑定本实例的 workflowStore 作用域）
     const telemetrySink = resolvedProviders.telemetry;
-    const track = useTelemetry('ai', telemetrySink);
+    const track = useTelemetry('ai', telemetrySink, wfStoreApi);
     // ide_opened 每个实例只上报一次（StrictMode 双执行 effect 也不重复）
     useIdeOpenedOnce(track);
     // 专业模式（技术视图画布）本地试跑统一经 store.runLocalSandboxDryRun
-    useProStoreTelemetry(track);
+    useProStoreTelemetry(track, wfStoreApi);
     const onSave = useMemo(() => {
         if (!onSaveProp) return undefined;
         return (def: WorkflowDef) => {
             track('workflow_saved');
             // R19：运行态画布展示的是实例定义，保存的永远是编辑中的定义
-            const toSave = useWorkflowStore.getState().editWorkflowDefStash ?? def;
+            const toSave = wfStoreApi.getState().editWorkflowDefStash ?? def;
             // R19：宿主保存成功后（异步保存等 Promise resolve），执行验证运行的已保存版本才是这一份
-            handOffSave(onSaveProp, toSave);
+            handOffSave(onSaveProp, toSave, wfStoreApi);
         };
-    }, [onSaveProp, track]);
+    }, [onSaveProp, track, wfStoreApi]);
     // 转发现有 onAiEvent：仅把 type 交给埋点；宿主回调保持原样
     const onAiEvent = useMemo(() => {
         if (!onAiEventProp && !telemetrySink) return undefined;
@@ -435,10 +454,8 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         track('sandbox_run', { result, entry: 'business' });
     }, [track]);
 
-    // Per-instance state (M3.2): each <AiWorkflowIDE> mount gets its own conversation,
-    // library, and custom-tool registry instead of sharing a page-wide singleton —
-    // mounting a second instance no longer stomps the first's state. workflowStore
-    // (canvas/task-graph) remains a shared singleton — see ideStoresContext.tsx.
+    // Per-instance state: every <AiWorkflowIDE> mount owns an isolated workflowStore,
+    // aiStore, libraryStore, toolRegistry, ruleEngine, schemaRegistry, and sessionManager.
     const [restoredDraft, setRestoredDraft] = useState<{ savedAt: number } | null>(null);
     const runnerResetRef = useRef<(() => void) | null>(null);
     const registerRunnerReset = useCallback((fn: () => void) => {
@@ -457,53 +474,47 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         : true;
     const draftKey = draftPersist ? draftPersist.key : null;
 
-    const [stores] = useState(() => {
-        const instanceAiStore = createAiStore(aiConfigStorageKey ?? 'ai-workflow-config');
-        const manager = new SessionManager({
-            aiStore: instanceAiStore,
-            provider: sessionProvider,
-            persist: Boolean(sessionProvider) || Boolean(sessionPersist),
-            namespace: sessionNamespace,
-            workflowName: propDef?.name,
-            initialSessionId: defaultSessionId,
-            // 仅在未受控画布（未传 workflowDef）时迁移/恢复旧版草稿，统一由 SessionManager 顺序接管，避免双路初始化覆盖
-            legacyDraftKey: !propDef ? draftKey : null,
-            onLegacyDraftRestored: (savedAt) => setRestoredDraft({ savedAt }),
-            restoreWorkflowOnLoad: !propDef && allowWorkflowRestore,
-            getWorkflowDef: () => useWorkflowStore.getState().getEditingWorkflowDef(),
-            onRestoreWorkflowDef: (def) => {
-                // 宿主显式受控传入 workflowDef 时不覆盖宿主画布
-                if (propDefRef.current || !def) return;
-                useWorkflowStore.getState().setWorkflow(def);
-                useWorkflowStore.getState().setMode('edit');
-            },
-            onSessionChange: (meta) => onSessionChangeRef.current?.(meta),
-            onAbortRunner: () => runnerResetRef.current?.(),
-        });
-        return {
-            aiStore: instanceAiStore,
-            libraryStore: createLibraryStore(),
-            toolRegistry: new ToolRegistry(),
-            // 每个实例独立的流程库目录：静态 prop 与 Provider 规范化后的唯一数据源
-            libraryCatalog: new LibraryCatalog(),
-            sessionManager: manager,
-        };
-    });
+    const [sessionManager] = useState(() => new SessionManager({
+        aiStore: baseStores.aiStore,
+        provider: sessionProvider,
+        persist: Boolean(sessionProvider) || Boolean(sessionPersist),
+        namespace: sessionNamespace,
+        workflowName: propDef?.name,
+        initialSessionId: defaultSessionId,
+        // 仅在未受控画布（未传 workflowDef）时迁移/恢复旧版草稿，统一由 SessionManager 顺序接管，避免双路初始化覆盖
+        legacyDraftKey: !propDef ? draftKey : null,
+        onLegacyDraftRestored: (savedAt) => setRestoredDraft({ savedAt }),
+        restoreWorkflowOnLoad: !propDef && allowWorkflowRestore,
+        getWorkflowDef: () => wfStoreApi.getState().getEditingWorkflowDef(),
+        onRestoreWorkflowDef: (def) => {
+            // 宿主显式受控传入 workflowDef 时不覆盖宿主画布
+            if (propDefRef.current || !def) return;
+            wfStoreApi.getState().setWorkflow(def);
+            wfStoreApi.getState().setMode('edit');
+        },
+        onSessionChange: (meta) => onSessionChangeRef.current?.(meta),
+        onAbortRunner: () => runnerResetRef.current?.(),
+    }));
+
+    const stores = useMemo(
+        () => ({ ...baseStores, sessionManager }),
+        [baseStores, sessionManager],
+    );
 
     useEffect(() => {
-        void stores.sessionManager.initialize();
+        void sessionManager.initialize();
         return () => {
-            stores.sessionManager.dispose();
+            sessionManager.dispose();
         };
-    }, [stores.sessionManager]);
+    }, [sessionManager]);
 
     useEffect(() => {
-        stores.sessionManager.updateScope({
+        sessionManager.updateScope({
             namespace: sessionNamespace,
             ...(workflowStore.workflowDef?.name ? { workflowName: workflowStore.workflowDef.name } : {}),
         });
-    }, [stores.sessionManager, sessionNamespace, workflowStore.workflowDef?.name]);
-    const libraryCatalog = stores.libraryCatalog;
+    }, [sessionManager, sessionNamespace, workflowStore.workflowDef?.name]);
+    const libraryCatalog = stores.libraryCatalog!;
     const aiStore = stores.aiStore();
     const libraryStore = stores.libraryStore();
     const [showConfig, setShowConfig] = useState(false);
@@ -528,11 +539,6 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     }, []);
 
     // ── AI config: sync on every prop change ───────────────────────────────
-    // Unlike appearance, aiConfig can change (e.g. user rotates API key).
-    // `transport.stream` (custom mode) is a function and JSON.stringify silently drops it,
-    // so the direct-mode fields and the transport reference are tracked separately —
-    // otherwise swapping a custom transport's closure without touching other fields
-    // would go undetected.
     const prevAiConfigRef = useRef<{ rest: string; transport: AiConfig['transport'] }>({ rest: '', transport: undefined });
     useEffect(() => {
         if (!propAiConfig) return;
@@ -540,14 +546,10 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         const serializedRest = JSON.stringify(rest);
         if (serializedRest === prevAiConfigRef.current.rest && transport === prevAiConfigRef.current.transport) return;
         prevAiConfigRef.current = { rest: serializedRest, transport };
-        // transport is replaced, never merged: removing it from props (or swapping endpoint for
-        // custom) must not leave the previous transport behind in the store.
         aiStore.setConfig({ ...propAiConfig, transport });
     }, [propAiConfig]);
 
     // ── Workflow library: 静态 prop 与 Provider 合并为同一份目录 ──────────────
-    // 静态 prop（workflowLibrary / taskSchemas）进入目录作为兜底条目；同名时 Provider 优先。
-    // 不传 libraryProvider 时，投影结果与原先直接使用 prop 完全一致。
     const prevStaticRef = useRef<string>('');
     useEffect(() => {
         const serialized = JSON.stringify([propLibrary ?? [], propTaskSchemas ?? []]);
@@ -560,7 +562,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     useLibraryCatalogLoader(libraryCatalog, libraryProvider);
     const catalogSnapshot = useLibraryCatalogSnapshot(libraryCatalog);
 
-    // 目录 -> libraryStore（AI 目录 / 检索 / LibraryPanel）与 schemaRegistry（提示词 / W-LSP）
+    // 目录 -> libraryStore（AI 目录 / 检索 / LibraryPanel）与本实例的 schemaRegistry（提示词 / W-LSP）
     const prevLibraryRef = useRef<string>('');
     useEffect(() => {
         const items = toLibraryItems(libraryCatalog);
@@ -576,8 +578,8 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         const serialized = JSON.stringify(schemas);
         if (serialized === prevSchemasRef.current) return;
         prevSchemasRef.current = serialized;
-        schemaRegistry.setSchemas(schemas);
-    }, [catalogSnapshot.revision, libraryCatalog]);
+        stores.schemaRegistry?.setSchemas(schemas);
+    }, [catalogSnapshot.revision, libraryCatalog, stores.schemaRegistry]);
 
     // ── Custom tools: sync on every prop change ─────────────────────────────
     const prevCustomToolsRef = useRef<string>('');
@@ -588,38 +590,37 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         stores.toolRegistry.setTools(propCustomTools ?? []);
     }, [propCustomTools]);
 
-    // ── Validation rules: sync on every prop change ─────────────────────────
+    // ── Validation rules: sync on every prop change (per-instance, E27) ────
     const prevRulesRef = useRef<string>('');
     useEffect(() => {
         const serialized = JSON.stringify((propValidationRules ?? []).map(r => r.id));
         if (serialized === prevRulesRef.current) return;
         prevRulesRef.current = serialized;
-        ruleEngine.setRules(propValidationRules ?? []);
-    }, [propValidationRules]);
+        stores.ruleEngine?.setRules(propValidationRules ?? []);
+        wfStoreApi.getState().revalidateWorkflow();
+    }, [propValidationRules, stores.ruleEngine, wfStoreApi]);
 
     // ── Workflow def ────────────────────────────────────────────────────────
-    // 只在 workflowDef 变化时读取，切换这个标记本身不重新加载定义
     const workflowDefSavedRef = useRef(workflowDefSaved);
     workflowDefSavedRef.current = workflowDefSaved;
     useEffect(() => {
         // R21：受控用法下宿主回写的定义与画布相同时什么都不做（不重新加载、不退出当前模式、不记成已保存）
-        if (propDef && !isSameWorkflow(useWorkflowStore.getState().getEditingWorkflowDef(), propDef)) {
+        if (propDef && !isSameWorkflow(wfStoreApi.getState().getEditingWorkflowDef(), propDef)) {
             workflowStore.setWorkflow(propDef);
             // R19：宿主传入的定义默认视为服务端已保存的版本；宿主声明未保存时清空基线
-            useWorkflowStore.getState().markWorkflowSaved(workflowDefSavedRef.current ? undefined : null);
+            wfStoreApi.getState().markWorkflowSaved(workflowDefSavedRef.current ? undefined : null);
             workflowStore.setMode('edit');
         }
-    }, [propDef]);
+    }, [propDef, wfStoreApi]);
 
     // ── Draft persistence（M1.4：刷新不丢工作，恢复阶段已统一合入 SessionManager.initialize 顺序执行）─
-    // Debounced auto-save: workflowDef / messages / pendingProposal / durableCheckpoint → localStorage + onDraftChange.
     const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
         if (!draftKey && !onDraftChange) return;
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(() => {
             // R19：运行态画布展示的是实例定义，草稿里写编辑中的定义；AI 对话和方案照常保存
-            const def = useWorkflowStore.getState().getEditingWorkflowDef();
+            const def = wfStoreApi.getState().getEditingWorkflowDef();
             const msgs = stores.aiStore.getState().messages;
             const proposal = stores.aiStore.getState().pendingProposal;
             const checkpoint = stores.aiStore.getState().durableCheckpoint;
@@ -637,18 +638,18 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
             onDraftChange?.(draft);
         }, 500);
         return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
-    }, [workflowStore.workflowDef, aiStore.messages, aiStore.pendingProposal, aiStore.durableCheckpoint, aiStore.sessionNotes, aiStore.rollingSummary, draftKey, onDraftChange]);
+    }, [workflowStore.workflowDef, aiStore.messages, aiStore.pendingProposal, aiStore.durableCheckpoint, aiStore.sessionNotes, aiStore.rollingSummary, draftKey, onDraftChange, wfStoreApi]);
 
     const handleDiscardRestore = useCallback(() => {
         if (draftKey) {
             clearDraft(draftKey);
-            void stores.sessionManager.deleteSession(`migrated_${draftKey}`);
+            void sessionManager.deleteSession(`migrated_${draftKey}`);
         }
-        useWorkflowStore.getState().createBlankWorkflow();
+        wfStoreApi.getState().createBlankWorkflow();
         stores.aiStore.getState().clearMessages();
         stores.aiStore.getState().clearUndo();
         setRestoredDraft(null);
-    }, [draftKey, stores.sessionManager, stores.aiStore]);
+    }, [draftKey, sessionManager, stores.aiStore, wfStoreApi]);
 
     // ── Execution data ──────────────────────────────────────────────────────
     useEffect(() => {
@@ -658,17 +659,16 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     }, [workflowExecution]);
 
     // ── Notify parent on workflow change ────────────────────────────────────
-    // R19：运行态展示的实例定义不是用户的修改，不通知宿主；离开运行态换回的编辑定义与之前通知过的是同一个对象，也不重复通知
     const lastNotifiedDefRef = useRef<WorkflowDef | null>(null);
     useEffect(() => {
         const def = workflowStore.workflowDef;
         if (!onWorkflowChange || !def) return;
-        const s = useWorkflowStore.getState();
+        const s = wfStoreApi.getState();
         if (s.editWorkflowDefStash || s.mode === 'run') return;
         if (def === lastNotifiedDefRef.current) return;
         lastNotifiedDefRef.current = def;
         onWorkflowChange(def);
-    }, [workflowStore.workflowDef, onWorkflowChange]);
+    }, [workflowStore.workflowDef, onWorkflowChange, wfStoreApi]);
 
     // ── Responsive layout: observe this component's own container width ────
     // Uses ResizeObserver on the root element rather than window.innerWidth, so
@@ -678,7 +678,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     // (grep confirms zero CSS consumers) and a library component has no business
     // mutating the host document's root element; the `${layoutMode}-mode` class
     // already on this component's own root div is the real, scoped signal.
-    const rootRef = useRef<HTMLDivElement>(null);
+    const rootRef = baseStores.containerRef as React.RefObject<HTMLDivElement>;
     useEffect(() => {
         const el = rootRef.current;
         if (!el) return;
@@ -699,7 +699,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
             observer.disconnect();
             clearTimeout(debounceTimer);
         };
-    }, []);
+    }, [rootRef]);
 
     // ── Resizable divider drag handler ─────────────────────────────────────
     const handleDividerDrag = useCallback((e: React.MouseEvent) => {
@@ -741,19 +741,18 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     }, [showBusinessView, graphStale, refreshGraph]);
 
     // ── Ref API ─────────────────────────────────────────────────────────────
-    // Use getState() to avoid stale closure — ref callbacks must always reflect latest store state.
     useImperativeHandle(ref, () => ({
-        getWorkflowDef: () => useWorkflowStore.getState().getEditingWorkflowDef(),
+        getWorkflowDef: () => wfStoreApi.getState().getEditingWorkflowDef(),
         setWorkflow: (def: WorkflowDef) => {
-            useWorkflowStore.getState().setWorkflow(def);
+            wfStoreApi.getState().setWorkflow(def);
             // R19：换了流程，之前流程的保存基线作废；宿主确认是已保存的版本时再调用 markSaved()
-            useWorkflowStore.getState().markWorkflowSaved(null);
-            useWorkflowStore.getState().setMode('edit');
+            wfStoreApi.getState().markWorkflowSaved(null);
+            wfStoreApi.getState().setMode('edit');
         },
-        markSaved: (def?: WorkflowDef) => useWorkflowStore.getState().markWorkflowSaved(def),
-        createBlankWorkflow: (name?: string) => useWorkflowStore.getState().createBlankWorkflow(name),
+        markSaved: (def?: WorkflowDef) => wfStoreApi.getState().markWorkflowSaved(def),
+        createBlankWorkflow: (name?: string) => wfStoreApi.getState().createBlankWorkflow(name),
         getAiMetrics: () => stores.aiStore.getState().getMetrics(),
-    }), []);
+    }), [wfStoreApi, stores.aiStore]);
 
     // ── ReviewBar handlers ──────────────────────────────────────────────────
     const handleAccept = useCallback((selection?: PartialAcceptSelection) => {
@@ -765,12 +764,12 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         if (!selection) {
             targetDef = proposal.proposedDef;
         } else {
-            const currentDef = useWorkflowStore.getState().workflowDef ?? { name: '', tasks: [] };
+            const currentDef = wfStoreApi.getState().workflowDef ?? { name: '', tasks: [] };
             targetDef = applyPartialProposal(currentDef, proposal.proposedDef, proposal.diff, selection);
         }
 
         // Save current def to undo stack before applying
-        const prevDef = useWorkflowStore.getState().workflowDef;
+        const prevDef = wfStoreApi.getState().workflowDef;
         if (prevDef) aiStore.pushUndo(prevDef);
 
         // Emit audit event
@@ -802,7 +801,6 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         workflowStore.setMode('edit');
 
         // Flash added + modified nodes so the user can immediately spot the changes.
-        // Use rAF to let setWorkflow's layout pass complete first.
         const flashRefs = selection
             ? [...selection.added, ...selection.modified]
             : [...proposal.diff.added, ...proposal.diff.modified];
@@ -832,11 +830,10 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         }
 
         // D1: Generate context-aware follow-up chips to keep the user engaged.
-        // Read validation state from store directly to avoid stale hook snapshot.
         const hasHuman = tasks.some(t => t.type === 'HUMAN');
         const hasErrorHandling = tasks.some(t => t.type === 'TERMINATE' || t.type === 'SWITCH');
         const hasFork = tasks.some(t => t.type === 'FORK_JOIN' || t.type === 'FORK_JOIN_DYNAMIC');
-        const hasValidationErrors = useWorkflowStore.getState().validationResults.errors.length > 0;
+        const hasValidationErrors = wfStoreApi.getState().validationResults.errors.length > 0;
         const chips: string[] = [
             hasValidationErrors
                 ? '修复当前工作流中的校验错误'
@@ -853,7 +850,7 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         aiStore.setFollowUpChips(chips);
 
         if (onAiMetrics) onAiMetrics(aiStore.getMetrics());
-    }, [aiStore.pendingProposal, onAiMetrics, onAiEvent]);
+    }, [aiStore.pendingProposal, onAiMetrics, onAiEvent, wfStoreApi]);
 
     const handleReject = useCallback(() => {
         const rejected = stores.aiStore.getState().pendingProposal;
@@ -869,9 +866,6 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     }, [onAiMetrics, onAiEvent]);
 
     // ── Config button visibility ────────────────────────────────────────────
-    // Hide in-app config when the integrator has already provided an apiKey OR a
-    // transport (endpoint/custom) via prop. In-app config only manages direct-mode
-    // fields, so it has nothing to offer once the integrator controls transport.
     const showConfigButton = !propAiConfig?.apiKey && !propAiConfig?.transport;
 
     const currentTheme = workflowStore.theme || theme || 'dark';
@@ -882,6 +876,8 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         <IdeStoresProvider stores={stores}>
         <div
             ref={rootRef}
+            onPointerDownCapture={() => markIdeInstanceActive(stores.instanceId)}
+            onFocusCapture={() => markIdeInstanceActive(stores.instanceId)}
             className={`ai-workflow-ide ${layoutMode}-mode${isCanvasOpen ? '' : ' canvas-closed'}`}
             data-mode={currentTheme}
             data-brand={currentColor}
@@ -1080,12 +1076,47 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
 
 AiWorkflowIDEInner.displayName = 'AiWorkflowIDEInner';
 
-// ─── Public export (wraps with ReactFlowProvider) ────────────────────────────
+// ─── Public export (wraps with IdeStoresProvider + ReactFlowProvider) ────────
 
-export const AiWorkflowIDE = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((props, ref) => (
-    <ReactFlowProvider>
-        <AiWorkflowIDEInner {...props} ref={ref} />
-    </ReactFlowProvider>
-));
+export const AiWorkflowIDE = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((props, ref) => {
+    const containerRef = useRef<HTMLDivElement>(null);
+    const [baseStores] = useState(() => {
+        const instanceRuleEngine = new RuleEngine();
+        if (props.validationRules?.length) {
+            instanceRuleEngine.setRules(props.validationRules);
+        }
+        const instanceSchemaRegistry = new SchemaRegistry();
+        if (props.taskSchemas?.length) {
+            instanceSchemaRegistry.setSchemas(props.taskSchemas);
+        }
+        const wfStore = props.workflowStore ?? createWorkflowStore({
+            persistKey: props.prefsStorageKey,
+            ruleEngine: instanceRuleEngine,
+        });
+        const instanceAiStore = createAiStore(props.aiConfigStorageKey ?? 'ai-workflow-config', {
+            getBaselineDef: () => wfStore.getState().workflowDef,
+        });
+        return {
+            workflowStore: wfStore,
+            aiStore: instanceAiStore,
+            libraryStore: createLibraryStore(),
+            toolRegistry: new ToolRegistry(),
+            ruleEngine: instanceRuleEngine,
+            schemaRegistry: instanceSchemaRegistry,
+            libraryCatalog: new LibraryCatalog(),
+            instanceId: nextIdeInstanceId('ai_ide'),
+            containerRef,
+            hasCommandCenter: true,
+        };
+    });
+
+    return (
+        <IdeStoresProvider stores={baseStores}>
+            <ReactFlowProvider>
+                <AiWorkflowIDEInner {...props} ref={ref} />
+            </ReactFlowProvider>
+        </IdeStoresProvider>
+    );
+});
 
 AiWorkflowIDE.displayName = 'AiWorkflowIDE';

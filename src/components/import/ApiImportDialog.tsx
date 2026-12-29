@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import type { ActionDefinition } from '../../actions/types';
 import { parseApiText } from '../../import/detect';
 import { buildHttpAction } from '../../import/buildAction';
@@ -73,7 +73,7 @@ export const ApiImportDialog: React.FC<ApiImportDialogProps> = (props) => {
 };
 
 const ApiImportDialogBody: React.FC<ApiImportDialogProps> = ({ onClose, onInsert, existingActionIds }) => {
-    const { theme, themeColor } = useWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+    const { theme, themeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
     const [text, setText] = useState('');
     const [fileName, setFileName] = useState<string | null>(null);
     const [fileError, setFileError] = useState<string | null>(null);

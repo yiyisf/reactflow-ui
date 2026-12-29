@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import './AIChatPanel.css';
 import DiffCard from './DiffCard';
 
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { callAICopilotStream, CONDUCTOR_SYSTEM_PROMPT, ChatMessage, AIServiceConfig, isAiConfigured } from '../../services/aiService';
 import { generateWorkflowSuggestionPrompt } from '../../services/promptTemplates';
@@ -68,7 +68,7 @@ const renderInline = (text: string): React.ReactNode => {
 };
 
 const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
-    const { workflowDef, setWorkflow, mode } = useWorkflowStore(useShallow((s) => ({
+    const { workflowDef, setWorkflow, mode } = useActiveWorkflowStore(useShallow((s) => ({
             workflowDef: s.workflowDef,
             setWorkflow: s.setWorkflow,
             mode: s.mode,

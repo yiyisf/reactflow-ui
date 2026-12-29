@@ -6,7 +6,20 @@ import ExecutionTaskPanel from './components/ExecutionTaskPanel';
 import AIChatPanel from './components/AICopilot/AIChatPanel';
 import WorkflowRunPanel from './components/WorkflowRunPanel';
 import ExecutionSummaryPanel from './components/ExecutionSummaryPanel';
-import useWorkflowStore from './store/workflowStore';
+import { createWorkflowStore, type WorkflowStoreInstance } from './store/workflowStore';
+import { createAiStore } from './store/aiStore';
+import { createLibraryStore } from './store/libraryStore';
+import {
+    IdeStoresProvider,
+    markIdeInstanceActive,
+    nextIdeInstanceId,
+    useActiveWorkflowStore,
+    useActiveWorkflowStoreApi,
+    useIdeStores,
+} from './store/ideStoresContext';
+import { ToolRegistry } from './services/ai/toolRegistry';
+import { RuleEngine, type CustomValidationRule } from './services/ai/ruleEngine';
+import { SchemaRegistry, type TaskSchema } from './services/ai/schemaRegistry';
 import { useShallow } from 'zustand/react/shallow';
 import { ThemeMode, ThemeColor, LayoutDirection, ValidationResults, ExecutionActions, ViewMode, WorkflowExecutionInput } from './types/workflow';
 import { WorkflowDef, WorkflowInstance } from './types/conductor';
@@ -15,7 +28,7 @@ import { ActionDefinition } from './actions/types';
 import { ActionRegistry, defaultActionRegistry } from './actions/registry';
 import type { WorkflowLevel } from './types/workflowLibrary';
 import { LibraryCatalog } from './library/catalog';
-import { toActions } from './library/projections';
+import { toActions, toLibraryItems, toTaskSchemas } from './library/projections';
 import { useLibraryCatalogLoader, useLibraryCatalogSnapshot } from './library/useLibraryCatalog';
 import type { LibraryProvider } from './library/types';
 import type { IdeProviders } from './providers/types';
@@ -231,24 +244,27 @@ export interface WorkflowIDEProps {
      * @default 3000
      */
     executionPollInterval?: number;
+
+    /**
+     * UI 偏好（主题、布局方向、连线样式等）在 localStorage 中的存储键名。
+     * 缺省为 `'conductor-ui-prefs'`（与旧版本兼容）；同页挂载多个配置不同的实例时请传唯一键名，传 `false` 则完全不写 localStorage。
+     */
+    prefsStorageKey?: string | false;
+
+    /**
+     * 可选：由宿主预创建的独立画布 Store 实例（`createWorkflowStore()`）。
+     * 缺省时每次挂载 `<WorkflowIDE>` 都会自动创建独立的 Store 实例，卸载即回收。
+     */
+    workflowStore?: WorkflowStoreInstance;
+
+    /** 自定义校验规则（仅作用于当前 IDE 实例） */
+    validationRules?: CustomValidationRule[];
+
+    /** 自定义任务输入/输出 Schema（仅作用于当前 IDE 实例，供 W-LSP 补全与 AI 使用） */
+    taskSchemas?: TaskSchema[];
 }
 
-/**
- * Conductor Workflow IDE 主组件。
- * 
- * 这是一个集成了流程设计、查看、搜索及运行态监控的 React 组件。
- * 它内部封装了 ReactFlow 画布、属性面板、状态管理等逻辑。
- * 
- * @example
- * ```tsx
- * <WorkflowIDE
- *   workflowDef={myWorkflow}
- *   theme="dark"
- *   onSave={(def) => console.log(def)}
- * />
- * ```
- */
-export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
+const WorkflowIDEInner = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
     workflowDef,
     workflowDefSaved = true,
     readOnly = false,
@@ -272,17 +288,22 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
     onTriggerExecution,
     onPollExecution,
     executionPollInterval = 3000,
+    validationRules: propValidationRules,
+    taskSchemas: propTaskSchemas,
 }, ref) => {
+    const ideStores = useIdeStores();
+    const wfStoreApi = useActiveWorkflowStoreApi();
+
     // 扩展点解析：libraryProvider prop > providers prop > 外层 WorkflowIdeProvider
     const resolvedProviders = useResolvedProviders(providersProp, { library: libraryProviderProp });
     const libraryProvider = resolvedProviders.library;
 
-    // 接入埋点（无 telemetry sink 时为空操作；只上报事件名与简单属性）
-    const track = useTelemetry('workflow', resolvedProviders.telemetry);
+    // 接入埋点（绑定本实例的 workflowStore 作用域）
+    const track = useTelemetry('workflow', resolvedProviders.telemetry, wfStoreApi);
     // ide_opened 每个实例只上报一次（StrictMode 双执行 effect 也不重复）
     useIdeOpenedOnce(track);
     // 专业模式本地试跑（ActionBar / SandboxConfigModal 都经 store.runLocalSandboxDryRun）
-    useProStoreTelemetry(track);
+    useProStoreTelemetry(track, wfStoreApi);
     const handleStepAdded = useCallback((info: { source: 'library' | 'builtin' }) => {
         track('step_added', { source: info.source });
     }, [track]);
@@ -322,19 +343,33 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
             setSaveNameNotice(onboardingEnabled ? saveNameHint(def.name, onboardingDomains) : null);
             track('workflow_saved');
             // R19：运行态画布展示的是实例定义，保存的永远是编辑中的定义
-            const toSave = useWorkflowStore.getState().editWorkflowDefStash ?? def;
+            const toSave = wfStoreApi.getState().editWorkflowDefStash ?? def;
             // R19：宿主保存成功后（异步保存等 Promise resolve），执行验证运行的已保存版本才是这一份
-            handOffSave(onSaveProp, toSave);
+            handOffSave(onSaveProp, toSave, wfStoreApi);
         };
-    }, [onSaveProp, track, onboardingEnabled, onboardingDomains]);
+    }, [onSaveProp, track, onboardingEnabled, onboardingDomains, wfStoreApi]);
 
     // 宿主没传 currentWorkflowLevel 时，用向导选择的层级作为默认
     const effectiveWorkflowLevel = currentWorkflowLevel ?? onboarding.level;
 
     // 流程库目录：每个 IDE 实例独立；provider 变化时重新加载，卸载时中止进行中的请求
-    const [libraryCatalog] = useState(() => new LibraryCatalog());
+    const libraryCatalog = ideStores.libraryCatalog!;
+    useEffect(() => {
+        libraryCatalog.setStatic({ staticItems: [], staticTaskSchemas: propTaskSchemas ?? [] });
+    }, [libraryCatalog, propTaskSchemas]);
     useLibraryCatalogLoader(libraryCatalog, libraryProvider);
     const catalogSnapshot = useLibraryCatalogSnapshot(libraryCatalog);
+
+    useEffect(() => {
+        ideStores.libraryStore.getState().setLibrary(toLibraryItems(libraryCatalog));
+        ideStores.schemaRegistry?.setSchemas(toTaskSchemas(libraryCatalog));
+    }, [catalogSnapshot.revision, libraryCatalog, ideStores.libraryStore, ideStores.schemaRegistry]);
+
+    useEffect(() => {
+        if (!ideStores.ruleEngine) return;
+        ideStores.ruleEngine.setRules(propValidationRules ?? []);
+        wfStoreApi.getState().revalidateWorkflow();
+    }, [propValidationRules, ideStores.ruleEngine, wfStoreApi]);
 
     // 动作注册表：内置动作 + actions prop + 流程库动作（同名 Provider 优先，先 unregister 再注册）
     const actionRegistry = useMemo(() => {
@@ -351,7 +386,7 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
         // catalogSnapshot.revision：目录加载完成 / 变化后重建
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [actions, importedActions, libraryProvider, libraryCatalog, catalogSnapshot.revision]);
-    const { setWorkflow, setWorkflowDefOnly, refreshGraph, graphStale, setTheme, setThemeColor, setLayoutDirection, setNodesLocked, selectedTask, setSelectedTask, edgeType, importExecutionJSON, setMode, setViewMode, isDetailPanelOpen, setIsDetailPanelOpen, selectTaskAction, workflowDef: storeWorkflowDef, isSimRunning, startSimulation, stopSimulation, mode, setShowRunPanel, showAnalysisPanel, setShowAnalysisPanel, executionData, workflowInstance, sandboxCaller } = useWorkflowStore(useShallow((s) => ({
+    const { setWorkflow, setWorkflowDefOnly, refreshGraph, graphStale, setTheme, setThemeColor, setLayoutDirection, setNodesLocked, selectedTask, setSelectedTask, edgeType, importExecutionJSON, setMode, setViewMode, isDetailPanelOpen, setIsDetailPanelOpen, selectTaskAction, workflowDef: storeWorkflowDef, isSimRunning, startSimulation, stopSimulation, mode, setShowRunPanel, showAnalysisPanel, setShowAnalysisPanel, executionData, workflowInstance, sandboxCaller } = useActiveWorkflowStore(useShallow((s) => ({
             setWorkflow: s.setWorkflow,
             setWorkflowDefOnly: s.setWorkflowDefOnly,
             sandboxCaller: s.sandboxCaller,
@@ -391,7 +426,7 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
 
     // 导出 JSON（R19：运行态画布展示的是实例定义，导出的始终是编辑中的定义）
     const handleExportJson = useCallback(() => {
-        const def = useWorkflowStore.getState().getEditingWorkflowDef();
+        const def = wfStoreApi.getState().getEditingWorkflowDef();
         if (!def) return;
         const blob = new Blob([JSON.stringify(def, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
@@ -400,12 +435,12 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
         a.download = `${def.name || 'workflow'}.json`;
         a.click();
         URL.revokeObjectURL(url);
-    }, []);
+    }, [wfStoreApi]);
 
     // 复制 Conductor DSL：U5 复制后给出结果，失败时说明原因和替代办法
     const { toasts, showToast, dismissToast } = useToast();
     const handleCopyDsl = useCallback(async () => {
-        const def = useWorkflowStore.getState().getEditingWorkflowDef();
+        const def = wfStoreApi.getState().getEditingWorkflowDef();
         if (!def) return;
         try {
             if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持写入剪贴板');
@@ -417,7 +452,7 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
                 : err instanceof Error ? err.message : String(err);
             showToast(`复制失败：${reason}。可以改用「导出 JSON」下载文件`, 'error');
         }
-    }, [showToast]);
+    }, [showToast, wfStoreApi]);
 
     // Initialize Store from Props
     useEffect(() => {
@@ -440,7 +475,7 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
     layoutDirectionRef.current = layoutDirection;
     useEffect(() => {
         if (!workflowDef) return;
-        const current = useWorkflowStore.getState().getEditingWorkflowDef();
+        const current = wfStoreApi.getState().getEditingWorkflowDef();
         // R21：受控用法下宿主把 onWorkflowChange 的结果回写成 prop。内容与画布相同就什么都不做：
         // 不重新布局、不触发 fitView、不清撤销历史，也不把用户的修改记成已保存
         if (isSameWorkflow(current, workflowDef)) return;
@@ -448,9 +483,9 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
         const switching = !current || current.name !== workflowDef.name;
         setWorkflow(workflowDef, layoutDirectionRef.current);
         // R19：宿主传入的定义默认视为服务端已保存的版本；宿主声明未保存时清空基线
-        useWorkflowStore.getState().markWorkflowSaved(workflowDefSavedRef.current ? undefined : null);
-        if (switching) useWorkflowStore.temporal.getState().clear();
-    }, [workflowDef, setWorkflow]);
+        wfStoreApi.getState().markWorkflowSaved(workflowDefSavedRef.current ? undefined : null);
+        if (switching) wfStoreApi.temporal.getState().clear();
+    }, [workflowDef, setWorkflow, wfStoreApi]);
 
     // Handle Execution Data Injection
     useEffect(() => {
@@ -463,26 +498,26 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
 
     // Expose imperative API via ref
     useImperativeHandle(ref, () => ({
-        getWorkflowDef: () => useWorkflowStore.getState().getEditingWorkflowDef(),
-        getValidationResults: () => useWorkflowStore.getState().validationResults,
+        getWorkflowDef: () => wfStoreApi.getState().getEditingWorkflowDef(),
+        getValidationResults: () => wfStoreApi.getState().validationResults,
         save: () => {
-            const def = useWorkflowStore.getState().getEditingWorkflowDef();
+            const def = wfStoreApi.getState().getEditingWorkflowDef();
             if (def && onSave) onSave(def);
         },
         createBlankWorkflow: (name?: string) => {
-            useWorkflowStore.getState().createBlankWorkflow(name);
-            useWorkflowStore.temporal.getState().clear();
+            wfStoreApi.getState().createBlankWorkflow(name);
+            wfStoreApi.temporal.getState().clear();
         },
         openApiImport: () => setShowApiImport(true),
-        markSaved: (def?: WorkflowDef) => useWorkflowStore.getState().markWorkflowSaved(def),
-    }), [onSave]);
+        markSaved: (def?: WorkflowDef) => wfStoreApi.getState().markWorkflowSaved(def),
+    }), [onSave, wfStoreApi]);
 
     // Notify consumer when workflowDef changes (skip initial load from props)
     useEffect(() => {
         if (!onWorkflowChange) return;
         let skipInitial = true;
-        let prevDef = useWorkflowStore.getState().workflowDef;
-        const unsub = useWorkflowStore.subscribe((state) => {
+        let prevDef = wfStoreApi.getState().workflowDef;
+        const unsub = wfStoreApi.subscribe((state) => {
             const def = state.workflowDef;
             if (def === prevDef) return;
             prevDef = def;
@@ -492,7 +527,7 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
             if (def) onWorkflowChange(def);
         });
         return unsub;
-    }, [onWorkflowChange]);
+    }, [onWorkflowChange, wfStoreApi]);
 
     // 离开卡片视图（切到画布/专业模式）前，补建过期的画布数据
     const isCardView = uiMode === 'business' && businessViewLayout === 'card';
@@ -506,12 +541,12 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
         if (newActions.length === 0) return;
         const ids = new Set(newActions.map((a) => a.id));
         setImportedActions((prev) => [...prev.filter((a) => !ids.has(a.id)), ...newActions]);
-        const next = appendImportedActions(useWorkflowStore.getState().workflowDef, newActions);
+        const next = appendImportedActions(wfStoreApi.getState().workflowDef, newActions);
         if (isCardView) setWorkflowDefOnly(next);
         else setWorkflow(next, layoutDirection);
         track('api_imported', { format: info.format, count: info.count });
         for (let i = 0; i < newActions.length; i++) track('step_added', { source: 'import' });
-    }, [isCardView, setWorkflowDefOnly, setWorkflow, layoutDirection, track]);
+    }, [isCardView, setWorkflowDefOnly, setWorkflow, layoutDirection, track, wfStoreApi]);
 
     // Handle node click
     const handleNodeClick = (task: any) => {
@@ -524,6 +559,9 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
 
     return (
         <div
+            ref={ideStores.containerRef as React.RefObject<HTMLDivElement>}
+            onPointerDownCapture={() => markIdeInstanceActive(ideStores.instanceId)}
+            onFocusCapture={() => markIdeInstanceActive(ideStores.instanceId)}
             className={`workflow-ide ${theme === 'light' ? 'light-theme' : ''}`}
             data-mode={theme}
             data-brand={themeColor}
@@ -782,8 +820,8 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
                         readOnly={readOnly || mode === 'run'}
                         onSave={onSave}
                         // 卡片视图与画布共用同一份撤销历史
-                        onUndo={() => useWorkflowStore.temporal.getState().undo()}
-                        onRedo={() => useWorkflowStore.temporal.getState().redo()}
+                        onUndo={() => wfStoreApi.temporal.getState().undo()}
+                        onRedo={() => wfStoreApi.temporal.getState().redo()}
                         onChange={(newDef) => {
                             // 卡片视图下画布未挂载：只更新定义，避免每次按键都做整图布局
                             setWorkflowDefOnly(newDef);
@@ -858,7 +896,7 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
                         }
                         : configuredDef;
                     // R23：画布上已有流程时先确认（与「新建流程」的 R8 一致），替换后可以撤销
-                    const current = useWorkflowStore.getState().getEditingWorkflowDef();
+                    const current = wfStoreApi.getState().getEditingWorkflowDef();
                     if ((current?.tasks?.length ?? 0) > 0) {
                         setPendingTemplate({ def: next, replacing: current?.name || '未命名流程' });
                         return;
@@ -883,6 +921,50 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
             <OnboardingOverlays c={onboarding} />
             <OnboardingGuideOverlay c={onboarding} />
         </div >
+    );
+});
+
+WorkflowIDEInner.displayName = 'WorkflowIDEInner';
+
+/**
+ * Conductor Workflow IDE 主组件。
+ *
+ * 每个挂载实例默认拥有独立的画布 Store、撤销历史、规则引擎、Schema 注册表与流程库目录，
+ * 支持同页多实例并存与路由切换卸载自动回收。
+ */
+export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>((props, ref) => {
+    const containerRef = useRef<HTMLDivElement>(null);
+    const [stores] = useState(() => {
+        const instanceRuleEngine = new RuleEngine();
+        if (props.validationRules?.length) {
+            instanceRuleEngine.setRules(props.validationRules);
+        }
+        const instanceSchemaRegistry = new SchemaRegistry();
+        if (props.taskSchemas?.length) {
+            instanceSchemaRegistry.setSchemas(props.taskSchemas);
+        }
+        const wfStore = props.workflowStore ?? createWorkflowStore({
+            persistKey: props.prefsStorageKey,
+            ruleEngine: instanceRuleEngine,
+        });
+        return {
+            workflowStore: wfStore,
+            aiStore: createAiStore(false, { getBaselineDef: () => wfStore.getState().workflowDef }),
+            libraryStore: createLibraryStore(),
+            toolRegistry: new ToolRegistry(),
+            ruleEngine: instanceRuleEngine,
+            schemaRegistry: instanceSchemaRegistry,
+            libraryCatalog: new LibraryCatalog(),
+            instanceId: nextIdeInstanceId('wf_ide'),
+            containerRef,
+            hasCommandCenter: false,
+        };
+    });
+
+    return (
+        <IdeStoresProvider stores={stores}>
+            <WorkflowIDEInner {...props} ref={ref} />
+        </IdeStoresProvider>
     );
 });
 

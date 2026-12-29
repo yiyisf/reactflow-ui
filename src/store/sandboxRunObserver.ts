@@ -14,6 +14,17 @@ export type StepAddedObserver = (source: 'builtin') => void;
 
 const sandboxObservers = new Set<SandboxRunObserver>();
 const stepObservers = new Set<StepAddedObserver>();
+const scopedSandboxObservers = new WeakMap<object, Set<SandboxRunObserver>>();
+const scopedStepObservers = new WeakMap<object, Set<StepAddedObserver>>();
+
+function getOrCreateScopedSet<T>(map: WeakMap<object, Set<T>>, scope: object): Set<T> {
+    let s = map.get(scope);
+    if (!s) {
+        s = new Set<T>();
+        map.set(scope, s);
+    }
+    return s;
+}
 
 /** 只通知最近订阅的观察者（Set 保持插入顺序）：一个 store 事件只上报一次 */
 function emit<T>(set: Set<(v: T) => void>, value: T): void {
@@ -27,27 +38,39 @@ function emit<T>(set: Set<(v: T) => void>, value: T): void {
     }
 }
 
-/** 订阅试跑结果；返回取消订阅函数 */
-export function subscribeSandboxRun(observer: SandboxRunObserver): () => void {
-    sandboxObservers.add(observer);
+/** 订阅试跑结果；传入 scope（store 实例）时仅接收该实例的通知；返回取消订阅函数 */
+export function subscribeSandboxRun(observer: SandboxRunObserver, scope?: object): () => void {
+    const targetSet = scope ? getOrCreateScopedSet(scopedSandboxObservers, scope) : sandboxObservers;
+    targetSet.add(observer);
     return () => {
-        sandboxObservers.delete(observer);
+        targetSet.delete(observer);
     };
 }
 
-/** 通知试跑结果；观察者抛错不影响试跑 */
-export function notifySandboxRun(result: string): void {
+/** 通知试跑结果；若有该实例专属观察者则只通知该实例，否则回退全局观察者 */
+export function notifySandboxRun(result: string, scope?: object): void {
+    const scoped = scope ? scopedSandboxObservers.get(scope) : undefined;
+    if (scoped && scoped.size > 0) {
+        emit(scoped, result);
+        return;
+    }
     emit(sandboxObservers, result);
 }
 
-/** 订阅专业模式新增步骤；返回取消订阅函数 */
-export function subscribeStepAdded(observer: StepAddedObserver): () => void {
-    stepObservers.add(observer);
+/** 订阅专业模式新增步骤；传入 scope（store 实例）时仅接收该实例的通知；返回取消订阅函数 */
+export function subscribeStepAdded(observer: StepAddedObserver, scope?: object): () => void {
+    const targetSet = scope ? getOrCreateScopedSet(scopedStepObservers, scope) : stepObservers;
+    targetSet.add(observer);
     return () => {
-        stepObservers.delete(observer);
+        targetSet.delete(observer);
     };
 }
 
-export function notifyStepAdded(source: 'builtin'): void {
+export function notifyStepAdded(source: 'builtin', scope?: object): void {
+    const scoped = scope ? scopedStepObservers.get(scope) : undefined;
+    if (scoped && scoped.size > 0) {
+        emit(scoped, source);
+        return;
+    }
     emit(stepObservers, source);
 }

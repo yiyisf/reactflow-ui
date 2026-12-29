@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 
 interface ConfirmDialogProps {
@@ -13,7 +13,7 @@ interface ConfirmDialogProps {
 
 const ConfirmDialog = ({ message, onConfirm, onCancel, confirmLabel = '继续' }: ConfirmDialogProps) => {
     const cancelRef = useRef<HTMLButtonElement>(null);
-    const { theme, themeColor } = useWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+    const { theme, themeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
 
     useEffect(() => {
         // preventScroll 避免 focus 触发浏览器滚动导致 ReactFlow 视图偏移

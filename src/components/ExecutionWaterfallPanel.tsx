@@ -1,12 +1,12 @@
 import React, { useMemo } from 'react';
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import type { TaskInstance } from '../types/conductor';
 import { ChartColumn, Flame, History, X } from 'lucide-react';
 import { getStatusMeta } from '../utils/statusMeta';
 
 export const ExecutionWaterfallPanel: React.FC = () => {
-  const { mode, showWaterfallPanel, setShowWaterfallPanel, workflowInstance, executionData, taskMap, selectedTask, setSelectedTask, setSelectedTaskInstance, timeTravelTimestamp, setTimeTravelTimestamp } = useWorkflowStore(useShallow((s) => ({
+  const { mode, showWaterfallPanel, setShowWaterfallPanel, workflowInstance, executionData, taskMap, selectedTask, setSelectedTask, setSelectedTaskInstance, timeTravelTimestamp, setTimeTravelTimestamp } = useActiveWorkflowStore(useShallow((s) => ({
           mode: s.mode,
           showWaterfallPanel: s.showWaterfallPanel,
           setShowWaterfallPanel: s.setShowWaterfallPanel,

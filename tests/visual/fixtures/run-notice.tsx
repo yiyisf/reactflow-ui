@@ -44,8 +44,8 @@ const poll = async () => null;
 
 createRoot(document.getElementById('root')!).render(
     ide === 'ai'
-        ? <AiWorkflowIDE workflowDef={SAVED} theme={theme} themeColor="orange" onTriggerExecution={trigger} onPollExecution={poll} onSave={() => {}} />
-        : <WorkflowIDE workflowDef={SAVED} theme={theme} themeColor="orange" uiMode="pro" onTriggerExecution={trigger} onPollExecution={poll} onSave={() => {}} />,
+        ? <AiWorkflowIDE workflowDef={SAVED} theme={theme} themeColor="orange" onTriggerExecution={trigger} onPollExecution={poll} onSave={() => {}} workflowStore={useWorkflowStore} />
+        : <WorkflowIDE workflowDef={SAVED} theme={theme} themeColor="orange" uiMode="pro" onTriggerExecution={trigger} onPollExecution={poll} onSave={() => {}} workflowStore={useWorkflowStore} />,
 );
 
 // 等宿主定义加载进 store 再制造修改，避免被加载覆盖

@@ -312,10 +312,12 @@ function extractFieldsFromSampleObject(
  */
 export function inferTaskOutputSchema(
     task: TaskDef,
-    executionData?: Record<string, TaskExecutionData> | null
+    executionData?: Record<string, TaskExecutionData> | null,
+    options?: { schemaRegistry?: import('../ai/schemaRegistry').SchemaRegistry },
 ): InferredField[] {
     const ref = task.taskReferenceName;
     const fieldsMap = new Map<string, InferredField>();
+    const activeSchemaRegistry = options?.schemaRegistry ?? schemaRegistry;
 
     // 1. 优先从运行态真实 output 样本逆向推导
     const runtimeOut = executionData?.[ref]?.output;
@@ -327,7 +329,7 @@ export function inferTaskOutputSchema(
     }
 
     // 2. 从 SchemaRegistry 注册表补充
-    const registered = schemaRegistry.get(task.name);
+    const registered = activeSchemaRegistry.get(task.name);
     if (registered?.outputSchema) {
         for (const [fieldPath, typeDesc] of Object.entries(registered.outputSchema)) {
             if (!fieldsMap.has(fieldPath)) {
@@ -403,7 +405,8 @@ export function getCompletionItems(
     workflowDef: WorkflowDef | null | undefined,
     targetTaskRef: string,
     executionData?: Record<string, TaskExecutionData> | null,
-    workflowInputSample?: Record<string, any> | null
+    workflowInputSample?: Record<string, any> | null,
+    options?: { schemaRegistry?: import('../ai/schemaRegistry').SchemaRegistry },
 ): WlspCompletionItem[] {
     if (!workflowDef) return [];
 
@@ -481,7 +484,7 @@ export function getCompletionItems(
         // 跳过纯控制汇合节点
         if (task.type === 'JOIN' || task.type === 'TERMINATE') continue;
 
-        const fields = inferTaskOutputSchema(task, executionData);
+        const fields = inferTaskOutputSchema(task, executionData, options);
         for (const f of fields) {
             items.push({
                 label: `${task.taskReferenceName}.output.${f.path}`,

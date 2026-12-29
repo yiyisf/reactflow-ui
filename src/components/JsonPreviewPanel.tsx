@@ -1,5 +1,5 @@
 import { memo, useState, useEffect, useMemo } from 'react';
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore, useActiveWorkflowStoreApi } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { ClipboardList, RefreshCw, Target, X } from 'lucide-react';
 
@@ -15,8 +15,9 @@ interface JsonPreviewPanelProps {
  * - 点击面板中的任务标签，画布自动居中并选中该节点
  * - 支持直接修改 JSON 代码并实时热更新至画布拓扑
  */
-const JsonPreviewPanel = ({ isOpen, onClose, theme = 'dark' }: JsonPreviewPanelProps) => {
-    const { workflowDef, setWorkflow, selectedTask, setSelectedTask, taskMap, mode } = useWorkflowStore(useShallow((s) => ({
+const JsonPreviewPanel = ({ isOpen, onClose }: JsonPreviewPanelProps) => {
+    const wfStoreApi = useActiveWorkflowStoreApi();
+    const { workflowDef, setWorkflow, selectedTask, setSelectedTask, taskMap, mode } = useActiveWorkflowStore(useShallow((s) => ({
             workflowDef: s.workflowDef,
             setWorkflow: s.setWorkflow,
             selectedTask: s.selectedTask,
@@ -64,7 +65,7 @@ const JsonPreviewPanel = ({ isOpen, onClose, theme = 'dark' }: JsonPreviewPanelP
             const parsed = JSON.parse(draftJson);
             if (scopeMode === 'selected' && selectedTask) {
                 // 整体替换任务对象，JSON 中删掉的键会真正删除
-                const err = useWorkflowStore.getState().replaceTask(selectedTask.taskReferenceName, parsed);
+                const err = wfStoreApi.getState().replaceTask(selectedTask.taskReferenceName, parsed);
                 if (err) {
                     setApplyError(err);
                     return;
@@ -267,7 +268,7 @@ const JsonPreviewPanel = ({ isOpen, onClose, theme = 'dark' }: JsonPreviewPanelP
                         fontSize: '12px',
                         fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
                         lineHeight: '1.6',
-                        color: theme === 'light' ? 'var(--text-primary)' : 'var(--text-primary)',
+                        color: textColor,
                     }}
                 />
             </div>

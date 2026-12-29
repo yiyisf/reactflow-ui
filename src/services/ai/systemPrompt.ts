@@ -150,6 +150,10 @@ export function buildSystemPrompt(
         previousIntent?: Intent;
         /** 系统提示词总 token 预算上限（超出时按 目录 -> Schema -> 全量工作流 JSON 顺序自动降级，防止撑爆模型窗口） */
         maxPromptTokens?: number;
+        /** 本 IDE 实例的自定义规则引擎（缺省回退模块默认实例） */
+        ruleEngine?: import('./ruleEngine').RuleEngine;
+        /** 本 IDE 实例的任务 Schema 注册表（缺省回退模块默认实例） */
+        schemaRegistry?: import('./schemaRegistry').SchemaRegistry;
     },
 ): string {
     const {
@@ -162,7 +166,11 @@ export function buildSystemPrompt(
         sessionMemory,
         previousIntent,
         maxPromptTokens,
+        ruleEngine: instanceRuleEngine,
+        schemaRegistry: instanceSchemaRegistry,
     } = options ?? {};
+    const activeRuleEngine = instanceRuleEngine ?? ruleEngine;
+    const activeSchemaRegistry = instanceSchemaRegistry ?? schemaRegistry;
 
     const intent = classifyIntent(userInput, previousIntent);
     let contextOptions = getContextOptions(intent);
@@ -175,7 +183,7 @@ export function buildSystemPrompt(
     staticCore.push(`## 已隐藏的敏感值\n上下文里值为「${REDACTED}」的字段是凭据等敏感信息，已对你隐藏。修改任务时原样保留这个占位（系统会还原成真实值），不要编造、改写或删除它；需要用户提供新值时直接说明。`);
 
     // Custom validation rules (injected by integrators via ruleEngine)
-    const rulesBlock = ruleEngine.buildPromptSection();
+    const rulesBlock = activeRuleEngine.buildPromptSection();
     if (rulesBlock) staticCore.push(rulesBlock);
 
     // View-mode language adaptation (stable while user stays in a view mode)
@@ -191,7 +199,7 @@ export function buildSystemPrompt(
 
     let effectiveCatalogLimit = promptCatalogLimit ?? DEFAULT_PROMPT_CATALOG_LIMIT;
     let effectiveSchemaLimit = promptSchemaLimit;
-    let schemaBlock = schemaRegistry.buildPromptSection(effectiveSchemaLimit !== undefined ? { limit: effectiveSchemaLimit } : undefined);
+    let schemaBlock = activeSchemaRegistry.buildPromptSection(effectiveSchemaLimit !== undefined ? { limit: effectiveSchemaLimit } : undefined);
     let libraryBlock = buildLibraryCatalog(libraryItems, effectiveCatalogLimit);
 
     // ── 第二段：随轮次变化的动态上下文（画布实时快照、待确认方案、会话记忆、本轮意图提示） ──
@@ -244,9 +252,9 @@ export function buildSystemPrompt(
             prompt = assemble();
         }
         // 2) 缩减 Schema 注册表到最多 10 条
-        if (estimateTokens(prompt) > maxPromptTokens && schemaRegistry.getAll().length > 10) {
+        if (estimateTokens(prompt) > maxPromptTokens && activeSchemaRegistry.getAll().length > 10) {
             effectiveSchemaLimit = Math.min(effectiveSchemaLimit ?? 10, 10);
-            schemaBlock = schemaRegistry.buildPromptSection({ limit: effectiveSchemaLimit });
+            schemaBlock = activeSchemaRegistry.buildPromptSection({ limit: effectiveSchemaLimit });
             prompt = assemble();
         }
         // 3) 降级全量画布 JSON 为拓扑摘要（模型仍可通过 get_workflow_state 读取）

@@ -52,5 +52,5 @@ try {
 }
 
 createRoot(document.getElementById('root')!).render(
-    <WorkflowIDE workflowDef={DEF} theme={theme} themeColor="orange" uiMode="pro" onSave={() => {}} />,
+    <WorkflowIDE workflowDef={DEF} theme={theme} themeColor="orange" uiMode="pro" onSave={() => {}} workflowStore={useWorkflowStore} />,
 );

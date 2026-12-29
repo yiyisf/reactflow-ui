@@ -1,10 +1,10 @@
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 
 export const useTheme = () => {
     // 按需订阅：只在主题相关字段变化时重渲染
     const { theme: storeTheme, themeColor: storeThemeColor, setTheme: storeSetTheme, setThemeColor: storeSetThemeColor } =
-        useWorkflowStore(useShallow((s) => ({
+        useActiveWorkflowStore(useShallow((s) => ({
             theme: s?.theme,
             themeColor: s?.themeColor,
             setTheme: s?.setTheme,

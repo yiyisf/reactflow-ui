@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { getAllTasksFlat } from '../services/wlsp/workflowLsp';
 import {
@@ -42,7 +42,7 @@ const DEFAULT_DRAFT: TaskDraftMock = {
 };
 
 export const SandboxConfigModal: React.FC<SandboxConfigModalProps> = ({ isOpen, onClose }) => {
-    const { workflowDef, theme, themeColor, runLocalSandboxDryRun, sandboxCaller, setSandboxCaller } = useWorkflowStore(useShallow((s) => ({
+    const { workflowDef, theme, themeColor, runLocalSandboxDryRun, sandboxCaller, setSandboxCaller } = useActiveWorkflowStore(useShallow((s) => ({
             workflowDef: s.workflowDef,
             theme: s.theme,
             themeColor: s.themeColor,

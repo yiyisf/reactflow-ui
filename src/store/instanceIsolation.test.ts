@@ -6,16 +6,19 @@ import { createLibraryStore } from './libraryStore';
 import { createWorkflowStore } from './workflowStore';
 import { subscribeStepAdded, subscribeSandboxRun } from './sandboxRunObserver';
 import {
+    createIdeEventBus,
     IdeStoresProvider,
     useActiveWorkflowStore,
     useActiveWorkflowStoreApi,
     useActiveRuleEngine,
     useActiveSchemaRegistry,
+    useActiveIdeEventBus,
     registerIdeKeyboardScope,
     markIdeInstanceActive,
     isIdeKeyboardScopeActive,
     nextIdeInstanceId,
 } from './ideStoresContext';
+import { WorkflowIDE } from '../WorkflowIDE';
 import { ToolRegistry } from '../services/ai/toolRegistry';
 import { RuleEngine, ruleEngine as globalRuleEngine } from '../services/ai/ruleEngine';
 import { SchemaRegistry, schemaRegistry as globalSchemaRegistry } from '../services/ai/schemaRegistry';
@@ -141,10 +144,15 @@ describe('createWorkflowStore instance isolation', () => {
         expect(storeB.getState().workflowDef?.name).toBe('flow_b');
     });
 
-    it('persistKey: false writes nothing to localStorage while custom persistKey isolates preferences', () => {
+    it('persistKey: false writes zero keys to localStorage while default and custom persistKey behave as documented', () => {
         const ephemeral = createWorkflowStore({ persistKey: false });
         ephemeral.getState().setTheme('light');
-        expect(localStorage.getItem('workflow-ui-preferences')).toBeNull();
+        expect(localStorage.length).toBe(0);
+        expect(localStorage.getItem('conductor-ui-prefs')).toBeNull();
+
+        const defaultPersisted = createWorkflowStore();
+        defaultPersisted.getState().setTheme('light');
+        expect(localStorage.getItem('conductor-ui-prefs')).toContain('"theme":"light"');
 
         const persistedA = createWorkflowStore({ persistKey: 'prefs-ide-a' });
         const persistedB = createWorkflowStore({ persistKey: 'prefs-ide-b' });
@@ -221,6 +229,40 @@ describe('RuleEngine & SchemaRegistry per-instance isolation (E27)', () => {
         expect(storeA.getState().validationResults.errors).toHaveLength(0);
     });
 
+    it('binds validationRules onto an injected workflowStore created without ruleEngine', () => {
+        const injectedStore = createWorkflowStore({ persistKey: false });
+        const otherStore = createWorkflowStore({ persistKey: false });
+        expect(injectedStore.getRuleEngine()).toBeUndefined();
+
+        renderToStaticMarkup(
+            React.createElement(WorkflowIDE, {
+                uiMode: 'business',
+                workflowStore: injectedStore,
+                validationRules: [
+                    {
+                        id: 'require-owner-email',
+                        level: 'error',
+                        description: '必须填写公司邮箱 ownerEmail',
+                        validate: (def) =>
+                            def.ownerEmail?.endsWith('@company.com')
+                                ? []
+                                : [{ type: 'GLOBAL', ref: '', message: 'ownerEmail 必须为公司邮箱' }],
+                    },
+                ],
+            }),
+        );
+
+        expect(injectedStore.getRuleEngine()).toBeDefined();
+        injectedStore.getState().setWorkflow(makeFlow('injected_flow', 'step_1'));
+        otherStore.getState().setWorkflow(makeFlow('other_flow', 'step_1'));
+
+        expect(
+            injectedStore.getState().validationResults.errors.some((e) => e.message === 'ownerEmail 必须为公司邮箱'),
+        ).toBe(true);
+        expect(otherStore.getState().validationResults.errors).toHaveLength(0);
+        expect(globalRuleEngine.hasRules()).toBe(false);
+    });
+
     it('isolates custom TaskSchemas in W-LSP schema inference and completions', () => {
         const regA = new SchemaRegistry();
         const regB = new SchemaRegistry();
@@ -258,7 +300,69 @@ describe('RuleEngine & SchemaRegistry per-instance isolation (E27)', () => {
     });
 });
 
-describe('Multi-instance keyboard scope & IdeStoresProvider context isolation', () => {
+describe('Multi-instance keyboard scope, IdeEventBus & IdeStoresProvider context isolation', () => {
+    it('isolates canvas and chat events (edgeAddNode, miniTaskClick, loopAddNodeRequested, open-ai-chat) per IdeEventBus', () => {
+        const busA = createIdeEventBus();
+        const busB = createIdeEventBus();
+        const receivedA: string[] = [];
+        const receivedB: string[] = [];
+
+        busA.on('edgeAddNode', (d) => receivedA.push(`edge:${d.source}->${d.target}`));
+        busA.on('loopAddNodeRequested', (d) => receivedA.push(`loop:${d.loopId}`));
+        busA.on('miniTaskClick', (d) => receivedA.push(`mini:${d.task.taskReferenceName}`));
+        busA.on('open-ai-chat', () => receivedA.push('chat'));
+
+        busB.on('edgeAddNode', (d) => receivedB.push(`edge:${d.source}->${d.target}`));
+        busB.on('loopAddNodeRequested', (d) => receivedB.push(`loop:${d.loopId}`));
+        busB.on('miniTaskClick', (d) => receivedB.push(`mini:${d.task.taskReferenceName}`));
+        busB.on('open-ai-chat', () => receivedB.push('chat'));
+
+        // Verify sibling <IdeStoresProvider> subtrees resolve their own isolated eventBus
+        let resolvedBusA: ReturnType<typeof useActiveIdeEventBus> | null = null;
+        let resolvedBusB: ReturnType<typeof useActiveIdeEventBus> | null = null;
+        function BusProbe({ which }: { which: 'A' | 'B' }) {
+            const bus = useActiveIdeEventBus();
+            if (which === 'A') resolvedBusA = bus;
+            else resolvedBusB = bus;
+            return null;
+        }
+        renderToStaticMarkup(
+            React.createElement(
+                'div',
+                null,
+                React.createElement(IdeStoresProvider, {
+                    stores: {
+                        aiStore: createAiStore(false),
+                        libraryStore: createLibraryStore(),
+                        toolRegistry: new ToolRegistry(),
+                        eventBus: busA,
+                    },
+                    children: React.createElement(BusProbe, { which: 'A' }),
+                }),
+                React.createElement(IdeStoresProvider, {
+                    stores: {
+                        aiStore: createAiStore(false),
+                        libraryStore: createLibraryStore(),
+                        toolRegistry: new ToolRegistry(),
+                        eventBus: busB,
+                    },
+                    children: React.createElement(BusProbe, { which: 'B' }),
+                }),
+            ),
+        );
+        expect(resolvedBusA).toBe(busA);
+        expect(resolvedBusB).toBe(busB);
+
+        // Emitting on instance A's bus never leaks to instance B
+        busA.emit('edgeAddNode', { id: 'e1', source: 'step_a1', target: 'end', edgeData: { isWorkflowStart: true } });
+        busA.emit('loopAddNodeRequested', { loopId: 'loop_a' });
+        busA.emit('miniTaskClick', { task: { name: 't', taskReferenceName: 'mini_a', type: 'SIMPLE' } });
+        busA.emit('open-ai-chat');
+
+        expect(receivedA).toEqual(['edge:step_a1->end', 'loop:loop_a', 'mini:mini_a', 'chat']);
+        expect(receivedB).toEqual([]);
+    });
+
     it('routes global keyboard shortcut scope strictly to the focused or last-interacted IDE instance', () => {
         const idA = nextIdeInstanceId('test_ide');
         const idB = nextIdeInstanceId('test_ide');

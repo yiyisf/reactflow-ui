@@ -13,6 +13,7 @@ import { createWorkflowStore, type WorkflowStoreInstance } from './store/workflo
 import { createAiStore } from './store/aiStore';
 import { createLibraryStore } from './store/libraryStore';
 import {
+    createIdeEventBus,
     IdeStoresProvider,
     markIdeInstanceActive,
     nextIdeInstanceId,
@@ -527,16 +528,22 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     // Canvas drawer starts hidden — conversation is the primary view
     const [canvasDrawerOpen, setCanvasDrawerOpen] = useState(false);
 
-    // ── Appearance: apply once on mount ────────────────────────────────────
-    const initRef = useRef(false);
+    // ── Appearance: sync whenever host-provided props change ───────────────
     useEffect(() => {
-        if (initRef.current) return;
-        initRef.current = true;
-        if (theme) workflowStore.setTheme(theme);
-        if (themeColor) workflowStore.setThemeColor(themeColor);
-        if (layoutDirection) workflowStore.setLayoutDirection(layoutDirection);
-        if (propViewMode) workflowStore.setViewMode(propViewMode);
-    }, []);
+        if (theme) wfStoreApi.getState().setTheme(theme);
+    }, [theme, wfStoreApi]);
+
+    useEffect(() => {
+        if (themeColor) wfStoreApi.getState().setThemeColor(themeColor);
+    }, [themeColor, wfStoreApi]);
+
+    useEffect(() => {
+        if (layoutDirection) wfStoreApi.getState().setLayoutDirection(layoutDirection);
+    }, [layoutDirection, wfStoreApi]);
+
+    useEffect(() => {
+        if (propViewMode) wfStoreApi.getState().setViewMode(propViewMode);
+    }, [propViewMode, wfStoreApi]);
 
     // ── AI config: sync on every prop change ───────────────────────────────
     const prevAiConfigRef = useRef<{ rest: string; transport: AiConfig['transport'] }>({ rest: '', transport: undefined });
@@ -591,12 +598,9 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
     }, [propCustomTools]);
 
     // ── Validation rules: sync on every prop change (per-instance, E27) ────
-    const prevRulesRef = useRef<string>('');
     useEffect(() => {
-        const serialized = JSON.stringify((propValidationRules ?? []).map(r => r.id));
-        if (serialized === prevRulesRef.current) return;
-        prevRulesRef.current = serialized;
-        stores.ruleEngine?.setRules(propValidationRules ?? []);
+        if (!stores.ruleEngine) return;
+        stores.ruleEngine.setRules(propValidationRules ?? []);
         wfStoreApi.getState().revalidateWorkflow();
     }, [propValidationRules, stores.ruleEngine, wfStoreApi]);
 
@@ -1081,7 +1085,8 @@ AiWorkflowIDEInner.displayName = 'AiWorkflowIDEInner';
 export const AiWorkflowIDE = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((props, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const [baseStores] = useState(() => {
-        const instanceRuleEngine = new RuleEngine();
+        const existingEngine = props.workflowStore?.getRuleEngine();
+        const instanceRuleEngine = existingEngine ?? new RuleEngine();
         if (props.validationRules?.length) {
             instanceRuleEngine.setRules(props.validationRules);
         }
@@ -1093,6 +1098,10 @@ export const AiWorkflowIDE = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((p
             persistKey: props.prefsStorageKey,
             ruleEngine: instanceRuleEngine,
         });
+        const boundInjectedEngine = !!props.workflowStore && !existingEngine;
+        if (boundInjectedEngine) {
+            props.workflowStore!.setRuleEngine(instanceRuleEngine);
+        }
         const instanceAiStore = createAiStore(props.aiConfigStorageKey ?? 'ai-workflow-config', {
             getBaselineDef: () => wfStore.getState().workflowDef,
         });
@@ -1103,12 +1112,30 @@ export const AiWorkflowIDE = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((p
             toolRegistry: new ToolRegistry(),
             ruleEngine: instanceRuleEngine,
             schemaRegistry: instanceSchemaRegistry,
+            eventBus: createIdeEventBus(),
             libraryCatalog: new LibraryCatalog(),
             instanceId: nextIdeInstanceId('ai_ide'),
             containerRef,
             hasCommandCenter: true,
+            boundInjectedEngine,
         };
     });
+
+    useEffect(() => {
+        const injected = props.workflowStore;
+        if (!injected) return;
+        const prev = injected.getRuleEngine();
+        const boundByUs = baseStores.boundInjectedEngine || prev !== baseStores.ruleEngine;
+        if (prev !== baseStores.ruleEngine) {
+            injected.setRuleEngine(baseStores.ruleEngine);
+            injected.getState().revalidateWorkflow();
+        }
+        return () => {
+            if (boundByUs && injected.getRuleEngine() === baseStores.ruleEngine) {
+                injected.setRuleEngine(baseStores.boundInjectedEngine ? undefined : prev);
+            }
+        };
+    }, [props.workflowStore, baseStores]);
 
     return (
         <IdeStoresProvider stores={baseStores}>

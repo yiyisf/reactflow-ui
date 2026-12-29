@@ -16,6 +16,7 @@ import type { ReactNode, RefObject } from 'react';
 import { useStore } from 'zustand';
 import type { UseBoundStore, StoreApi } from 'zustand';
 import defaultWorkflowStore, { type WorkflowStoreInstance } from './workflowStore';
+import type { TaskDef } from '../types/conductor';
 import type { WorkflowStore } from '../types/workflow';
 import type { AiStore } from './aiStore';
 import type { LibraryStore } from './libraryStore';
@@ -24,6 +25,53 @@ import { ruleEngine as defaultRuleEngine, type RuleEngine } from '../services/ai
 import { schemaRegistry as defaultSchemaRegistry, type SchemaRegistry } from '../services/ai/schemaRegistry';
 import type { LibraryCatalog } from '../library/catalog';
 import type { SessionManager } from '../services/ai/sessionManager';
+
+export interface IdeCanvasEventMap {
+    edgeAddNode: { id: string; source: string; target: string; edgeData?: Record<string, unknown> };
+    miniTaskClick: { task: TaskDef };
+    loopAddNodeRequested: { loopId: string; afterRef?: string };
+    'workflow-zoom-to-fit': undefined;
+    'open-ai-chat': undefined;
+}
+
+export interface IdeEventBus {
+    emit<K extends keyof IdeCanvasEventMap>(
+        type: K,
+        ...args: IdeCanvasEventMap[K] extends undefined ? [detail?: undefined] : [detail: IdeCanvasEventMap[K]]
+    ): void;
+    on<K extends keyof IdeCanvasEventMap>(
+        type: K,
+        handler: (detail: IdeCanvasEventMap[K]) => void,
+    ): () => void;
+}
+
+export function createIdeEventBus(): IdeEventBus {
+    const listeners = new Map<keyof IdeCanvasEventMap, Set<(detail: unknown) => void>>();
+    return {
+        emit(type, ...args) {
+            const set = listeners.get(type);
+            if (!set) return;
+            const detail = args[0];
+            for (const fn of Array.from(set)) {
+                fn(detail);
+            }
+        },
+        on(type, handler) {
+            let set = listeners.get(type);
+            if (!set) {
+                set = new Set();
+                listeners.set(type, set);
+            }
+            const wrapped = handler as (detail: unknown) => void;
+            set.add(wrapped);
+            return () => {
+                set?.delete(wrapped);
+            };
+        },
+    };
+}
+
+const defaultIdeEventBus = createIdeEventBus();
 
 export interface IdeStores {
     /** 本实例独立的画布与任务图状态（含独立的 zundo 撤销历史） */
@@ -35,6 +83,8 @@ export interface IdeStores {
     ruleEngine?: RuleEngine;
     /** 本实例独立的任务 Schema 注册表 */
     schemaRegistry?: SchemaRegistry;
+    /** 本实例独立的内部交互事件总线（避免 edgeAddNode / open-ai-chat 等全页广播串扰） */
+    eventBus?: IdeEventBus;
     /** 本实例唯一标识（用于同页多实例全局键盘快捷键归属判断） */
     instanceId?: string;
     /** 本实例根 DOM 容器引用（用于判断焦点归属） */
@@ -163,6 +213,11 @@ export function useActiveRuleEngine(): RuleEngine {
 /** Returns the active instance's SchemaRegistry (falls back to default singleton when standalone). */
 export function useActiveSchemaRegistry(): SchemaRegistry {
     return useContext(IdeStoresContext)?.schemaRegistry ?? defaultSchemaRegistry;
+}
+
+/** Returns the active instance's internal canvas/chat event bus (falls back to default bus when standalone). */
+export function useActiveIdeEventBus(): IdeEventBus {
+    return useContext(IdeStoresContext)?.eventBus ?? defaultIdeEventBus;
 }
 
 /** Returns a stable predicate checking whether this IDE instance owns the current global keyboard shortcut scope. */

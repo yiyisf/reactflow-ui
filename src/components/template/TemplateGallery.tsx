@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import type { WorkflowDef } from '../../types/conductor';
+import type { ThemeColor, ThemeMode } from '../../types/workflow';
 import type { WorkflowTemplate, TemplateCategory } from '../../template/types';
 import { TemplateStore, defaultTemplateStore } from '../../template/templateStore';
 import { TemplateSetupWizard } from './TemplateSetupWizard';
@@ -19,6 +20,10 @@ export interface TemplateGalleryProps {
   templateStore?: TemplateStore;
   /** 试跑结束（快捷试跑或向导内试跑）：参数为最终状态或 'error'，用于接入埋点，不含数据 */
   onSandboxRun?: (result: string) => void;
+  /** 在 IDE 之外独立挂载时指定主题；在 IDE 内部挂载时自动跟随所属实例 */
+  theme?: ThemeMode;
+  /** 在 IDE 之外独立挂载时指定品牌色；在 IDE 内部挂载时自动跟随所属实例 */
+  themeColor?: ThemeColor;
 }
 
 const noSubscribe = () => () => {};
@@ -30,8 +35,12 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
   onSelectTemplate,
   templateStore = defaultTemplateStore,
   onSandboxRun,
+  theme: themeProp,
+  themeColor: themeColorProp,
 }) => {
-  const { theme, themeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+  const { theme: storeTheme, themeColor: storeThemeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+  const theme = themeProp ?? storeTheme;
+  const themeColor = themeColorProp ?? storeThemeColor;
   const [selectedCategory, setSelectedCategory] = useState<TemplateCategory | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeWizardTemplate, setActiveWizardTemplate] = useState<WorkflowTemplate | null>(null);
@@ -412,6 +421,8 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
       {activeWizardTemplate && (
         <TemplateSetupWizard
           template={activeWizardTemplate}
+          theme={theme}
+          themeColor={themeColor}
           onSandboxRun={onSandboxRun}
           onClose={() => setActiveWizardTemplate(null)}
           onApply={(configuredDef) => {

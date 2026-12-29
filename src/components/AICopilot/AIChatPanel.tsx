@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import './AIChatPanel.css';
 import DiffCard from './DiffCard';
 
-import { useActiveWorkflowStore } from '../../store/ideStoresContext';
+import { useActiveWorkflowStore, useActiveIdeEventBus } from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { callAICopilotStream, CONDUCTOR_SYSTEM_PROMPT, ChatMessage, AIServiceConfig, isAiConfigured } from '../../services/aiService';
 import { generateWorkflowSuggestionPrompt } from '../../services/promptTemplates';
@@ -120,12 +120,12 @@ const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
         return () => { abortRef.current?.abort(); };
     }, []);
 
-    // 监听外部事件打开面板
+    const eventBus = useActiveIdeEventBus();
+
+    // 监听本实例内部事件打开面板（避免同页多实例串扰）
     useEffect(() => {
-        const handler = () => setIsOpen(true);
-        window.addEventListener('open-ai-chat', handler);
-        return () => window.removeEventListener('open-ai-chat', handler);
-    }, []);
+        return eventBus.on('open-ai-chat', () => setIsOpen(true));
+    }, [eventBus]);
 
     const scrollToBottom = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });

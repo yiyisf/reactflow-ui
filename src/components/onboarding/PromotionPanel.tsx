@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { OnboardingProvider, PromotionStatus } from '../../providers/types';
+import type { ThemeColor, ThemeMode } from '../../types/workflow';
 import { promotionTargetName } from '../../onboarding/naming';
 import type { PromotionTargetType } from '../../onboarding/naming';
 import { buildPromotionTimeline, isAbortError, isTerminalPromotionState, pollPromotion } from '../../onboarding/poll';
@@ -29,6 +30,10 @@ export interface PromotionPanelProps {
   resumeRequest?: PendingPromotion | null;
   /** 提交成功时传入申请；到达终态（SYNCED / REJECTED）时传 null。宿主据此保存 / 清除 resumeRequest */
   onRequestChange?: (request: PendingPromotion | null) => void;
+  /** 在 IDE 之外独立挂载时指定主题；在 IDE 内部挂载时自动跟随所属实例 */
+  theme?: ThemeMode;
+  /** 在 IDE 之外独立挂载时指定品牌色；在 IDE 内部挂载时自动跟随所属实例 */
+  themeColor?: ThemeColor;
 }
 
 export interface PendingPromotion {
@@ -56,7 +61,7 @@ const DOT_COLOR: Record<string, string> = {
  * 申请上线面板：选择目标类型 → 预览正式名称 → 提交 → 轮询进度（指数退避，30 秒封顶）。
  * 轮询在关闭面板 / 卸载时中止。
  */
-export function PromotionPanel({ provider, workflowName, version, onClose, onRequested, onStateChange, resumeRequest, onRequestChange }: PromotionPanelProps) {
+export function PromotionPanel({ provider, workflowName, version, onClose, onRequested, onStateChange, resumeRequest, onRequestChange, theme, themeColor }: PromotionPanelProps) {
   const titleId = useId();
   const [targetType, setTargetType] = useState<PromotionTargetType>(resumeRequest?.targetType ?? 'custom');
   const [requestId, setRequestId] = useState<string | null>(resumeRequest?.requestId ?? null);
@@ -144,7 +149,7 @@ export function PromotionPanel({ provider, workflowName, version, onClose, onReq
   );
 
   return (
-    <ModalShell titleId={titleId} title="申请上线" onClose={onClose} footer={footer} width={520}>
+    <ModalShell titleId={titleId} title="申请上线" onClose={onClose} footer={footer} width={520} theme={theme} themeColor={themeColor}>
       <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 12 }}>
         当前流程：<code style={{ color: 'var(--text-primary)' }}>{workflowName}</code>（版本 {version}）
       </div>

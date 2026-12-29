@@ -185,7 +185,12 @@ function createPersistedWorkflowStore(
     );
 }
 
-export type WorkflowStoreInstance = ReturnType<typeof createPersistedWorkflowStore>;
+export type WorkflowStoreInstance = ReturnType<typeof createPersistedWorkflowStore> & {
+    /** Returns the custom RuleEngine bound to this store (or undefined when falling back to default singleton). */
+    getRuleEngine: () => RuleEngine | undefined;
+    /** Binds or updates the RuleEngine used by this store's synchronous validations. */
+    setRuleEngine: (engine: RuleEngine | undefined) => void;
+};
 
 /**
  * Creates an isolated WorkflowStore instance (with its own zundo undo/redo history,
@@ -193,7 +198,8 @@ export type WorkflowStoreInstance = ReturnType<typeof createPersistedWorkflowSto
  */
 export function createWorkflowStore(options?: WorkflowStoreOptions): WorkflowStoreInstance {
     const persistKey = options?.persistKey === undefined ? 'conductor-ui-prefs' : options.persistKey;
-    const validate = (def: WorkflowDef | null) => validateWorkflow(def, { ruleEngine: options?.ruleEngine });
+    let boundRuleEngine: RuleEngine | undefined = options?.ruleEngine;
+    const validate = (def: WorkflowDef | null) => validateWorkflow(def, { ruleEngine: boundRuleEngine });
 
     // 撤销历史快照里的节点需要去掉 selected 状态（实例级引用缓存，避免跨实例串扰）
     let lastNodesIn: WorkflowStore['nodes'] | null = null;
@@ -1250,9 +1256,15 @@ export function createWorkflowStore(options?: WorkflowStoreOptions): WorkflowSto
             },
     );
 
-    storeRef = persistKey === false
-        ? (create<WorkflowStore>()(temporalCreator) as unknown as WorkflowStoreInstance)
+    const baseStore = persistKey === false
+        ? create<WorkflowStore>()(temporalCreator)
         : createPersistedWorkflowStore(temporalCreator, persistKey);
+    storeRef = Object.assign(baseStore, {
+        getRuleEngine: () => boundRuleEngine,
+        setRuleEngine: (engine: RuleEngine | undefined) => {
+            boundRuleEngine = engine;
+        },
+    }) as WorkflowStoreInstance;
 
     /**
      * E12：撤销 / 重做 / 删除后，若选中的任务已不在定义里，清空选中并关闭详情面板；

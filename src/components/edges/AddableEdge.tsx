@@ -7,6 +7,7 @@ import {
     BaseEdge,
     EdgeProps
 } from 'reactflow';
+import { useActiveIdeEventBus } from '../../store/ideStoresContext';
 
 /**
  * 可添加节点的自定义边
@@ -27,6 +28,7 @@ const AddableEdge = ({
     markerEnd,
     data
 }: EdgeProps) => {
+    const eventBus = useActiveIdeEventBus();
     const [isHovered, setIsHovered] = useState(false);
     const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -59,10 +61,7 @@ const AddableEdge = ({
     const onAddClick = (evt: React.MouseEvent) => {
         evt.stopPropagation();
         evt.preventDefault();
-        const event = new CustomEvent('edgeAddNode', {
-            detail: { id, source, target, edgeData: data }
-        });
-        window.dispatchEvent(event);
+        eventBus.emit('edgeAddNode', { id, source, target, edgeData: data });
     };
 
     // 使用延迟取消悬停，解决按钮闪烁问题

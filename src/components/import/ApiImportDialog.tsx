@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useActiveWorkflowStore } from '../../store/ideStoresContext';
+import type { ThemeColor, ThemeMode } from '../../types/workflow';
 import type { ActionDefinition } from '../../actions/types';
 import { parseApiText } from '../../import/detect';
 import { buildHttpAction } from '../../import/buildAction';
@@ -34,6 +35,10 @@ export interface ApiImportDialogProps {
     onInsert: (actions: ActionDefinition[], info: ApiImportInsertInfo) => void;
     /** 已存在的动作 id，用于避免重复导入时 id 冲突 */
     existingActionIds?: Iterable<string>;
+    /** 在 IDE 之外独立挂载时指定主题；在 IDE 内部挂载时自动跟随所属实例 */
+    theme?: ThemeMode;
+    /** 在 IDE 之外独立挂载时指定品牌色；在 IDE 内部挂载时自动跟随所属实例 */
+    themeColor?: ThemeColor;
 }
 
 const FORMAT_LABEL: Record<ImportFormat, string> = {
@@ -72,8 +77,16 @@ export const ApiImportDialog: React.FC<ApiImportDialogProps> = (props) => {
     return <ApiImportDialogBody {...props} />;
 };
 
-const ApiImportDialogBody: React.FC<ApiImportDialogProps> = ({ onClose, onInsert, existingActionIds }) => {
-    const { theme, themeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+const ApiImportDialogBody: React.FC<ApiImportDialogProps> = ({
+    onClose,
+    onInsert,
+    existingActionIds,
+    theme: themeProp,
+    themeColor: themeColorProp,
+}) => {
+    const { theme: storeTheme, themeColor: storeThemeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+    const theme = themeProp ?? storeTheme;
+    const themeColor = themeColorProp ?? storeThemeColor;
     const [text, setText] = useState('');
     const [fileName, setFileName] = useState<string | null>(null);
     const [fileError, setFileError] = useState<string | null>(null);

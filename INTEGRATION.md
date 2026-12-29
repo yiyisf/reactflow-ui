@@ -56,9 +56,13 @@ const MyWorkflowApp = () => {
 | `workflowDefSaved` | `boolean` | `true` | `workflowDef` 是否是服务端已保存的版本。传入本地文件、草稿等还没保存的定义时设为 `false`，「执行验证」会提示将运行已保存的版本（`AiWorkflowIDE` 同名属性同样生效）。 |
 | `readOnly` | `boolean` | `false` | 是否开启只读模式。开启后无法拖拽、连接或编辑节点。 |
 | `height` | `string \| number` | `'100%'` | 组件高度。 |
-| `theme` | `'dark' \| 'light'` | `'dark'` | 主题模式。 |
-| `themeColor` | `'blue' \| 'orange'` | `'blue'` | 品牌主色调。 |
+| `theme` | `'dark' \| 'light'` | `'dark'` | 主题模式（支持受控动态切换）。 |
+| `themeColor` | `'blue' \| 'orange'` | `'blue'` | 品牌主色调（支持受控动态切换）。 |
 | `layoutDirection` | `'TB' \| 'LR'` | `'LR'` | 默认布局方向 (从上到下/从左到右)。用户仍可在界面手动切换。 |
+| `prefsStorageKey` | `string \| false` | `'conductor-ui-prefs'` | UI 偏好在 `localStorage` 中的存储键名。同页挂载多个实例时请传不同键名避免互相覆盖；传 `false` 则不写 `localStorage`。 |
+| `workflowStore` | `WorkflowStoreInstance` | `undefined` | (可选) 由宿主通过 `createWorkflowStore()` 预创建的画布 Store 实例。不传时每次挂载自动创建独立实例，卸载即回收。 |
+| `validationRules` | `CustomValidationRule[]` | `undefined` | (可选) 仅作用于当前 IDE 实例的自定义校验规则列表。 |
+| `taskSchemas` | `TaskSchema[]` | `undefined` | (可选) 仅作用于当前 IDE 实例的自定义任务输入/输出 Schema（供 W-LSP 补全与 AI 使用）。 |
 
 ### 功能交互
 

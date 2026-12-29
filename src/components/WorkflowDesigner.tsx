@@ -33,7 +33,7 @@ import { useConfirm } from '../hooks/useConfirm';
 import { useToast } from '../hooks/useToast';
 import { ExecutionActions } from '../types/workflow';
 import useAiStoreSingleton from '../store/aiStore';
-import { useActiveWorkflowStore, useActiveWorkflowStoreApi, useIdeStoresOptional } from '../store/ideStoresContext';
+import { useActiveWorkflowStore, useActiveWorkflowStoreApi, useActiveIdeEventBus, useIdeStoresOptional } from '../store/ideStoresContext';
 import { parseWorkflow } from '../parser/conductorParser';
 import { getLayoutedElements } from '../layout/autoLayout';
 import { buildDataFlowGraph } from '../services/wlsp/workflowLsp';
@@ -299,14 +299,14 @@ const WorkflowDesigner: React.FC<WorkflowDesignerProps> = ({
         }
     }, [selectedTask?.taskReferenceName, fitView]); // 仅在引用名变化时触发定位，避免频繁跳动
 
-    // 监听来自 Header 的自动缩放事件
+    const eventBus = useActiveIdeEventBus();
+
+    // 监听来自实例内部的自动缩放事件
     useEffect(() => {
-        const handleZoomToFit = () => {
+        return eventBus.on('workflow-zoom-to-fit', () => {
             fitView({ duration: 800 });
-        };
-        window.addEventListener('workflow-zoom-to-fit', handleZoomToFit);
-        return () => window.removeEventListener('workflow-zoom-to-fit', handleZoomToFit);
-    }, [fitView]);
+        });
+    }, [eventBus, fitView]);
 
     // 每次加载新工作流（setWorkflow 调用）自动适应屏幕
     // workflowLoadKey 仅在 setWorkflow 时递增，updateTask 等增量操作不会触发
@@ -319,17 +319,17 @@ const WorkflowDesigner: React.FC<WorkflowDesignerProps> = ({
         return () => clearTimeout(timer);
     }, [workflowLoadKey, fitView]);
 
-    // 监听各种自定义交互事件
+    // 监听本实例内部的画布交互事件（避免同页多画布全页广播串扰）
     useEffect(() => {
-        const handleMiniTaskClick = (event: any) => {
-            if (onNodeClickProp && event.detail && event.detail.task) {
-                onNodeClickProp(event.detail.task);
+        const offMini = eventBus.on('miniTaskClick', (detail) => {
+            if (onNodeClickProp && detail?.task) {
+                onNodeClickProp(detail.task);
             }
-        };
+        });
 
-        const handleLoopAddNode = (event: any) => {
-            if (mode === 'edit') {
-                const { loopId, afterRef } = event.detail;
+        const offLoop = eventBus.on('loopAddNodeRequested', (detail) => {
+            if (mode === 'edit' && detail) {
+                const { loopId, afterRef } = detail;
                 if (afterRef) {
                     // Append after the last task in the loop body
                     setActiveEdgeData({ sourceId: afterRef, edgeData: {} });
@@ -339,30 +339,26 @@ const WorkflowDesigner: React.FC<WorkflowDesignerProps> = ({
                 }
                 setShowSelector(true);
             }
-        };
+        });
 
-        const handleEdgeAddNode = (event: any) => {
-            if (mode === 'edit') {
+        const offEdge = eventBus.on('edgeAddNode', (detail) => {
+            if (mode === 'edit' && detail) {
                 setActiveEdgeData({
-                    sourceId: event.detail.source,
-                    targetId: event.detail.target,
-                    edgeId: event.detail.id,
-                    edgeData: event.detail.edgeData
+                    sourceId: detail.source,
+                    targetId: detail.target,
+                    edgeId: detail.id,
+                    edgeData: detail.edgeData,
                 });
                 setShowSelector(true);
             }
-        };
-
-        document.addEventListener('miniTaskClick', handleMiniTaskClick);
-        document.addEventListener('loopAddNodeRequested', handleLoopAddNode);
-        window.addEventListener('edgeAddNode', handleEdgeAddNode as any);
+        });
 
         return () => {
-            document.removeEventListener('miniTaskClick', handleMiniTaskClick);
-            document.removeEventListener('loopAddNodeRequested', handleLoopAddNode);
-            window.removeEventListener('edgeAddNode', handleEdgeAddNode as any);
+            offMini();
+            offLoop();
+            offEdge();
         };
-    }, [mode, onNodeClickProp]);
+    }, [eventBus, mode, onNodeClickProp]);
 
     // 处理新节点选择
     const handleTypeSelect = useCallback((type: string) => {

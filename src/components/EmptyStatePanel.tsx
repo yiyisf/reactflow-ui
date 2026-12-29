@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useActiveWorkflowStore, useActiveWorkflowStoreApi } from '../store/ideStoresContext';
+import { useActiveWorkflowStore, useActiveWorkflowStoreApi, useActiveIdeEventBus } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { BrandLogo } from './BrandLogo';
 import './EmptyStatePanel.css';
@@ -11,6 +11,7 @@ interface EmptyStatePanelProps {
 
 const EmptyStatePanel: React.FC<EmptyStatePanelProps> = ({ onRequestImport }) => {
     const wfStoreApi = useActiveWorkflowStoreApi();
+    const eventBus = useActiveIdeEventBus();
     const { createBlankWorkflow } = useActiveWorkflowStore(useShallow((s) => ({
             createBlankWorkflow: s.createBlankWorkflow,
         })));
@@ -25,7 +26,7 @@ const EmptyStatePanel: React.FC<EmptyStatePanelProps> = ({ onRequestImport }) =>
         // 如果没有工作流，先创建空白工作流再打开 AI
         createBlankWorkflow(name || undefined);
         wfStoreApi.temporal.getState().clear();
-        window.dispatchEvent(new CustomEvent('open-ai-chat'));
+        eventBus.emit('open-ai-chat');
     };
 
     return (

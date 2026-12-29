@@ -107,8 +107,15 @@ export function AiWorkflowPage() {
 | `draftPersist` / `onDraftChange` | A | 草稿自动保存 | localStorage 或你们的后端 |
 | `sessionPersist` / `sessionProvider`（v1.4.0） | A | AI 多会话持久化与多标签页独立会话（见 4.3） | 浏览器 IndexedDB 或你们的后端 |
 | `memory`（v1.4.0） | A | AI 会话记忆的预算与后台整理（见 4.3） | — |
+| `prefsStorageKey` / `workflowStore` | W A | 同页多实例 UI 偏好存储键隔离、宿主受控注入画布 Store 实例 | `localStorage`（传 `false` 不落盘） |
+| `validationRules` / `taskSchemas` | W A | 按实例隔离的自定义业务校验规则与任务输入/输出 Schema | — |
 
-另有 `actions`（W，自定义业务动作）、`workflowLibrary` / `taskSchemas` / `customTools` / `validationRules`（A，静态数据与自定义工具 / 规则）、`systemPromptExtra`（A，追加提示词）等，详见源码 TSDoc；接了 `libraryProvider` 之后，一般不再需要单独传 `actions` / `workflowLibrary` / `taskSchemas`。
+另有 `actions`（W，自定义业务动作）、`workflowLibrary` / `customTools`（A，静态目录与自定义工具）、`systemPromptExtra`（A，追加提示词）等，详见源码 TSDoc；接了 `libraryProvider` 之后，一般不再需要单独传 `actions` / `workflowLibrary` / `taskSchemas`。
+
+> **同页多实例与生命周期提示**：
+> - 每个 `<WorkflowIDE>` / `<AiWorkflowIDE>` 挂载实例默认创建独立的画布状态、撤销栈、规则引擎与事件总线，卸载即自动回收；如需跨卸载保留未保存的画布状态，请用 `onWorkflowChange` 受控持有定义，或通过 `createWorkflowStore()` 预创建实例传给 `workflowStore`。
+> - `prefsStorageKey` 默认沿用 `'conductor-ui-prefs'`；同页并排挂载多个实例且希望各自独立记住主题或布局方向时，请分别传入不同的 `prefsStorageKey`（或 `prefsStorageKey={false}`）。
+> - 在 IDE 之外独立挂载 `TemplateGallery`、`TemplateSetupWizard`、`TemplateExtractor`、`ApiImportDialog`、`OnboardingWizard`、`PromotionPanel` 时，请显式传入 `theme`（及可选 `themeColor`）属性以匹配宿主页面主题。
 
 ### 4.1 保存：`onSave` / `onWorkflowChange`
 

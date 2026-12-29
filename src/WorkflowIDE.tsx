@@ -10,6 +10,7 @@ import { createWorkflowStore, type WorkflowStoreInstance } from './store/workflo
 import { createAiStore } from './store/aiStore';
 import { createLibraryStore } from './store/libraryStore';
 import {
+    createIdeEventBus,
     IdeStoresProvider,
     markIdeInstanceActive,
     nextIdeInstanceId,
@@ -370,6 +371,17 @@ const WorkflowIDEInner = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
         ideStores.ruleEngine.setRules(propValidationRules ?? []);
         wfStoreApi.getState().revalidateWorkflow();
     }, [propValidationRules, ideStores.ruleEngine, wfStoreApi]);
+
+    // 将宿主传入的 aiConfig 同步到本实例的 aiStore，供画布 Cmd+K 内联 Copilot（AgentRunner）读取
+    const prevAiConfigRef = useRef<{ rest: string; transport: AIServiceConfig['transport'] }>({ rest: '', transport: undefined });
+    useEffect(() => {
+        if (!aiConfig) return;
+        const { transport, ...rest } = aiConfig;
+        const serializedRest = JSON.stringify(rest);
+        if (serializedRest === prevAiConfigRef.current.rest && transport === prevAiConfigRef.current.transport) return;
+        prevAiConfigRef.current = { rest: serializedRest, transport };
+        ideStores.aiStore.getState().setConfig({ ...aiConfig, transport });
+    }, [aiConfig, ideStores.aiStore]);
 
     // 动作注册表：内置动作 + actions prop + 流程库动作（同名 Provider 优先，先 unregister 再注册）
     const actionRegistry = useMemo(() => {
@@ -935,7 +947,8 @@ WorkflowIDEInner.displayName = 'WorkflowIDEInner';
 export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>((props, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const [stores] = useState(() => {
-        const instanceRuleEngine = new RuleEngine();
+        const existingEngine = props.workflowStore?.getRuleEngine();
+        const instanceRuleEngine = existingEngine ?? new RuleEngine();
         if (props.validationRules?.length) {
             instanceRuleEngine.setRules(props.validationRules);
         }
@@ -947,6 +960,10 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>((props, 
             persistKey: props.prefsStorageKey,
             ruleEngine: instanceRuleEngine,
         });
+        const boundInjectedEngine = !!props.workflowStore && !existingEngine;
+        if (boundInjectedEngine) {
+            props.workflowStore!.setRuleEngine(instanceRuleEngine);
+        }
         return {
             workflowStore: wfStore,
             aiStore: createAiStore(false, { getBaselineDef: () => wfStore.getState().workflowDef }),
@@ -954,12 +971,30 @@ export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>((props, 
             toolRegistry: new ToolRegistry(),
             ruleEngine: instanceRuleEngine,
             schemaRegistry: instanceSchemaRegistry,
+            eventBus: createIdeEventBus(),
             libraryCatalog: new LibraryCatalog(),
             instanceId: nextIdeInstanceId('wf_ide'),
             containerRef,
             hasCommandCenter: false,
+            boundInjectedEngine,
         };
     });
+
+    useEffect(() => {
+        const injected = props.workflowStore;
+        if (!injected) return;
+        const prev = injected.getRuleEngine();
+        const boundByUs = stores.boundInjectedEngine || prev !== stores.ruleEngine;
+        if (prev !== stores.ruleEngine) {
+            injected.setRuleEngine(stores.ruleEngine);
+            injected.getState().revalidateWorkflow();
+        }
+        return () => {
+            if (boundByUs && injected.getRuleEngine() === stores.ruleEngine) {
+                injected.setRuleEngine(stores.boundInjectedEngine ? undefined : prev);
+            }
+        };
+    }, [props.workflowStore, stores]);
 
     return (
         <IdeStoresProvider stores={stores}>

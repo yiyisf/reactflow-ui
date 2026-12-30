@@ -20,6 +20,7 @@ import {
     useActiveWorkflowStore,
     useActiveWorkflowStoreApi,
     useIdeStores,
+    useManagedIdeRuleEngine,
 } from './store/ideStoresContext';
 import AiCommandCenter from './components/AiNative/AiCommandCenter';
 import CanvasPreview from './components/AiNative/CanvasPreview';
@@ -378,7 +379,6 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         providers: providersProp,
         promptCatalogLimit,
         customTools: propCustomTools,
-        validationRules: propValidationRules,
         taskSchemas: propTaskSchemas,
         systemPrompt,
         systemPromptExtra,
@@ -596,13 +596,6 @@ const AiWorkflowIDEInner = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((pro
         prevCustomToolsRef.current = serialized;
         stores.toolRegistry.setTools(propCustomTools ?? []);
     }, [propCustomTools]);
-
-    // ── Validation rules: sync on every prop change (per-instance, E27) ────
-    useEffect(() => {
-        if (!stores.ruleEngine) return;
-        stores.ruleEngine.setRules(propValidationRules ?? []);
-        wfStoreApi.getState().revalidateWorkflow();
-    }, [propValidationRules, stores.ruleEngine, wfStoreApi]);
 
     // ── Workflow def ────────────────────────────────────────────────────────
     const workflowDefSavedRef = useRef(workflowDefSaved);
@@ -1084,58 +1077,62 @@ AiWorkflowIDEInner.displayName = 'AiWorkflowIDEInner';
 
 export const AiWorkflowIDE = forwardRef<AiWorkflowIDERef, AiWorkflowIDEProps>((props, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
-    const [baseStores] = useState(() => {
-        const existingEngine = props.workflowStore?.getRuleEngine();
-        const instanceRuleEngine = existingEngine ?? new RuleEngine();
-        if (props.validationRules?.length) {
-            instanceRuleEngine.setRules(props.validationRules);
-        }
+    const [initStores] = useState(() => {
+        const ideOwnedEngine = new RuleEngine();
         const instanceSchemaRegistry = new SchemaRegistry();
         if (props.taskSchemas?.length) {
             instanceSchemaRegistry.setSchemas(props.taskSchemas);
         }
-        const wfStore = props.workflowStore ?? createWorkflowStore({
-            persistKey: props.prefsStorageKey,
-            ruleEngine: instanceRuleEngine,
-        });
-        const boundInjectedEngine = !!props.workflowStore && !existingEngine;
-        if (boundInjectedEngine) {
-            props.workflowStore!.setRuleEngine(instanceRuleEngine);
-        }
+        const defaultStore = props.workflowStore
+            ? null
+            : createWorkflowStore({
+                persistKey: props.prefsStorageKey,
+                ruleEngine: ideOwnedEngine,
+            });
+        const initialWfStore = props.workflowStore ?? defaultStore!;
         const instanceAiStore = createAiStore(props.aiConfigStorageKey ?? 'ai-workflow-config', {
-            getBaselineDef: () => wfStore.getState().workflowDef,
+            getBaselineDef: () => initialWfStore.getState().workflowDef,
         });
         return {
-            workflowStore: wfStore,
+            defaultStore,
+            ideOwnedEngine,
             aiStore: instanceAiStore,
             libraryStore: createLibraryStore(),
             toolRegistry: new ToolRegistry(),
-            ruleEngine: instanceRuleEngine,
             schemaRegistry: instanceSchemaRegistry,
             eventBus: createIdeEventBus(),
             libraryCatalog: new LibraryCatalog(),
             instanceId: nextIdeInstanceId('ai_ide'),
             containerRef,
             hasCommandCenter: true,
-            boundInjectedEngine,
         };
     });
 
-    useEffect(() => {
-        const injected = props.workflowStore;
-        if (!injected) return;
-        const prev = injected.getRuleEngine();
-        const boundByUs = baseStores.boundInjectedEngine || prev !== baseStores.ruleEngine;
-        if (prev !== baseStores.ruleEngine) {
-            injected.setRuleEngine(baseStores.ruleEngine);
-            injected.getState().revalidateWorkflow();
-        }
-        return () => {
-            if (boundByUs && injected.getRuleEngine() === baseStores.ruleEngine) {
-                injected.setRuleEngine(baseStores.boundInjectedEngine ? undefined : prev);
-            }
-        };
-    }, [props.workflowStore, baseStores]);
+    const wfStore = props.workflowStore ?? initStores.defaultStore ?? createWorkflowStore({
+        persistKey: props.prefsStorageKey,
+        ruleEngine: initStores.ideOwnedEngine,
+    });
+
+    const activeRuleEngine = useManagedIdeRuleEngine({
+        injectedStore: props.workflowStore,
+        wfStore,
+        ideOwnedEngine: initStores.ideOwnedEngine,
+        validationRules: props.validationRules,
+    });
+
+    const baseStores = useMemo(() => ({
+        workflowStore: wfStore,
+        aiStore: initStores.aiStore,
+        libraryStore: initStores.libraryStore,
+        toolRegistry: initStores.toolRegistry,
+        ruleEngine: activeRuleEngine,
+        schemaRegistry: initStores.schemaRegistry,
+        eventBus: initStores.eventBus,
+        libraryCatalog: initStores.libraryCatalog,
+        instanceId: initStores.instanceId,
+        containerRef: initStores.containerRef,
+        hasCommandCenter: initStores.hasCommandCenter,
+    }), [initStores, wfStore, activeRuleEngine]);
 
     return (
         <IdeStoresProvider stores={baseStores}>

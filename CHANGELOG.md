@@ -8,13 +8,13 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 
 ### Added · 同页多实例全栈状态与交互隔离（2027 Q1 批次 1）
 - **按实例 Store 与注册表工厂**：主入口 `@yiyi_zhang/reactflow-ui` 与 `@yiyi_zhang/reactflow-ui/ai` 新增导出 `createWorkflowStore`、`WorkflowStoreInstance`、`WorkflowStoreOptions`、`RuleEngine`、`SchemaRegistry`。每次挂载 `<WorkflowIDE>` 或 `<AiWorkflowIDE>` 默认拥有独立的画布 Store、撤销历史栈（`zundo`）、输入合并状态、规则引擎、任务 Schema 注册表、流程库目录与内部事件总线。
-- **新增组件属性**：
-  - `WorkflowIDE` 与 `AiWorkflowIDE` 新增可选 `prefsStorageKey?: string | false`（控制 UI 偏好在 `localStorage` 中的键名，传 `false` 则不写本地存储）与 `workflowStore?: WorkflowStoreInstance`（支持宿主预创建并注入 Store，注入时自动与当前实例的 `validationRules` 绑定）。
-  - `WorkflowIDE` 新增可选 `validationRules` 与 `taskSchemas` 属性，与 `AiWorkflowIDE` 对齐。
+- **新增组件属性与命令式方法**：
+  - `WorkflowIDE` 与 `AiWorkflowIDE` 新增可选 `prefsStorageKey?: string | false`（控制 UI 偏好在 `localStorage` 中的键名，传 `false` 则不写本地存储）与 `workflowStore?: WorkflowStoreInstance`（支持宿主预创建并注入 Store：未传 `validationRules` 时完整保留注入 Store 自带 `RuleEngine` 的规则；显式传入 `validationRules` 时在挂载期间优先应用组件属性规则且不篡改宿主原引擎，卸载时自动恢复原引擎）。
+  - `WorkflowIDE` 新增可选 `validationRules` 与 `taskSchemas` 属性，与 `AiWorkflowIDE` 对齐；`WorkflowIDERef` 新增 `openAiChat()` 方法，用于精确打开当前实例内置的 AI 对话面板。
   - 独立导出的弹窗组件 `TemplateGallery`、`TemplateSetupWizard`、`TemplateExtractor`、`ApiImportDialog`、`OnboardingWizard`、`PromotionPanel` 新增可选 `theme` 与 `themeColor` 属性（在 IDE 外独立挂载时由宿主显式传入）。
 - **多实例快捷键与画布事件隔离**：
   - 全局快捷键（`useShortcuts` 的 `⌘Z` / `⌘Shift+Z` / `⌘Y` / `Delete` / `⌘C` / `⌘V` / `⌘S`、`InlineCanvasCopilot` 的 `⌘K` / `Esc` 以及 `StepFlowEditor` 的 `⌘S` / `⌘Z`）均按当前焦点容器或最近交互的实例精确路由，解除 `v1.3.3` 同页多实例快捷键串扰限制。
-  - 画布连线加号（`edgeAddNode`）、循环体添加任务（`loopAddNodeRequested`）、缩略节点点击（`miniTaskClick`）与空画布唤起 AI（`open-ai-chat`）由 `window` / `document` 全页广播改为实例内部 `IdeEventBus` 通信。
+  - 画布连线加号（`edgeAddNode`）与空画布「AI 生成」按钮改为实例内部 `IdeEventBus` 通信；旧版 `window` `'open-ai-chat'` 全局事件保留为已弃用的兼容入口，同页多实例下仅由当前激活实例响应（推荐改用 `ref.openAiChat()`）。
   - `sandboxRunObserver` 支持按 Store 实例作用域投递埋点事件，防止同页多实例间误报 `sandbox_run` / `step_added`。
 
 ### Fixed

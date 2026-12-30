@@ -17,6 +17,7 @@ import {
     useActiveWorkflowStore,
     useActiveWorkflowStoreApi,
     useIdeStores,
+    useManagedIdeRuleEngine,
 } from './store/ideStoresContext';
 import { ToolRegistry } from './services/ai/toolRegistry';
 import { RuleEngine, type CustomValidationRule } from './services/ai/ruleEngine';
@@ -71,6 +72,8 @@ export interface WorkflowIDERef {
     createBlankWorkflow: (name?: string) => void;
     /** 打开「导入接口」对话框（OpenAPI / Swagger / Postman / curl），供宿主或自助接入向导调用 */
     openApiImport: () => void;
+    /** 打开当前实例内置的 AI 对话面板（编辑模式下可用；推荐替代已弃用的 window 'open-ai-chat' 全局事件） */
+    openAiChat: () => void;
     /**
      * 把定义记为服务端已保存的版本（不传时取当前编辑中的定义）。「执行验证」按名称 + 版本运行已保存的版本，
      * 画布与它不同时会提示。宿主在自己确认保存成功、或用其它方式加载了服务端定义后调用。
@@ -289,7 +292,6 @@ const WorkflowIDEInner = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
     onTriggerExecution,
     onPollExecution,
     executionPollInterval = 3000,
-    validationRules: propValidationRules,
     taskSchemas: propTaskSchemas,
 }, ref) => {
     const ideStores = useIdeStores();
@@ -365,12 +367,6 @@ const WorkflowIDEInner = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
         ideStores.libraryStore.getState().setLibrary(toLibraryItems(libraryCatalog));
         ideStores.schemaRegistry?.setSchemas(toTaskSchemas(libraryCatalog));
     }, [catalogSnapshot.revision, libraryCatalog, ideStores.libraryStore, ideStores.schemaRegistry]);
-
-    useEffect(() => {
-        if (!ideStores.ruleEngine) return;
-        ideStores.ruleEngine.setRules(propValidationRules ?? []);
-        wfStoreApi.getState().revalidateWorkflow();
-    }, [propValidationRules, ideStores.ruleEngine, wfStoreApi]);
 
     // 将宿主传入的 aiConfig 同步到本实例的 aiStore，供画布 Cmd+K 内联 Copilot（AgentRunner）读取
     const prevAiConfigRef = useRef<{ rest: string; transport: AIServiceConfig['transport'] }>({ rest: '', transport: undefined });
@@ -521,8 +517,11 @@ const WorkflowIDEInner = forwardRef<WorkflowIDERef, WorkflowIDEProps>(({
             wfStoreApi.temporal.getState().clear();
         },
         openApiImport: () => setShowApiImport(true),
+        openAiChat: () => {
+            ideStores.eventBus?.emit('open-ai-chat');
+        },
         markSaved: (def?: WorkflowDef) => wfStoreApi.getState().markWorkflowSaved(def),
-    }), [onSave, wfStoreApi]);
+    }), [onSave, wfStoreApi, ideStores.eventBus]);
 
     // Notify consumer when workflowDef changes (skip initial load from props)
     useEffect(() => {
@@ -946,55 +945,59 @@ WorkflowIDEInner.displayName = 'WorkflowIDEInner';
  */
 export const WorkflowIDE = forwardRef<WorkflowIDERef, WorkflowIDEProps>((props, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
-    const [stores] = useState(() => {
-        const existingEngine = props.workflowStore?.getRuleEngine();
-        const instanceRuleEngine = existingEngine ?? new RuleEngine();
-        if (props.validationRules?.length) {
-            instanceRuleEngine.setRules(props.validationRules);
-        }
+    const [baseStores] = useState(() => {
+        const ideOwnedEngine = new RuleEngine();
         const instanceSchemaRegistry = new SchemaRegistry();
         if (props.taskSchemas?.length) {
             instanceSchemaRegistry.setSchemas(props.taskSchemas);
         }
-        const wfStore = props.workflowStore ?? createWorkflowStore({
-            persistKey: props.prefsStorageKey,
-            ruleEngine: instanceRuleEngine,
-        });
-        const boundInjectedEngine = !!props.workflowStore && !existingEngine;
-        if (boundInjectedEngine) {
-            props.workflowStore!.setRuleEngine(instanceRuleEngine);
-        }
+        const defaultStore = props.workflowStore
+            ? null
+            : createWorkflowStore({
+                persistKey: props.prefsStorageKey,
+                ruleEngine: ideOwnedEngine,
+            });
+        const initialWfStore = props.workflowStore ?? defaultStore!;
         return {
-            workflowStore: wfStore,
-            aiStore: createAiStore(false, { getBaselineDef: () => wfStore.getState().workflowDef }),
+            defaultStore,
+            ideOwnedEngine,
+            aiStore: createAiStore(false, { getBaselineDef: () => initialWfStore.getState().workflowDef }),
             libraryStore: createLibraryStore(),
             toolRegistry: new ToolRegistry(),
-            ruleEngine: instanceRuleEngine,
             schemaRegistry: instanceSchemaRegistry,
             eventBus: createIdeEventBus(),
             libraryCatalog: new LibraryCatalog(),
             instanceId: nextIdeInstanceId('wf_ide'),
             containerRef,
             hasCommandCenter: false,
-            boundInjectedEngine,
         };
     });
 
-    useEffect(() => {
-        const injected = props.workflowStore;
-        if (!injected) return;
-        const prev = injected.getRuleEngine();
-        const boundByUs = stores.boundInjectedEngine || prev !== stores.ruleEngine;
-        if (prev !== stores.ruleEngine) {
-            injected.setRuleEngine(stores.ruleEngine);
-            injected.getState().revalidateWorkflow();
-        }
-        return () => {
-            if (boundByUs && injected.getRuleEngine() === stores.ruleEngine) {
-                injected.setRuleEngine(stores.boundInjectedEngine ? undefined : prev);
-            }
-        };
-    }, [props.workflowStore, stores]);
+    const wfStore = props.workflowStore ?? baseStores.defaultStore ?? createWorkflowStore({
+        persistKey: props.prefsStorageKey,
+        ruleEngine: baseStores.ideOwnedEngine,
+    });
+
+    const activeRuleEngine = useManagedIdeRuleEngine({
+        injectedStore: props.workflowStore,
+        wfStore,
+        ideOwnedEngine: baseStores.ideOwnedEngine,
+        validationRules: props.validationRules,
+    });
+
+    const stores = useMemo(() => ({
+        workflowStore: wfStore,
+        aiStore: baseStores.aiStore,
+        libraryStore: baseStores.libraryStore,
+        toolRegistry: baseStores.toolRegistry,
+        ruleEngine: activeRuleEngine,
+        schemaRegistry: baseStores.schemaRegistry,
+        eventBus: baseStores.eventBus,
+        libraryCatalog: baseStores.libraryCatalog,
+        instanceId: baseStores.instanceId,
+        containerRef: baseStores.containerRef,
+        hasCommandCenter: baseStores.hasCommandCenter,
+    }), [baseStores, wfStore, activeRuleEngine]);
 
     return (
         <IdeStoresProvider stores={stores}>

@@ -21,7 +21,7 @@ import type { WorkflowStore } from '../types/workflow';
 import type { AiStore } from './aiStore';
 import type { LibraryStore } from './libraryStore';
 import type { ToolRegistry } from '../services/ai/toolRegistry';
-import { ruleEngine as defaultRuleEngine, type RuleEngine } from '../services/ai/ruleEngine';
+import { ruleEngine as defaultRuleEngine, type CustomValidationRule, type RuleEngine } from '../services/ai/ruleEngine';
 import { schemaRegistry as defaultSchemaRegistry, type SchemaRegistry } from '../services/ai/schemaRegistry';
 import type { LibraryCatalog } from '../library/catalog';
 import type { SessionManager } from '../services/ai/sessionManager';
@@ -260,4 +260,65 @@ export function useComponentKeyboardScope(fallbackContainerRef: RefObject<HTMLEl
     }, [effectiveId]);
 
     return { isKeyboardActive, markActive };
+}
+
+/**
+ * Manages per-IDE `RuleEngine` binding and `validationRules` synchronization without
+ * clobbering a host-owned `RuleEngine` attached to an injected `workflowStore`:
+ * - If `validationRules` prop is provided (`!== undefined`), it takes precedence while
+ *   this IDE is mounted using `ideOwnedEngine` (leaving `hostEngine`'s own rules untouched).
+ * - If `validationRules` is `undefined` and `injectedStore` has its own `hostEngine`,
+ *   `hostEngine` is used directly without calling `setRules([])` on it.
+ * - On unmount (or when `injectedStore` changes), `injectedStore` is restored to `hostEngine`
+ *   and revalidated so no IDE-scoped rules leak out.
+ */
+export function useManagedIdeRuleEngine(params: {
+    injectedStore: WorkflowStoreInstance | undefined;
+    wfStore: WorkflowStoreInstance;
+    ideOwnedEngine: RuleEngine;
+    validationRules: CustomValidationRule[] | undefined;
+}): RuleEngine {
+    const { injectedStore, wfStore, ideOwnedEngine, validationRules } = params;
+
+    const [tracked, setTracked] = useState<{
+        store: WorkflowStoreInstance | undefined;
+        hostEngine: RuleEngine | undefined;
+    }>(() => {
+        const currentEngine = injectedStore?.getRuleEngine();
+        return {
+            store: injectedStore,
+            hostEngine: currentEngine === ideOwnedEngine ? undefined : currentEngine,
+        };
+    });
+
+    let hostEngine = tracked.hostEngine;
+    if (tracked.store !== injectedStore) {
+        const currentEngine = injectedStore?.getRuleEngine();
+        hostEngine = currentEngine === ideOwnedEngine ? undefined : currentEngine;
+        setTracked({ store: injectedStore, hostEngine });
+    }
+
+    const activeEngine = validationRules !== undefined ? ideOwnedEngine : (hostEngine ?? ideOwnedEngine);
+
+    useEffect(() => {
+        if (validationRules !== undefined) {
+            ideOwnedEngine.setRules(validationRules);
+        } else {
+            ideOwnedEngine.setRules([]);
+        }
+        if (wfStore.getRuleEngine() !== activeEngine) {
+            wfStore.setRuleEngine(activeEngine);
+        }
+        wfStore.getState().revalidateWorkflow();
+    }, [wfStore, activeEngine, ideOwnedEngine, validationRules]);
+
+    useEffect(() => {
+        if (!injectedStore) return;
+        return () => {
+            injectedStore.setRuleEngine(hostEngine);
+            injectedStore.getState().revalidateWorkflow();
+        };
+    }, [injectedStore, hostEngine]);
+
+    return activeEngine;
 }

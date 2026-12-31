@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import './AIChatPanel.css';
 import DiffCard from './DiffCard';
 
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore, useActiveIdeEventBus, useIsIdeKeyboardActive } from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { callAICopilotStream, CONDUCTOR_SYSTEM_PROMPT, ChatMessage, AIServiceConfig, isAiConfigured } from '../../services/aiService';
 import { generateWorkflowSuggestionPrompt } from '../../services/promptTemplates';
@@ -68,7 +68,7 @@ const renderInline = (text: string): React.ReactNode => {
 };
 
 const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
-    const { workflowDef, setWorkflow, mode } = useWorkflowStore(useShallow((s) => ({
+    const { workflowDef, setWorkflow, mode } = useActiveWorkflowStore(useShallow((s) => ({
             workflowDef: s.workflowDef,
             setWorkflow: s.setWorkflow,
             mode: s.mode,
@@ -120,15 +120,31 @@ const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
         return () => { abortRef.current?.abort(); };
     }, []);
 
-    // 监听外部事件打开面板
+    const eventBus = useActiveIdeEventBus();
+    const isKeyboardActive = useIsIdeKeyboardActive();
+
+    // 监听打开面板事件：
+    // 1. IDE 内部入口（EmptyStatePanel「AI 生成」与 ref.openAiChat()）走本实例 eventBus，精确命中当前实例；
+    // 2. 兼容宿主旧代码派发的 window CustomEvent('open-ai-chat')（已弃用），多实例下仅当前激活实例响应。
     useEffect(() => {
-        const handler = () => setIsOpen(true);
-        window.addEventListener('open-ai-chat', handler);
-        return () => window.removeEventListener('open-ai-chat', handler);
-    }, []);
+        const offBus = eventBus.on('open-ai-chat', () => setIsOpen(true));
+        const onWindowOpen = () => {
+            if (!isKeyboardActive()) return;
+            setIsOpen(true);
+        };
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('open-ai-chat', onWindowOpen);
+        }
+        return () => {
+            offBus();
+            if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+                window.removeEventListener('open-ai-chat', onWindowOpen);
+            }
+        };
+    }, [eventBus, isKeyboardActive]);
 
     const scrollToBottom = () => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
     };
 
     useEffect(() => {

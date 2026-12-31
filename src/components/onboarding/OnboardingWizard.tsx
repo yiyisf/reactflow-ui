@@ -1,6 +1,7 @@
 import { useCallback, useId, useMemo, useState } from 'react';
 import type { OnboardingProvider, ProductInfo } from '../../providers/types';
 import type { WorkflowDef } from '../../types/conductor';
+import type { ThemeColor, ThemeMode } from '../../types/workflow';
 import type { WorkflowLevel } from '../../types/workflowLibrary';
 import { buildWorkflowName, buildSkeletonWorkflow } from '../../onboarding/naming';
 import {
@@ -60,6 +61,10 @@ export interface OnboardingWizardProps {
   onPickTemplate?: () => void;
   /** 选择「从接口导入」：创建骨架后调用，宿主打开导入面板；不提供则隐藏该选项 */
   onImportApi?: () => void;
+  /** 在 IDE 之外独立挂载时指定主题；在 IDE 内部挂载时自动跟随所属实例 */
+  theme?: ThemeMode;
+  /** 在 IDE 之外独立挂载时指定品牌色；在 IDE 内部挂载时自动跟随所属实例 */
+  themeColor?: ThemeColor;
 }
 
 const SOURCE_TEXT: Record<StartSource, { title: string; desc: string }> = {
@@ -90,6 +95,8 @@ export function OnboardingWizard({
   onTrialStarted,
   onPickTemplate,
   onImportApi,
+  theme,
+  themeColor,
 }: OnboardingWizardProps) {
   const titleId = useId();
   const uid = useId();
@@ -186,7 +193,7 @@ export function OnboardingWizard({
   );
 
   return (
-    <ModalShell titleId={titleId} title="新建流程" onClose={onClose} footer={footer} width={600}>
+    <ModalShell titleId={titleId} title="新建流程" onClose={onClose} footer={footer} width={600} theme={theme} themeColor={themeColor}>
       <ol aria-label="步骤" style={{ display: 'flex', gap: 8, listStyle: 'none', padding: 0, margin: '0 0 16px' }}>
         {WIZARD_STEPS.map((s, i) => {
           const active = s === step;

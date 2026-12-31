@@ -42,6 +42,18 @@ import { refactorTaskReferenceName } from '../services/wlsp/workflowLsp';
 import { executeLocalSandboxDryRunAsync } from '../utils/localSandboxEngine';
 import { notifySandboxRun, notifyStepAdded } from './sandboxRunObserver';
 import { buildExecutionData, collectDynamicForkChildren } from '../utils/executionImport';
+import type { RuleEngine } from '../services/ai/ruleEngine';
+
+export interface WorkflowStoreOptions {
+    /**
+     * localStorage key for UI preferences (theme, themeColor, layoutDirection, edgeType, nodesLocked, viewMode).
+     * Pass `false` to disable localStorage persistence for this instance.
+     * Defaults to `'conductor-ui-prefs'` for backward compatibility.
+     */
+    persistKey?: string | false;
+    /** Per-instance custom validation rule engine (defaults to module singleton when omitted). */
+    ruleEngine?: RuleEngine;
+}
 
 /**
  * Recursively find all FORK_JOIN_DYNAMIC -> JOIN / EXCLUSIVE_JOIN pairs at any nesting level
@@ -82,19 +94,6 @@ function collectForkJoinDynamicPairs(
     return pairs;
 }
 
-/**
- * 撤销历史快照里的节点需要去掉 selected 状态。
- * partialize 在每次 set（含拖拽）时都会被调用，这里按输入引用缓存结果，避免无谓的 O(n) 分配。
- */
-let lastNodesIn: WorkflowStore['nodes'] | null = null;
-let lastNodesOut: WorkflowStore['nodes'] = [];
-function stripSelected(nodes: WorkflowStore['nodes']): WorkflowStore['nodes'] {
-    if (nodes === lastNodesIn) return lastNodesOut;
-    lastNodesIn = nodes;
-    lastNodesOut = nodes.map(n => Object.assign({}, n, { selected: false }) as typeof n);
-    return lastNodesOut;
-}
-
 /** 撤销历史最大条数（zundo 默认不限制，长时间编辑会持续占用内存） */
 const MAX_UNDO_HISTORY = 100;
 
@@ -103,7 +102,6 @@ const MAX_UNDO_HISTORY = 100;
  * 而不是每次按键一条。中间插入了其他会记录历史的操作时不合并。
  */
 const COALESCE_WINDOW_MS = 1500;
-let lastCoalesce: { key: string; at: number; anchor: unknown } | null = null;
 
 type TemporalApi = {
     pastStates: unknown[];
@@ -111,46 +109,6 @@ type TemporalApi = {
     pause: () => void;
     resume: () => void;
 };
-
-function getTemporal(): TemporalApi | null {
-    const api = (useWorkflowStore as unknown as { temporal?: { getState: () => TemporalApi } }).temporal;
-    return api ? api.getState() : null;
-}
-
-function runCoalesced(key: string | null, apply: () => void) {
-    const t = getTemporal();
-    if (!t) {
-        apply();
-        return;
-    }
-    const now = Date.now();
-    const anchor = t.pastStates[t.pastStates.length - 1];
-    const canMerge =
-        !!key &&
-        !!lastCoalesce &&
-        lastCoalesce.key === key &&
-        now - lastCoalesce.at < COALESCE_WINDOW_MS &&
-        lastCoalesce.anchor === anchor &&
-        anchor !== undefined &&
-        t.isTracking;
-    if (canMerge) {
-        t.pause();
-        try {
-            apply();
-        } finally {
-            getTemporal()?.resume();
-        }
-        lastCoalesce!.at = now;
-        return;
-    }
-    apply();
-    if (key) {
-        const after = getTemporal();
-        lastCoalesce = { key, at: now, anchor: after?.pastStates[after.pastStates.length - 1] };
-    } else {
-        lastCoalesce = null;
-    }
-}
 
 /** 计算撤销合并键：只有非结构性字段编辑才合并；对象字段细化到子键（如 inputParameters.http_request） */
 function coalesceKeyFor(taskRef: string, oldTask: TaskDef | null, patch: Record<string, any>, structural: boolean): string | null {
@@ -169,61 +127,6 @@ function coalesceKeyFor(taskRef: string, oldTask: TaskDef | null, patch: Record<
         }
     });
     return `${taskRef}:${parts.join(',')}`;
-}
-
-/** 按定义重新解析画布、布局与校验（结构性编辑后统一走这里） */
-function rebuildFromDef(def: WorkflowDef, state: Pick<WorkflowStore, 'layoutDirection' | 'mode'>) {
-    const { nodes, edges, taskMap } = parseWorkflow(def, state.layoutDirection, { hideEmptyBranches: state.mode !== 'edit' });
-    const laid = getLayoutedElements(nodes, edges, { direction: state.layoutDirection, mode: state.mode });
-    return {
-        workflowDef: def,
-        nodes: laid.nodes,
-        edges: laid.edges,
-        taskMap,
-        validationResults: validateWorkflow(def),
-    };
-}
-
-/**
- * R19：在不记录撤销历史的情况下执行一次状态变更。
- * 运行态切换展示的定义、离开运行态恢复编辑中的定义，都不是用户的编辑，不应进入 ⌘Z 历史。
- */
-function withoutHistory(apply: () => void) {
-    const t = getTemporal();
-    if (!t || !t.isTracking) {
-        apply();
-        return;
-    }
-    t.pause();
-    try {
-        apply();
-    } finally {
-        getTemporal()?.resume();
-    }
-}
-
-/**
- * 加载一份定义：规范化旧字段、补齐缺失的 joinOn，并重新解析画布与布局。
- * 返回要写入 store 的字段，由调用方和其它字段一起一次 set 完成。
- */
-function loadWorkflowPatch(workflowJson: any, dir: LayoutDirection, state: Pick<WorkflowStore, 'mode' | 'workflowLoadKey'>) {
-    const def = JSON.parse(JSON.stringify(workflowJson)) as WorkflowDef;
-    normalizeLegacyTaskFields(def.tasks);
-    // 加载时只补齐缺失的 joinOn，导入的部分 joinOn 原样保留（E5）
-    syncForkJoinOn(def.tasks);
-
-    const { nodes, edges, taskMap } = parseWorkflow(def, dir, { hideEmptyBranches: state.mode !== 'edit' });
-    const laid = getLayoutedElements(nodes, edges, { direction: dir, mode: state.mode });
-    return {
-        workflowDef: def,
-        nodes: laid.nodes,
-        edges: laid.edges,
-        taskMap,
-        validationResults: validateWorkflow(def),
-        layoutDirection: dir,
-        workflowLoadKey: state.workflowLoadKey + 1,
-        graphStale: false,
-    };
 }
 
 /** 选中的任务在新定义里已不存在时，清空选中并关闭详情面板（E12） */
@@ -250,30 +153,6 @@ export function migratePersistedPrefs(persisted: any, version: number) {
 }
 
 /**
- * R19：离开运行态时，把运行期间暂存的编辑中定义换回来（不记撤销历史）。
- * 没有暂存（运行的就是当前定义，或宿主只给了运行实例）时什么都不做。
- */
-function restoreEditDefAfterRun(nextMode: EditorMode) {
-    const state = useWorkflowStore.getState();
-    const stash = state.editWorkflowDefStash;
-    if (!stash) {
-        if (state.runWorkflowDef) useWorkflowStore.setState({ runWorkflowDef: null });
-        return;
-    }
-    withoutHistory(() => {
-        const rebuilt = rebuildFromDef(stash, { layoutDirection: state.layoutDirection, mode: nextMode });
-        useWorkflowStore.setState({
-            ...rebuilt,
-            ...selectionPatch(state, rebuilt.taskMap),
-            graphStale: false,
-            runWorkflowDef: null,
-            editWorkflowDefStash: null,
-            workflowLoadKey: state.workflowLoadKey + 1,
-        });
-    });
-}
-
-/**
  * R20：早期版本的 ⌘C 把整个任务写进 localStorage['conductor-clipboard']，这里在加载时清掉残留。
  * 剪贴板现在只放在内存里（store.copiedTask）。
  */
@@ -283,9 +162,171 @@ try {
     // 隐私模式等环境下 localStorage 不可用，忽略
 }
 
-const useWorkflowStore = create<WorkflowStore>()(
-    persist(
-        temporal(
+function createPersistedWorkflowStore(
+    temporalCreator: ReturnType<typeof temporal<WorkflowStore, [], [], Pick<WorkflowStore, 'workflowDef' | 'nodes' | 'edges' | 'taskMap' | 'graphStale'>>>,
+    persistName: string,
+) {
+    return create<WorkflowStore>()(
+        persist(temporalCreator, {
+            name: persistName,
+            version: 2,
+            storage: createJSONStorage(() => localStorage),
+            migrate: migratePersistedPrefs,
+            partialize: (state: WorkflowStore) => ({
+                theme: state.theme,
+                themeColor: state.themeColor,
+                layoutDirection: state.layoutDirection,
+                edgeType: state.edgeType,
+                nodesLocked: state.nodesLocked,
+                // R20：复制的任务只留在内存里，不写 localStorage（HTTP 任务可能带手写的 Authorization 等请求头）
+                viewMode: state.viewMode,
+            }),
+        }),
+    );
+}
+
+export type WorkflowStoreInstance = ReturnType<typeof createPersistedWorkflowStore> & {
+    /** Returns the custom RuleEngine bound to this store (or undefined when falling back to default singleton). */
+    getRuleEngine: () => RuleEngine | undefined;
+    /** Binds or updates the RuleEngine used by this store's synchronous validations. */
+    setRuleEngine: (engine: RuleEngine | undefined) => void;
+};
+
+/**
+ * Creates an isolated WorkflowStore instance (with its own zundo undo/redo history,
+ * selection sync listener, and optional localStorage UI preference persistence).
+ */
+export function createWorkflowStore(options?: WorkflowStoreOptions): WorkflowStoreInstance {
+    const persistKey = options?.persistKey === undefined ? 'conductor-ui-prefs' : options.persistKey;
+    let boundRuleEngine: RuleEngine | undefined = options?.ruleEngine;
+    const validate = (def: WorkflowDef | null) => validateWorkflow(def, { ruleEngine: boundRuleEngine });
+
+    // 撤销历史快照里的节点需要去掉 selected 状态（实例级引用缓存，避免跨实例串扰）
+    let lastNodesIn: WorkflowStore['nodes'] | null = null;
+    let lastNodesOut: WorkflowStore['nodes'] = [];
+    const stripSelected = (nodes: WorkflowStore['nodes']): WorkflowStore['nodes'] => {
+        if (nodes === lastNodesIn) return lastNodesOut;
+        lastNodesIn = nodes;
+        lastNodesOut = nodes.map(n => Object.assign({}, n, { selected: false }) as typeof n);
+        return lastNodesOut;
+    };
+
+    let lastCoalesce: { key: string; at: number; anchor: unknown } | null = null;
+    // Assigned synchronously immediately after `create(...)` below before any action or listener executes.
+    // eslint-disable-next-line prefer-const
+    let storeRef!: WorkflowStoreInstance;
+
+    const getTemporal = (): TemporalApi | null => {
+        const api = (storeRef as unknown as { temporal?: { getState: () => TemporalApi } })?.temporal;
+        return api ? api.getState() : null;
+    };
+
+    const runCoalesced = (key: string | null, apply: () => void) => {
+        const t = getTemporal();
+        if (!t) {
+            apply();
+            return;
+        }
+        const now = Date.now();
+        const anchor = t.pastStates[t.pastStates.length - 1];
+        const canMerge =
+            !!key &&
+            !!lastCoalesce &&
+            lastCoalesce.key === key &&
+            now - lastCoalesce.at < COALESCE_WINDOW_MS &&
+            lastCoalesce.anchor === anchor &&
+            anchor !== undefined &&
+            t.isTracking;
+        if (canMerge) {
+            t.pause();
+            try {
+                apply();
+            } finally {
+                getTemporal()?.resume();
+            }
+            lastCoalesce!.at = now;
+            return;
+        }
+        apply();
+        if (key) {
+            const after = getTemporal();
+            lastCoalesce = { key, at: now, anchor: after?.pastStates[after.pastStates.length - 1] };
+        } else {
+            lastCoalesce = null;
+        }
+    };
+
+    /** 按定义重新解析画布、布局与校验（结构性编辑后统一走这里） */
+    const rebuildFromDef = (def: WorkflowDef, state: Pick<WorkflowStore, 'layoutDirection' | 'mode'>) => {
+        const { nodes, edges, taskMap } = parseWorkflow(def, state.layoutDirection, { hideEmptyBranches: state.mode !== 'edit' });
+        const laid = getLayoutedElements(nodes, edges, { direction: state.layoutDirection, mode: state.mode });
+        return {
+            workflowDef: def,
+            nodes: laid.nodes,
+            edges: laid.edges,
+            taskMap,
+            validationResults: validate(def),
+        };
+    };
+
+    /** R19：在不记录撤销历史的情况下执行一次状态变更 */
+    const withoutHistory = (apply: () => void) => {
+        const t = getTemporal();
+        if (!t || !t.isTracking) {
+            apply();
+            return;
+        }
+        t.pause();
+        try {
+            apply();
+        } finally {
+            getTemporal()?.resume();
+        }
+    };
+
+    /** 加载一份定义：规范化旧字段、补齐缺失的 joinOn，并重新解析画布与布局 */
+    const loadWorkflowPatch = (workflowJson: any, dir: LayoutDirection, state: Pick<WorkflowStore, 'mode' | 'workflowLoadKey'>) => {
+        const def = JSON.parse(JSON.stringify(workflowJson)) as WorkflowDef;
+        normalizeLegacyTaskFields(def.tasks);
+        // 加载时只补齐缺失的 joinOn，导入的部分 joinOn 原样保留（E5）
+        syncForkJoinOn(def.tasks);
+
+        const { nodes, edges, taskMap } = parseWorkflow(def, dir, { hideEmptyBranches: state.mode !== 'edit' });
+        const laid = getLayoutedElements(nodes, edges, { direction: dir, mode: state.mode });
+        return {
+            workflowDef: def,
+            nodes: laid.nodes,
+            edges: laid.edges,
+            taskMap,
+            validationResults: validate(def),
+            layoutDirection: dir,
+            workflowLoadKey: state.workflowLoadKey + 1,
+            graphStale: false,
+        };
+    };
+
+    /** R19：离开运行态时，把运行期间暂存的编辑中定义换回来（不记撤销历史） */
+    const restoreEditDefAfterRun = (nextMode: EditorMode) => {
+        const state = storeRef.getState();
+        const stash = state.editWorkflowDefStash;
+        if (!stash) {
+            if (state.runWorkflowDef) storeRef.setState({ runWorkflowDef: null });
+            return;
+        }
+        withoutHistory(() => {
+            const rebuilt = rebuildFromDef(stash, { layoutDirection: state.layoutDirection, mode: nextMode });
+            storeRef.setState({
+                ...rebuilt,
+                ...selectionPatch(state, rebuilt.taskMap),
+                graphStale: false,
+                runWorkflowDef: null,
+                editWorkflowDefStash: null,
+                workflowLoadKey: state.workflowLoadKey + 1,
+            });
+        });
+    };
+
+    const temporalCreator = temporal<WorkflowStore, [], [], Pick<WorkflowStore, 'workflowDef' | 'nodes' | 'edges' | 'taskMap' | 'graphStale'>>(
             (set, get) => ({
                 mode: 'view',
                 workflowDef: null as WorkflowDef | null,
@@ -364,7 +405,7 @@ const useWorkflowStore = create<WorkflowStore>()(
                     syncForkJoinOn(workflowWithSync.tasks);
                     set({
                         workflowDef: workflowWithSync,
-                        validationResults: validateWorkflow(workflowWithSync),
+                        validationResults: validate(workflowWithSync),
                         graphStale: true,
                     });
                 },
@@ -585,7 +626,7 @@ const useWorkflowStore = create<WorkflowStore>()(
                     Object.assign(task, patch, { taskReferenceName: effectiveRef });
 
                     syncForkJoinOn(newDef.tasks, baselineTasks);
-                    const validationResults = validateWorkflow(newDef);
+                    const validationResults = validate(newDef);
 
                     const STRUCTURAL_FIELDS = new Set([
                         'taskReferenceName',
@@ -684,7 +725,7 @@ const useWorkflowStore = create<WorkflowStore>()(
 
                     Object.assign(newDef, properties);
                     syncForkJoinOn(newDef.tasks, workflowDef.tasks);
-                    const validationResults = validateWorkflow(newDef);
+                    const validationResults = validate(newDef);
 
                     if ('tasks' in properties) {
                         const { nodes, edges, taskMap } = parseWorkflow(newDef, layoutDirection, { hideEmptyBranches: get().mode !== 'edit' });
@@ -770,7 +811,7 @@ const useWorkflowStore = create<WorkflowStore>()(
                     syncForkJoinOn(newDef.tasks, workflowDef.tasks);
                     set(rebuildFromDef(newDef, get()));
                     // 埋点：专业模式新增步骤（画布「+」与 Cmd+K 内联 Copilot 都经此处）
-                    notifyStepAdded('builtin');
+                    notifyStepAdded('builtin', storeRef);
                 },
 
                 removeNode: (nodeId: string) => {
@@ -815,7 +856,7 @@ const useWorkflowStore = create<WorkflowStore>()(
                         syncForkJoinOn(newDef.tasks, workflowDef.tasks);
                         const { nodes, edges, taskMap } = parseWorkflow(newDef, layoutDirection, { hideEmptyBranches: get().mode !== 'edit' });
                         const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(nodes, edges, { direction: layoutDirection, mode: get().mode });
-                        const validationResults = validateWorkflow(newDef);
+                        const validationResults = validate(newDef);
                         set({ workflowDef: newDef, nodes: layoutedNodes, edges: layoutedEdges, taskMap, validationResults });
                     }
                 },
@@ -867,7 +908,7 @@ const useWorkflowStore = create<WorkflowStore>()(
                         syncForkJoinOn(newDef.tasks, workflowDef.tasks);
                         const { nodes, edges, taskMap } = parseWorkflow(newDef, layoutDirection, { hideEmptyBranches: get().mode !== 'edit' });
                         const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(nodes, edges, { direction: layoutDirection, mode: get().mode });
-                        const validationResults = validateWorkflow(newDef);
+                        const validationResults = validate(newDef);
                         set({ workflowDef: newDef, nodes: layoutedNodes, edges: layoutedEdges, taskMap, validationResults });
                     }
                 },
@@ -929,7 +970,7 @@ const useWorkflowStore = create<WorkflowStore>()(
                         syncForkJoinOn(newDef.tasks, workflowDef.tasks);
                         const { nodes, edges, taskMap } = parseWorkflow(newDef, layoutDirection, { hideEmptyBranches: get().mode !== 'edit' });
                         const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(nodes, edges, { direction: layoutDirection, mode: get().mode });
-                        const validationResults = validateWorkflow(newDef);
+                        const validationResults = validate(newDef);
                         set({ workflowDef: newDef, nodes: layoutedNodes, edges: layoutedEdges, taskMap, validationResults });
                     }
                 },
@@ -1170,19 +1211,27 @@ const useWorkflowStore = create<WorkflowStore>()(
                             sandboxRunning: false,
                             sandboxNotice: { text: `沙箱试运行出错：${msg}。检查流程定义和模拟数据后再试`, type: 'error', timestamp: Date.now() },
                         });
-                        notifySandboxRun('error');
+                        notifySandboxRun('error', storeRef);
                         return;
                     }
                     set({ sandboxRunning: false });
                     get().importExecutionJSON(instance);
                     set({ showWaterfallPanel: true });
                     // 埋点：专业模式试跑的统一出口（只传最终状态）
-                    notifySandboxRun(String(instance.status));
+                    notifySandboxRun(String(instance.status), storeRef);
                 },
 
                 // Pillar 3: 画布级 Cmd+K 内联 Copilot
                 setInlineCopilotTaskRef: (taskRef: string | null) =>
                     set({ inlineCopilotTaskRef: taskRef }),
+
+                revalidateWorkflow: () => {
+                    const def = get().workflowDef;
+                    if (!def) return;
+                    withoutHistory(() => {
+                        set({ validationResults: validate(def) });
+                    });
+                },
             }),
             {
                 // E9：撤销快照只含流程数据。主题、模式、连线样式、布局方向、锁定状态、剪贴板等偏好不进历史，
@@ -1204,41 +1253,39 @@ const useWorkflowStore = create<WorkflowStore>()(
                     return JSON.stringify(a.workflowDef) === JSON.stringify(b.workflowDef);
                 },
                 limit: MAX_UNDO_HISTORY,
-            }
-        ),
-        {
-            name: 'conductor-ui-prefs',
-            version: 2,
-            storage: createJSONStorage(() => localStorage),
-            migrate: migratePersistedPrefs,
-            partialize: (state: WorkflowStore) => ({
-                theme: state.theme,
-                themeColor: state.themeColor,
-                layoutDirection: state.layoutDirection,
-                edgeType: state.edgeType,
-                nodesLocked: state.nodesLocked,
-                // R20：复制的任务只留在内存里，不写 localStorage（HTTP 任务可能带手写的 Authorization 等请求头）
-                viewMode: state.viewMode,
-            }),
-        }
-    )
-);
+            },
+    );
 
-/**
- * E12：撤销 / 重做 / 删除后，若选中的任务已不在定义里，清空选中并关闭详情面板；
- * 若还在但内容变了（例如撤销了它的修改），让面板显示最新内容。
- */
-let lastSeenTaskMap: WorkflowStore['taskMap'] | null = null;
-useWorkflowStore.subscribe((state: WorkflowStore) => {
-    if (state.taskMap === lastSeenTaskMap) return;
-    lastSeenTaskMap = state.taskMap;
-    if (state.mode !== 'edit' || state.graphStale || !state.selectedTask) return;
-    const fresh = state.taskMap[state.selectedTask.taskReferenceName];
-    if (!fresh) {
-        useWorkflowStore.setState({ selectedTask: null, isDetailPanelOpen: false });
-    } else if (fresh !== state.selectedTask && JSON.stringify(fresh) !== JSON.stringify(state.selectedTask)) {
-        useWorkflowStore.setState({ selectedTask: { ...fresh } });
-    }
-});
+    const baseStore = persistKey === false
+        ? create<WorkflowStore>()(temporalCreator)
+        : createPersistedWorkflowStore(temporalCreator, persistKey);
+    storeRef = Object.assign(baseStore, {
+        getRuleEngine: () => boundRuleEngine,
+        setRuleEngine: (engine: RuleEngine | undefined) => {
+            boundRuleEngine = engine;
+        },
+    }) as WorkflowStoreInstance;
+
+    /**
+     * E12：撤销 / 重做 / 删除后，若选中的任务已不在定义里，清空选中并关闭详情面板；
+     * 若还在但内容变了（例如撤销了它的修改），让面板显示最新内容。
+     */
+    let lastSeenTaskMap: WorkflowStore['taskMap'] | null = null;
+    storeRef.subscribe((state: WorkflowStore) => {
+        if (state.taskMap === lastSeenTaskMap) return;
+        lastSeenTaskMap = state.taskMap;
+        if (state.mode !== 'edit' || state.graphStale || !state.selectedTask) return;
+        const fresh = state.taskMap[state.selectedTask.taskReferenceName];
+        if (!fresh) {
+            storeRef.setState({ selectedTask: null, isDetailPanelOpen: false });
+        } else if (fresh !== state.selectedTask && JSON.stringify(fresh) !== JSON.stringify(state.selectedTask)) {
+            storeRef.setState({ selectedTask: { ...fresh } });
+        }
+    });
+
+    return storeRef;
+}
+
+const useWorkflowStore = createWorkflowStore();
 
 export default useWorkflowStore;

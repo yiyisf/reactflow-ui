@@ -58,10 +58,14 @@ export {
     searchConversationTranscript,
 } from './services/ai/conversationMemory';
 
-// ── 扩展点：自定义工具 / 校验规则 / Schema ──────────────────────────────────
+// ── 扩展点：自定义工具 / 校验规则 / Schema / 实例隔离 Store 工厂 ─────────────
 export type { CustomTool } from './services/ai/toolRegistry';
+export { RuleEngine } from './services/ai/ruleEngine';
 export type { CustomValidationRule } from './services/ai/ruleEngine';
+export { SchemaRegistry } from './services/ai/schemaRegistry';
 export type { TaskSchema } from './services/ai/schemaRegistry';
+export { createWorkflowStore } from './store/workflowStore';
+export type { WorkflowStoreInstance, WorkflowStoreOptions } from './store/workflowStore';
 
 // ── 工作流库 ────────────────────────────────────────────────────────────────
 export type { WorkflowLevel, WorkflowLibraryItem, WorkflowLibraryDetail } from './types/workflowLibrary';

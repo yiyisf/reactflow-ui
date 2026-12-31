@@ -1,7 +1,7 @@
 import { memo, useState } from 'react';
 import { Handle, Position, NodeProps } from 'reactflow';
 import NodeWrapper from './NodeWrapper';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { WorkflowNodeData } from '../../types/workflow';
 import { useNodeLayout } from '../../hooks/useNodeLayout';
@@ -29,7 +29,7 @@ type DialogState =
 const DecisionNode = ({ id, data, selected }: DecisionNodeProps) => {
     const { layoutDirection } = useNodeLayout(data);
     const { mode, execution, isRunning, durationText } = useNodeExecution(data.taskReferenceName);
-    const { addDecisionBranch, removeDecisionBranch, renameDecisionBranch, viewMode } = useWorkflowStore(useShallow((s) => ({
+    const { addDecisionBranch, removeDecisionBranch, renameDecisionBranch, viewMode } = useActiveWorkflowStore(useShallow((s) => ({
             addDecisionBranch: s.addDecisionBranch,
             removeDecisionBranch: s.removeDecisionBranch,
             renameDecisionBranch: s.renameDecisionBranch,

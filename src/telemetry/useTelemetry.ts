@@ -48,8 +48,13 @@ function useBufferedTracker(
 export function useTelemetry(
     ide: 'workflow' | 'ai',
     sink: TelemetrySink | undefined,
+    targetStore?: { getState: () => { workflowDef?: { name?: string } | null } },
 ): (name: IdeEventName, props?: Record<string, unknown>) => void {
-    return useBufferedTracker(ide, sink, workflowNameFromStore);
+    const getWorkflowName = useMemo(
+        () => (targetStore ? () => targetStore.getState().workflowDef?.name || undefined : workflowNameFromStore),
+        [targetStore],
+    );
+    return useBufferedTracker(ide, sink, getWorkflowName);
 }
 
 /**
@@ -78,13 +83,13 @@ export function useIdeOpenedOnce(track: Track): void {
  * - 本地试跑（`runLocalSandboxDryRun`）→ `sandbox_run`，`entry: 'pro'`
  * - 画布新增步骤（`addNode`）→ `step_added`，`source: 'builtin'`
  */
-export function useProStoreTelemetry(track: Track): void {
+export function useProStoreTelemetry(track: Track, storeScope?: object): void {
     useEffect(() => {
-        const offRun = subscribeSandboxRun((result) => track('sandbox_run', { result, entry: 'pro' }));
-        const offAdd = subscribeStepAdded((source) => track('step_added', { source }));
+        const offRun = subscribeSandboxRun((result) => track('sandbox_run', { result, entry: 'pro' }), storeScope);
+        const offAdd = subscribeStepAdded((source) => track('step_added', { source }), storeScope);
         return () => {
             offRun();
             offAdd();
         };
-    }, [track]);
+    }, [track, storeScope]);
 }

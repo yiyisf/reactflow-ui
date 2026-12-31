@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore, useActiveWorkflowStoreApi } from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import ControlButton from './ControlButton';
 import SandboxConfigModal from '../SandboxConfigModal';
@@ -32,7 +32,8 @@ const Divider: React.FC = () => (
 );
 
 const ActionBar: React.FC<ActionBarProps> = ({ onShowHealthCheck, showHealthCheck, onShowSettings, executionActions }) => {
-    const { mode, setMode, validationResults, workflowInstance, workflowDef, showDataLineage, setShowDataLineage, showWaterfallPanel, setShowWaterfallPanel, runLocalSandboxDryRun, sandboxRunning, inlineCopilotTaskRef, setInlineCopilotTaskRef, selectedTask } = useWorkflowStore(useShallow((s) => ({
+    const wfStoreApi = useActiveWorkflowStoreApi();
+    const { mode, setMode, validationResults, workflowInstance, workflowDef, showDataLineage, setShowDataLineage, showWaterfallPanel, setShowWaterfallPanel, runLocalSandboxDryRun, sandboxRunning, inlineCopilotTaskRef, setInlineCopilotTaskRef, selectedTask } = useActiveWorkflowStore(useShallow((s) => ({
             mode: s.mode,
             setMode: s.setMode,
             validationResults: s.validationResults,
@@ -49,7 +50,7 @@ const ActionBar: React.FC<ActionBarProps> = ({ onShowHealthCheck, showHealthChec
             selectedTask: s.selectedTask,
         })));
 
-    const temporalStore = (useWorkflowStore as any).temporal;
+    const temporalStore = (wfStoreApi as any).temporal;
     const { undo, redo, pastStates, futureStates } = useStore(
         temporalStore,
         (state: any) => state

@@ -6,10 +6,31 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
 
 ## [Unreleased]
 
+### Added · 同页多实例全栈状态与交互隔离（2027 Q1 批次 1）
+- **按实例 Store 与注册表工厂**：主入口 `@yiyi_zhang/reactflow-ui` 与 `@yiyi_zhang/reactflow-ui/ai` 新增导出 `createWorkflowStore`、`WorkflowStoreInstance`、`WorkflowStoreOptions`、`RuleEngine`、`SchemaRegistry`。每次挂载 `<WorkflowIDE>` 或 `<AiWorkflowIDE>` 默认拥有独立的画布 Store、撤销历史栈（`zundo`）、输入合并状态、规则引擎、任务 Schema 注册表、流程库目录与内部事件总线。
+- **新增组件属性与命令式方法**：
+  - `WorkflowIDE` 与 `AiWorkflowIDE` 新增可选 `prefsStorageKey?: string | false`（控制 UI 偏好在 `localStorage` 中的键名，传 `false` 则不写本地存储）与 `workflowStore?: WorkflowStoreInstance`（支持宿主预创建并注入 Store：未传 `validationRules` 时完整保留注入 Store 自带 `RuleEngine` 的规则；显式传入 `validationRules` 时在挂载期间优先应用组件属性规则且不篡改宿主原引擎，卸载时自动恢复原引擎）。
+  - `WorkflowIDE` 新增可选 `validationRules` 与 `taskSchemas` 属性，与 `AiWorkflowIDE` 对齐；`WorkflowIDERef` 新增 `openAiChat()` 方法，用于精确打开当前实例内置的 AI 对话面板。
+  - 独立导出的弹窗组件 `TemplateGallery`、`TemplateSetupWizard`、`TemplateExtractor`、`ApiImportDialog`、`OnboardingWizard`、`PromotionPanel` 新增可选 `theme` 与 `themeColor` 属性（在 IDE 外独立挂载时由宿主显式传入）。
+- **多实例快捷键与画布事件隔离**：
+  - 全局快捷键（`useShortcuts` 的 `⌘Z` / `⌘Shift+Z` / `⌘Y` / `Delete` / `⌘C` / `⌘V` / `⌘S`、`InlineCanvasCopilot` 的 `⌘K` / `Esc` 以及 `StepFlowEditor` 的 `⌘S` / `⌘Z`）均按当前焦点容器或最近交互的实例精确路由，解除 `v1.3.3` 同页多实例快捷键串扰限制。
+  - 画布连线加号（`edgeAddNode`）与空画布「AI 生成」按钮改为实例内部 `IdeEventBus` 通信；旧版 `window` `'open-ai-chat'` 全局事件保留为已弃用的兼容入口，同页多实例下仅由当前激活实例响应（推荐改用 `ref.openAiChat()`）。
+  - `sandboxRunObserver` 支持按 Store 实例作用域投递埋点事件，防止同页多实例间误报 `sandbox_run` / `step_added`。
+
+### Fixed
+- 修复 `<AiWorkflowIDE>` 在挂载后不响应宿主受控切换 `theme`、`themeColor`、`layoutDirection`、`viewMode` 属性的问题。
+- 修复 `<WorkflowIDE>` 未将 `aiConfig` 同步至本实例 `aiStore` 导致画布 `⌘K` 内联指令始终提示未配置 AI 服务的问题。
+- 修复同页多实例配置不同 `validationRules` 时的全局规则引擎串扰（E27）。
+
 ### Added · 业务系统用 OpenAPI 账号调用 MCP（设计 4.9）
 - 契约：`ClientRegistration` 新增 `system`；`OpenListEntry`、`OpenListPatch` 新增可选字段 `allowedSystemAccounts`；`_cmaster.caller` 新增可选字段 `type`。旧数据不受影响；宿主代码对 `ClientRegistration` 做穷举判断时要补上 `system`。
 - 界面：授权管理里业务系统的注册方式显示「业务系统」；运行视图显示「<系统名>（业务系统） · 通过 MCP」；开放清单的修改记录能显示系统账号的变化。
 - CMASTER MCP 服务（不在 npm 包内）：新增业务系统入口，默认关闭。
+
+### 升级须知（同页多实例与按实例生命周期）
+- **画布状态随组件卸载回收**：每个 `<WorkflowIDE>` / `<AiWorkflowIDE>` 实例现在持有各自独立的 `workflowStore`，组件卸载后内存自动释放。若宿主此前依赖「不保存状态直接卸载再重新挂载后画布上未保存的修改仍在」（原模块级单例残留行为），请改为通过 `onWorkflowChange` 受控持有 `workflowDef`，或使用 `const store = createWorkflowStore()` 预创建实例并通过 `workflowStore={store}` 传入。
+- **同页多实例的 UI 偏好键名**：为保持单实例升级兼容，`prefsStorageKey` 缺省仍为 `'conductor-ui-prefs'`。同页同时挂载多个需要独立保存主题 / 布局偏好的 IDE 实例时，请为各实例传入不同的 `prefsStorageKey`（或传 `prefsStorageKey={false}` 关闭本地偏好写入），否则后修改偏好的实例会覆盖同一 `localStorage` 键。
+- **IDE 外单独挂载的导出弹窗主题**：`TemplateGallery`、`TemplateSetupWizard`、`TemplateExtractor`、`ApiImportDialog`、`OnboardingWizard`、`PromotionPanel` 在 IDE 内部渲染时自动跟随所属实例主题；若宿主将它们挂载在 `<WorkflowIDE>` / `<AiWorkflowIDE>` 之外，不再通过共享单例隐式跟随旁边的 IDE 主题，请显式传入 `theme`（及可选 `themeColor`）属性。
 
 ---
 

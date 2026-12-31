@@ -56,9 +56,13 @@ const MyWorkflowApp = () => {
 | `workflowDefSaved` | `boolean` | `true` | `workflowDef` 是否是服务端已保存的版本。传入本地文件、草稿等还没保存的定义时设为 `false`，「执行验证」会提示将运行已保存的版本（`AiWorkflowIDE` 同名属性同样生效）。 |
 | `readOnly` | `boolean` | `false` | 是否开启只读模式。开启后无法拖拽、连接或编辑节点。 |
 | `height` | `string \| number` | `'100%'` | 组件高度。 |
-| `theme` | `'dark' \| 'light'` | `'dark'` | 主题模式。 |
-| `themeColor` | `'blue' \| 'orange'` | `'blue'` | 品牌主色调。 |
+| `theme` | `'dark' \| 'light'` | `'dark'` | 主题模式（支持受控动态切换）。 |
+| `themeColor` | `'blue' \| 'orange'` | `'blue'` | 品牌主色调（支持受控动态切换）。 |
 | `layoutDirection` | `'TB' \| 'LR'` | `'LR'` | 默认布局方向 (从上到下/从左到右)。用户仍可在界面手动切换。 |
+| `prefsStorageKey` | `string \| false` | `'conductor-ui-prefs'` | UI 偏好在 `localStorage` 中的存储键名。同页挂载多个实例时请传不同键名避免互相覆盖；传 `false` 则不写 `localStorage`。 |
+| `workflowStore` | `WorkflowStoreInstance` | `undefined` | (可选) 由宿主通过 `createWorkflowStore()` 预创建的画布 Store 实例。不传时每次挂载自动创建独立实例，卸载即回收。 |
+| `validationRules` | `CustomValidationRule[]` | `undefined` | (可选) 仅作用于当前 IDE 实例的自定义校验规则列表。 |
+| `taskSchemas` | `TaskSchema[]` | `undefined` | (可选) 仅作用于当前 IDE 实例的自定义任务输入/输出 Schema（供 W-LSP 补全与 AI 使用）。 |
 
 ### 功能交互
 
@@ -255,6 +259,8 @@ const App = () => {
 | `getValidationResults()` | `ValidationResults` | 获取当前校验结果（错误和警告列表） |
 | `save()` | `void` | 触发 `onSave` 回调（等同于 Ctrl+S） |
 | `createBlankWorkflow(name?)` | `void` | 程序化创建空白工作流并进入编辑模式。可选传入工作流名称，默认为 `'new_workflow'`。调用后画布显示中央 [+] 引导按钮，撤销历史自动清空。 |
+| `openApiImport()` | `void` | 打开「导入接口」对话框（OpenAPI / Swagger / Postman / curl）。 |
+| `openAiChat()` | `void` | 打开当前实例内置的 AI 对话面板（编辑模式下可用，推荐替代已弃用的 `window` `'open-ai-chat'` 全局事件）。 |
 | `markSaved(def?)` | `void` | 把定义记为服务端已保存的版本，不传时取当前编辑中的定义。「执行验证」按名称 + 版本运行已保存的版本，画布与它不同时会提示。通过 `workflowDef` 属性传入的定义（`workflowDefSaved` 不为 `false`）、`onSave` 成功后的定义会自动记为已保存；用其它方式加载服务端定义后调用它（`AiWorkflowIDE` 的 ref 同样提供）。 |
 
 ## 📄 从零新建工作流
@@ -296,12 +302,13 @@ IDE 支持三种创建工作流的方式，无需预先提供 JSON：
 
 空状态面板中点击「AI 生成」会自动创建空白工作流并打开 AI 对话面板。用户描述需求后，AI 生成完整 JSON 并一键应用到画布。
 
-也可以通过代码触发：
+也可以通过 `ref` 命令式打开当前实例的 AI 对话面板（推荐，同页多实例下精确打开对应实例）：
 
 ```ts
-// 派发自定义事件打开 AI 面板
-window.dispatchEvent(new CustomEvent('open-ai-chat'));
+ideRef.current?.openAiChat();
 ```
+
+> 兼容说明：旧版 `window.dispatchEvent(new CustomEvent('open-ai-chat'))` 仍保留支持（已弃用）；同页挂载多个 `WorkflowIDE` 时，全局事件仅由当前激活（最近交互或聚焦）的实例响应，新代码请统一改用 `ideRef.current?.openAiChat()`。
 
 ## 🤖 WorkflowIDE 内置 AI Copilot (智能辅助)
 

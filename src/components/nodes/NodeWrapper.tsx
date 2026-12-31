@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore, useActiveWorkflowStoreApi } from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import ConfirmDialog from '../ConfirmDialog';
 import { describeTaskRemoval } from '../../utils/taskEditing';
@@ -35,7 +35,8 @@ const NodeWrapper = ({
     simDone = false,
     proposalStatus,
 }: NodeWrapperProps) => {
-    const { mode, removeNode } = useWorkflowStore(useShallow((s) => ({ mode: s.mode, removeNode: s.removeNode })));
+    const wfStoreApi = useActiveWorkflowStoreApi();
+    const { mode, removeNode } = useActiveWorkflowStore(useShallow((s) => ({ mode: s.mode, removeNode: s.removeNode })));
     const [showConfirm, setShowConfirm] = useState(false);
 
     const onDelete = (e: React.MouseEvent) => {
@@ -191,7 +192,7 @@ const NodeWrapper = ({
 
             {showConfirm && (
                 <ConfirmDialog
-                    message={describeTaskRemoval(useWorkflowStore.getState().workflowDef, nodeId).message}
+                    message={describeTaskRemoval(wfStoreApi.getState().workflowDef, nodeId).message}
                     confirmLabel="删除"
                     onConfirm={() => {
                         removeNode(nodeId);

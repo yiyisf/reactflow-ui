@@ -7,8 +7,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { Library } from 'lucide-react';
-import { useIdeStores } from '../../store/ideStoresContext';
-import useWorkflowStore from '../../store/workflowStore';
+import { useIdeStores, useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { applyPatch, computeDiff } from '../../services/ai/toolExecutor';
 import { collectAllTasksInOrder } from '../../services/ai/workflowSynthesizer';
 import type { WorkflowLibraryItem, WorkflowLevel } from '../../types/workflowLibrary';
@@ -40,7 +39,7 @@ const LibraryPanel: React.FC = () => {
     const { setProposal, pendingProposal } = aiStore();
     /** Item waiting for the user's choice because an AI proposal is still pending (A15) */
     const [pendingInsert, setPendingInsert] = useState<WorkflowLibraryItem | null>(null);
-    const workflowDef = useWorkflowStore(s => s.workflowDef);
+    const workflowDef = useActiveWorkflowStore(s => s.workflowDef);
 
     const [query, setQuery] = useState('');
     const [levelFilter, setLevelFilter] = useState<WorkflowLevel | 'ALL'>('ALL');

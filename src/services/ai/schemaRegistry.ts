@@ -41,7 +41,7 @@ export interface TaskSchema {
     outputSchema?: Record<string, string>;
 }
 
-class SchemaRegistry {
+export class SchemaRegistry {
     private schemas = new Map<string, TaskSchema>();
 
     setSchemas(schemas: TaskSchema[]): void {

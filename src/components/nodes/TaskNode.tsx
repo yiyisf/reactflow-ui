@@ -7,7 +7,7 @@ import { useNodeLayout } from '../../hooks/useNodeLayout';
 import { useNodeExecution } from '../../hooks/useNodeExecution';
 import { TASK_TYPES } from '../../config/taskTypes';
 import { Activity } from 'lucide-react';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { getNodeMeta, getNodeHeader } from '../../utils/nodeMeta';
 
 type TaskNodeProps = NodeProps<WorkflowNodeData>;
@@ -19,9 +19,9 @@ const TaskNode = ({ id, data, selected }: TaskNodeProps) => {
     const taskType = data.taskType || 'SIMPLE';
     const { sourcePosition, targetPosition } = useNodeLayout(data);
     const { execution, isRunning, retryCount, durationText } = useNodeExecution(data.taskReferenceName);
-    const viewMode = useWorkflowStore(s => s.viewMode);
-    const mode = useWorkflowStore(s => s.mode);
-    const setInlineCopilotTaskRef = useWorkflowStore(s => s.setInlineCopilotTaskRef);
+    const viewMode = useActiveWorkflowStore(s => s.viewMode);
+    const mode = useActiveWorkflowStore(s => s.mode);
+    const setInlineCopilotTaskRef = useActiveWorkflowStore(s => s.setInlineCopilotTaskRef);
 
     // Semantic Zoom Level-of-Detail (LOD)
     const zoom = useStore((s) => s.transform[2]);

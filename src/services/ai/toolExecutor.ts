@@ -107,6 +107,8 @@ export interface ToolExecutionContext {
      * 只有摘要、取不到定义时为 null / undefined。
      */
     libraryWorkflowDef?: WorkflowDef | null;
+    /** 本 IDE 实例的自定义规则引擎（缺省回退模块默认实例） */
+    ruleEngine?: import('./ruleEngine').RuleEngine;
 }
 
 /** 工作流库检索结果最多展示的条数（目录可能有上千项，避免一次塞满上下文） */
@@ -755,7 +757,7 @@ function executeToolCallInner(
                 };
             }
             const { workflow: normalizedDraft, autoFixed } = normalizeWorkflowDef(activeDraft, buildNormalizeOptions(ctx));
-            const verification = verifyWorkflowSemantics(normalizedDraft, autoFixed);
+            const verification = verifyWorkflowSemantics(normalizedDraft, autoFixed, { ruleEngine: ctx.ruleEngine });
             const diff = computeDiff(currentDef, normalizedDraft);
             const { inferredLevel } = checkLevelCompliance(normalizedDraft, ctx.libraryItems);
             return {
@@ -789,7 +791,7 @@ function executeToolCallInner(
             proposed = pinned.workflow;
             const diff = computeDiff(currentDef, proposed);
             const { inferredLevel } = checkLevelCompliance(proposed, ctx.libraryItems);
-            const verification = verifyWorkflowSemantics(proposed, pinned.autoFixed);
+            const verification = verifyWorkflowSemantics(proposed, pinned.autoFixed, { ruleEngine: ctx.ruleEngine });
             return { type: 'propose', proposed, diff, inferredLevel: inferredLevel ?? undefined, verification };
         }
 
@@ -815,7 +817,7 @@ function executeToolCallInner(
             const proposed = pinned.workflow;
             const diff = computeDiff(currentDef, proposed);
             const { inferredLevel } = checkLevelCompliance(proposed, ctx.libraryItems);
-            const verification = verifyWorkflowSemantics(proposed, pinned.autoFixed);
+            const verification = verifyWorkflowSemantics(proposed, pinned.autoFixed, { ruleEngine: ctx.ruleEngine });
             return { type: 'propose', proposed, diff, inferredLevel: inferredLevel ?? undefined, verification };
         }
 
@@ -863,7 +865,7 @@ function executeToolCallInner(
             if (!targetDef) {
                 return { type: 'info', text: '当前没有加载工作流，无法校验。' };
             }
-            const results = verifyWorkflowSemantics(targetDef);
+            const results = verifyWorkflowSemantics(targetDef, [], { ruleEngine: ctx.ruleEngine });
             if (results.isValid && results.warnings.length === 0) {
                 return {
                     type: 'info',
@@ -981,7 +983,7 @@ export function buildLibraryWorkflowProposal(args: Record<string, any>, ctx: Too
         const proposed: WorkflowDef = { ...fullDef, tasks: [...fullDef.tasks] };
         const diff = computeDiff(currentDef, proposed);
         const { inferredLevel } = checkLevelCompliance(proposed, ctx.libraryItems);
-        const verification = verifyWorkflowSemantics(proposed);
+        const verification = verifyWorkflowSemantics(proposed, [], { ruleEngine: ctx.ruleEngine });
         return {
             type: 'propose',
             proposed,
@@ -1006,7 +1008,7 @@ export function buildLibraryWorkflowProposal(args: Record<string, any>, ctx: Too
     const proposed = applyPatch(base, [{ op: 'add_task', task }]);
     const diff = computeDiff(currentDef, proposed);
     const { inferredLevel } = checkLevelCompliance(proposed, ctx.libraryItems);
-    const verification = verifyWorkflowSemantics(proposed);
+    const verification = verifyWorkflowSemantics(proposed, [], { ruleEngine: ctx.ruleEngine });
     return { type: 'propose', proposed, diff, inferredLevel: inferredLevel ?? undefined, verification };
 }
 

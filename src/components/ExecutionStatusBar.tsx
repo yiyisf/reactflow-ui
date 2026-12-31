@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo } from 'react';
 import { useReactFlow } from 'reactflow';
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { CircleAlert, FolderOpen, Play, Search } from 'lucide-react';
 import { getStatusMeta } from '../utils/statusMeta';
@@ -11,7 +11,7 @@ import { resolveRunCaller } from '../cmaster/context';
  * 运行态状态栏组件
  */
 const ExecutionStatusBar = () => {
-    const { executionData, loadSampleExecution, importExecutionJSON, workflowInstance, setSelectedTask, nodes, runState, executionError } = useWorkflowStore(useShallow((s) => ({
+    const { executionData, loadSampleExecution, importExecutionJSON, workflowInstance, setSelectedTask, nodes, runState, executionError } = useActiveWorkflowStore(useShallow((s) => ({
             runState: s.runState,
             executionError: s.executionError,
             executionData: s.executionData,

@@ -75,5 +75,5 @@ Object.assign(window, {
 });
 
 createRoot(document.getElementById('root')!).render(
-    <WorkflowIDE workflowDef={DEF} theme={theme} themeColor="orange" uiMode="pro" onSave={() => {}} providers={{ capabilities }} />,
+    <WorkflowIDE workflowDef={DEF} theme={theme} themeColor="orange" uiMode="pro" onSave={() => {}} providers={{ capabilities }} workflowStore={useWorkflowStore} />,
 );

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { CircleAlert } from 'lucide-react';
 
@@ -33,7 +33,7 @@ const PromptDialog = ({
     onCancel,
     validate,
 }: PromptDialogProps) => {
-    const { theme, themeColor } = useWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+    const { theme, themeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
     const [value, setValue] = useState(defaultValue);
     const inputRef = useRef<HTMLInputElement>(null);
 

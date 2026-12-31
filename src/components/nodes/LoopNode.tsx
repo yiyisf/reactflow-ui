@@ -1,6 +1,6 @@
 import { memo, useMemo, useState } from 'react';
 import { Handle, NodeProps } from 'reactflow';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore, useActiveWorkflowStoreApi } from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { WorkflowNodeData } from '../../types/workflow';
 import { useNodeLayout } from '../../hooks/useNodeLayout';
@@ -15,9 +15,10 @@ import ExecutionStatusBadge from './ExecutionStatusBadge';
 type LoopNodeProps = NodeProps<WorkflowNodeData>;
 
 const LoopNode = ({ id, data, selected }: LoopNodeProps) => {
+    const wfStoreApi = useActiveWorkflowStoreApi();
     const { sourcePosition, targetPosition } = useNodeLayout(data);
     const { execution, isRunning, durationText } = useNodeExecution(data.taskReferenceName);
-    const { executionData, selectTaskAction, mode, viewMode, removeNode, activeLoopIterations, setLoopIteration } = useWorkflowStore(useShallow((s) => ({
+    const { executionData, selectTaskAction, mode, viewMode, removeNode, activeLoopIterations, setLoopIteration } = useActiveWorkflowStore(useShallow((s) => ({
             executionData: s.executionData,
             selectTaskAction: s.selectTaskAction,
             mode: s.mode,
@@ -318,7 +319,7 @@ const LoopNode = ({ id, data, selected }: LoopNodeProps) => {
             {/* ── Confirm delete dialog ────────────────────── */}
             {showConfirm && (
                 <ConfirmDialog
-                    message={describeTaskRemoval(useWorkflowStore.getState().workflowDef, id).message}
+                    message={describeTaskRemoval(wfStoreApi.getState().workflowDef, id).message}
                     confirmLabel="删除"
                     onConfirm={() => { removeNode(id); setShowConfirm(false); }}
                     onCancel={() => setShowConfirm(false)}

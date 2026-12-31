@@ -1,8 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import type { WorkflowInstance } from '../../types/conductor';
+import type { ThemeColor, ThemeMode } from '../../types/workflow';
 import type { WorkflowTemplate, TemplateCategory } from '../../template/types';
 import { extractTemplateFromInstance } from '../../template/sanitizer/anonymize';
 import { defaultTemplateStore } from '../../template/templateStore';
@@ -13,6 +14,10 @@ export interface TemplateExtractorProps {
   instance: WorkflowInstance;
   onClose: () => void;
   onPublished?: (template: WorkflowTemplate) => void;
+  /** 在 IDE 之外独立挂载时指定主题；在 IDE 内部挂载时自动跟随所属实例 */
+  theme?: ThemeMode;
+  /** 在 IDE 之外独立挂载时指定品牌色；在 IDE 内部挂载时自动跟随所属实例 */
+  themeColor?: ThemeColor;
 }
 
 export const TemplateExtractor: React.FC<TemplateExtractorProps> = ({
@@ -20,8 +25,12 @@ export const TemplateExtractor: React.FC<TemplateExtractorProps> = ({
   instance,
   onClose,
   onPublished,
+  theme: themeProp,
+  themeColor: themeColorProp,
 }) => {
-  const { theme, themeColor } = useWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+  const { theme: storeTheme, themeColor: storeThemeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+  const theme = themeProp ?? storeTheme;
+  const themeColor = themeColorProp ?? storeThemeColor;
   // 提取初始结果
   const initialResult = useMemo(() => {
     return extractTemplateFromInstance({

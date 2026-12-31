@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore } from '../../store/ideStoresContext';
+import type { ThemeColor, ThemeMode } from '../../types/workflow';
 import { X } from 'lucide-react';
 
 export interface ModalShellProps {
@@ -13,6 +14,8 @@ export interface ModalShellProps {
   children: ReactNode;
   footer?: ReactNode;
   width?: number;
+  theme?: ThemeMode;
+  themeColor?: ThemeColor;
 }
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -21,8 +24,10 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
  * 自助接入弹窗外壳：Portal 渲染到 body，并带上 data-mode / data-brand 使主题变量生效。
  * 无障碍：role="dialog" + aria-modal + 标题关联；Esc 关闭；Tab 在弹窗内循环；关闭后焦点回到打开前的元素。
  */
-export function ModalShell({ titleId, title, onClose, children, footer, width = 560 }: ModalShellProps) {
-  const { theme, themeColor } = useWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+export function ModalShell({ titleId, title, onClose, children, footer, width = 560, theme: themeProp, themeColor: themeColorProp }: ModalShellProps) {
+  const { theme: storeTheme, themeColor: storeThemeColor } = useActiveWorkflowStore(useShallow((s) => ({ theme: s.theme, themeColor: s.themeColor })));
+  const theme = themeProp ?? storeTheme;
+  const themeColor = themeColorProp ?? storeThemeColor;
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;

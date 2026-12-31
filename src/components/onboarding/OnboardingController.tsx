@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import useWorkflowStore from '../../store/workflowStore';
+import { useActiveWorkflowStore, useActiveWorkflowStoreApi } from '../../store/ideStoresContext';
 import type { OnboardingProvider, ProductInfo } from '../../providers/types';
 import type { WorkflowLevel } from '../../types/workflowLibrary';
 import type { IdeEventName } from '../../telemetry/types';
@@ -86,8 +86,9 @@ export function useOnboardingController(opts: OnboardingControllerOptions): Onbo
   // R12: submitted promotion requests per workflow name + version, so reopening the panel resumes polling
   const promotionsRef = useRef<Record<string, PendingPromotion>>({});
 
-  const workflowName = useWorkflowStore((s) => s.workflowDef?.name);
-  const hasWorkflow = useWorkflowStore((s) => !!s.workflowDef);
+  const wfStoreApi = useActiveWorkflowStoreApi();
+  const workflowName = useActiveWorkflowStore((s) => s.workflowDef?.name);
+  const hasWorkflow = useActiveWorkflowStore((s) => !!s.workflowDef);
 
   // provider 换了：关闭弹窗、重置状态
   useEffect(() => {
@@ -104,28 +105,28 @@ export function useOnboardingController(opts: OnboardingControllerOptions): Onbo
   const ctxUserName = data.context?.user?.name;
   useEffect(() => {
     if (!ctxUserId || !ctxUserName) return;
-    const store = useWorkflowStore.getState();
+    const store = wfStoreApi.getState();
     if (store.sandboxCaller) return;
     store.setSandboxCaller({ caller: { userId: ctxUserId, userName: ctxUserName } });
-  }, [ctxUserId, ctxUserName]);
+  }, [ctxUserId, ctxUserName, wfStoreApi]);
 
   const enabled = !!provider && !disabled;
   // P2: the skeleton's ownerEmail comes from the host option, else from the onboarding context user
   const effectiveOwnerEmail = ownerEmail ?? data.context?.user?.email;
 
   const handleCreate = useCallback((r: OnboardingCreateResult) => {
-    const store = useWorkflowStore.getState();
+    const store = wfStoreApi.getState();
     // R8: replacing an existing workflow stays undoable; only a fresh canvas starts a clean history.
     const hadWorkflow = (store.workflowDef?.tasks?.length ?? 0) > 0;
     store.setWorkflow(r.def);
     store.setMode('edit');
-    if (!hadWorkflow) useWorkflowStore.temporal.getState().clear();
+    if (!hadWorkflow) wfStoreApi.temporal.getState().clear();
     setLevel(r.level);
     pendingRef.current = r.source === 'blank'
       ? null
       : { name: r.def.name, description: r.def.description ?? '', ownerEmail: r.def.ownerEmail };
     track('workflow_created', { level: r.level, source: r.source });
-  }, [track]);
+  }, [track, wfStoreApi]);
 
   const handleTrialStarted = useCallback((p: ProductInfo) => {
     addProduct(p);
@@ -149,7 +150,7 @@ export function useOnboardingController(opts: OnboardingControllerOptions): Onbo
     promoOpen,
     openWizard: () => {
       // R8: a workflow on the canvas would be replaced — ask first.
-      if ((useWorkflowStore.getState().workflowDef?.tasks?.length ?? 0) > 0) {
+      if ((wfStoreApi.getState().workflowDef?.tasks?.length ?? 0) > 0) {
         setConfirmReplace(true);
         return;
       }
@@ -244,8 +245,8 @@ export function OnboardingToolbarButtons({ c }: { c: OnboardingController }) {
 
 /** 弹窗：向导与申请上线面板（Portal 渲染，自带主题属性） */
 export function OnboardingOverlays({ c }: { c: OnboardingController }) {
-  const name = useWorkflowStore((s) => s.workflowDef?.name);
-  const version = useWorkflowStore((s) => s.workflowDef?.version);
+  const name = useActiveWorkflowStore((s) => s.workflowDef?.name);
+  const version = useActiveWorkflowStore((s) => s.workflowDef?.version);
   const { provider, data } = c;
   if (!provider || !c.enabled) return null;
   return (

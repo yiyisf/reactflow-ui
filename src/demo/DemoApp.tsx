@@ -1,14 +1,13 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { Bot, TriangleAlert, X } from 'lucide-react';
-import { WorkflowIDE } from '../WorkflowIDE';
-import { AiWorkflowIDE } from '../AiWorkflowIDE';
+import { WorkflowIDE, type WorkflowIDERef } from '../WorkflowIDE';
+import { AiWorkflowIDE, type AiWorkflowIDERef } from '../AiWorkflowIDE';
 
 import type { ViewMode } from '../types/workflow';
 import type { WorkflowDef } from '../types/conductor';
 import type { WorkflowLevel } from '../types/workflowLibrary';
 import { createMockGovernanceProvider, createMockOnboardingProvider } from './mockGovernance';
 import type { MockOnboardingProvider } from './mockGovernance';
-import useWorkflowStore from '../store/workflowStore';
 import { createMockProviders } from './mockProviders';
 import { WorkflowIdeProvider } from '../providers/WorkflowIdeProvider';
 import { useTheme } from '../hooks/useTheme';
@@ -20,6 +19,11 @@ import '../styles/executionStyles.css';
 
 function DemoApp() {
   const { mode: themeMode, color: themeColor } = useTheme();
+
+  // Ref for imperative access to WorkflowIDE / AiWorkflowIDE
+  const ideRef = useRef<(WorkflowIDERef & AiWorkflowIDERef) | null>(null);
+  const currentDefRef = useRef<WorkflowDef | null>(null);
+  const [ideResetKey, setIdeResetKey] = useState(0);
 
   // Local state for the demo wrapper
   const [workflowJson, setWorkflowJson] = useState<any>(null);
@@ -34,7 +38,7 @@ function DemoApp() {
   // 流程库为带网络延迟、可模拟加载失败的模拟治理服务；更换 library 实例即触发目录重新加载。
   // 演示站没有真实发布：能力登记按当前画布上的同名流程检查开放条件
   const [providers, setProviders] = useState(() =>
-    createMockProviders({ exposure: { getDraftDef: () => useWorkflowStore.getState().workflowDef } }),
+    createMockProviders({ exposure: { getDraftDef: () => ideRef.current?.getWorkflowDef?.() ?? currentDefRef.current } }),
   );
   // 当前编辑的流程层级：用于演示分层调用规则（空 = 不限）
   const [workflowLevel, setWorkflowLevel] = useState<WorkflowLevel | ''>('');
@@ -65,8 +69,9 @@ function DemoApp() {
     // 同时清空画布：引导卡片只在空画布上出现
     setWorkflowJson(null);
     setCurrentDef(null);
+    currentDefRef.current = null;
     setWorkflowExecution(null);
-    useWorkflowStore.setState({ workflowDef: null, nodes: [], edges: [] });
+    setIdeResetKey((k) => k + 1);
   }, [demoEnv]);
 
   // 视图模式（运行态由 WorkflowIDE 内部强制 developer，此处仅控制定义态）
@@ -99,13 +104,11 @@ function DemoApp() {
     setShowAiConfig(false);
   };
 
-  // Ref for imperative access to WorkflowIDE
-  const ideRef = useRef<any>(null);
-
   // Track current workflow def from onWorkflowChange (replaces direct store access)
   const [currentDef, setCurrentDef] = useState<WorkflowDef | null>(null);
 
   const handleWorkflowChange = useCallback((def: WorkflowDef) => {
+    currentDefRef.current = def;
     setCurrentDef(def);
   }, []);
 
@@ -199,9 +202,18 @@ function DemoApp() {
   const handleNewBlank = useCallback(() => {
     setWorkflowJson(null);
     setCurrentDef(null);
+    currentDefRef.current = null;
     setWorkflowExecution(null);
-    ideRef.current?.createBlankWorkflow();
+    ideRef.current?.createBlankWorkflow?.();
   }, []);
+
+  const handleAiModeChange = useCallback((next: boolean) => {
+    const latest = ideRef.current?.getWorkflowDef?.() ?? currentDefRef.current;
+    if (latest && !workflowExecution) {
+      setWorkflowJson(latest);
+    }
+    setUseNewAiMode(next);
+  }, [workflowExecution]);
 
   return (
     <div
@@ -216,7 +228,7 @@ function DemoApp() {
         onSearchChange={setSearchQuery}
         hasWorkflow={!!(currentDef || workflowJson)}
         useNewAiMode={useNewAiMode}
-        onAiModeChange={setUseNewAiMode}
+        onAiModeChange={handleAiModeChange}
         uiMode={uiMode}
         onUiModeChange={setUiMode}
         isReadOnly={isReadOnly}
@@ -245,6 +257,7 @@ function DemoApp() {
         <WorkflowIdeProvider providers={providers}>
         {useNewAiMode ? (
           <AiWorkflowIDE
+            key={`ai-${ideResetKey}`}
             ref={ideRef}
             workflowDef={workflowJson}
             workflowExecution={workflowExecution}
@@ -265,6 +278,7 @@ function DemoApp() {
           />
         ) : (
           <WorkflowIDE
+            key={`classic-${ideResetKey}`}
             ref={ideRef}
             workflowDef={workflowJson}
             workflowExecution={workflowExecution}

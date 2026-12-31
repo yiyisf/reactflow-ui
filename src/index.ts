@@ -89,7 +89,9 @@ export { TemplateStore, defaultTemplateStore } from './template/templateStore';
 export { applyTemplateVariables } from './template/applyTemplate';
 export { BUILTIN_WORKFLOW_TEMPLATES } from './template/builtin/templates';
 export { TemplateGallery } from './components/template/TemplateGallery';
+export type { TemplateGalleryProps } from './components/template/TemplateGallery';
 export { TemplateSetupWizard } from './components/template/TemplateSetupWizard';
+export type { TemplateSetupWizardProps } from './components/template/TemplateSetupWizard';
 
 // ── v1.1.0: Production-to-Template Sanitizer & Extractor ─────────────────────
 export * from './template/sanitizer/types';
@@ -97,6 +99,7 @@ export { scanWorkflowDef, scanObjectForSensitiveFindings } from './template/sani
 export { analyzeTasksForPruning, applyTaskPruning } from './template/sanitizer/prune';
 export { extractTemplateFromInstance } from './template/sanitizer/anonymize';
 export { TemplateExtractor } from './components/template/TemplateExtractor';
+export type { TemplateExtractorProps } from './components/template/TemplateExtractor';
 
 // ── v1.1.0: Storyline Run Timeline & Friendly Conversational Diagnosis ───────
 export * from './utils/friendlyErrorTranslator';
@@ -108,7 +111,12 @@ export type { RunStoryTimelineProps } from './components/business/RunStoryTimeli
 // ── 流程库数据源（LibraryProvider）：Provider 接口 / 目录 / 投影 ─────────────
 export * from './library';
 export type { WorkflowLevel, WorkflowLibraryItem } from './types/workflowLibrary';
+export { SchemaRegistry } from './services/ai/schemaRegistry';
 export type { TaskSchema } from './services/ai/schemaRegistry';
+export { RuleEngine } from './services/ai/ruleEngine';
+export type { CustomValidationRule } from './services/ai/ruleEngine';
+export { createWorkflowStore } from './store/workflowStore';
+export type { WorkflowStoreInstance, WorkflowStoreOptions } from './store/workflowStore';
 
 // ── v1.3.0: 扩展点注册（IdeProviders）与接入埋点（TelemetrySink） ───────────
 export { WorkflowIdeProvider, useIdeProviders } from './providers/WorkflowIdeProvider';

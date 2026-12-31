@@ -37,6 +37,6 @@ const theme = new URLSearchParams(location.search).get('theme') === 'light' ? 'l
 (window as unknown as Record<string, unknown>).__store = useWorkflowStore;
 
 createRoot(document.getElementById('root')!).render(
-    <WorkflowIDE workflowDef={DEF} uiMode="business" theme={theme} />,
+    <WorkflowIDE workflowDef={DEF} uiMode="business" theme={theme} workflowStore={useWorkflowStore} />,
 );
 document.documentElement.dataset.fixtureReady = '1';

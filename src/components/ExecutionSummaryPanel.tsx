@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { CmIcon } from './icons/CmIcon';
 import { analyzeExecution, formatDuration, getCategoryIcon, getCategoryColor, ExecutionSummary } from '../utils/executionAnalyzer';
@@ -13,7 +13,7 @@ const isSandboxInstance = (workflowId?: string) => !!workflowId && workflowId.st
 
 const ExecutionSummaryPanel: React.FC = () => {
     const [showExtractor, setShowExtractor] = useState(false);
-    const { executionData, workflowInstance, showAnalysisPanel, setShowAnalysisPanel, switchToEditAndFocusParam, selectTaskAction, taskMap } = useWorkflowStore(useShallow((s) => ({
+    const { executionData, workflowInstance, showAnalysisPanel, setShowAnalysisPanel, switchToEditAndFocusParam, selectTaskAction, taskMap } = useActiveWorkflowStore(useShallow((s) => ({
             executionData: s.executionData,
             workflowInstance: s.workflowInstance,
             showAnalysisPanel: s.showAnalysisPanel,

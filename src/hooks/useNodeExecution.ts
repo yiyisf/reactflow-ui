@@ -1,4 +1,4 @@
-import useWorkflowStore from '../store/workflowStore';
+import { useActiveWorkflowStore } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import type { TaskExecutionData } from '../types/workflow';
 import { countRetries, findEnclosingLoopRef, selectExecutionForIteration } from '../utils/executionImport';
@@ -8,7 +8,7 @@ import { countRetries, findEnclosingLoopRef, selectExecutionForIteration } from 
  * 支持 DO_WHILE 循环迭代轮次切换与 Time-Travel 时间旅行状态投影。
  */
 export const useNodeExecution = (taskReferenceName: string) => {
-    const { mode, executionData, workflowDef, activeLoopIterations, timeTravelTimestamp } = useWorkflowStore(useShallow((s) => ({
+    const { mode, executionData, workflowDef, activeLoopIterations, timeTravelTimestamp } = useActiveWorkflowStore(useShallow((s) => ({
             mode: s.mode,
             executionData: s.executionData,
             workflowDef: s.workflowDef,

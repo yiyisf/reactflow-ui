@@ -67,6 +67,17 @@ export interface AiConfig {
     transport?: AiTransport;
 }
 
+/** @deprecated 使用 `AiConfig`（从 `services/ai/protocolAdapter` 或 `/ai` 入口导入）代替。保留为类型别名以避免破坏现有集成代码。 */
+export type AIServiceConfig = AiConfig;
+
+/** 未配置 AI 服务时抛出的错误文案（调用方直接展示给用户） */
+export const AI_NOT_CONFIGURED_MESSAGE = '未配置 AI 服务。请先填写 API Key（集成方通过 aiConfig 传入，或在 AI 设置中填写）后重试。';
+
+/** 是否已配置可用的 AI 服务：direct 模式需要 apiKey，endpoint / custom 传输不需要 */
+export function isAiConfigured(config: Partial<AiConfig> | null | undefined): boolean {
+    return !!(config?.transport || config?.apiKey?.trim());
+}
+
 export interface ToolCallRef {
     id: string;
     name: string;

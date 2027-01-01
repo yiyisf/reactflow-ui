@@ -2,7 +2,7 @@ export { WorkflowIDE } from './WorkflowIDE';
 export type { WorkflowIDEProps, WorkflowIDERef } from './WorkflowIDE';
 export type { WorkflowDef, TaskDef, WorkflowInputParam, WorkflowInstance, SchemaDef } from './types/conductor';
 export { parseWorkflowInputParams } from './types/conductor';
-export type { AIServiceConfig } from './services/aiService';
+export type { AIServiceConfig } from './services/ai/protocolAdapter';
 export type { ExecutionActions, RestartOptions, ViewMode, RunState, WorkflowExecutionInput } from './types/workflow';
 
 // ── v1.0.0: W-LSP (Workflow Language Server) & Data Lineage ──────────────────

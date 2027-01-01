@@ -25,7 +25,7 @@ import { SchemaRegistry, type TaskSchema } from './services/ai/schemaRegistry';
 import { useShallow } from 'zustand/react/shallow';
 import { ThemeMode, ThemeColor, LayoutDirection, ValidationResults, ExecutionActions, ViewMode, WorkflowExecutionInput } from './types/workflow';
 import { WorkflowDef, WorkflowInstance } from './types/conductor';
-import { AIServiceConfig } from './services/aiService';
+import type { AIServiceConfig } from './services/ai/protocolAdapter';
 import { ActionDefinition } from './actions/types';
 import { ActionRegistry, defaultActionRegistry } from './actions/registry';
 import type { WorkflowLevel } from './types/workflowLibrary';

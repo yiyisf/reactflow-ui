@@ -17,6 +17,17 @@ All notable changes to `@yiyi_zhang/reactflow-ui` are documented in this file.
   - 画布连线加号（`edgeAddNode`）与空画布「AI 生成」按钮改为实例内部 `IdeEventBus` 通信；旧版 `window` `'open-ai-chat'` 全局事件保留为已弃用的兼容入口，同页多实例下仅由当前激活实例响应（推荐改用 `ref.openAiChat()`）。
   - `sandboxRunObserver` 支持按 Store 实例作用域投递埋点事件，防止同页多实例间误报 `sandbox_run` / `step_added`。
 
+### Changed · 全入口统一至结构化 AI 工具链并退役遗留纯文本补全实现（2027 Q1 批次 2）
+- **专业模式侧栏 `AIChatPanel` 迁入按需懒加载 `AgentRunner`**：
+  - `WorkflowIDE` 内置的侧栏 AI 对话面板不再使用正则提取 `diff-json` 代码块的纯文本补全链路，统一改为按需动态加载（`import()`）本实例作用域的 `AgentRunner`，复用原生 `patch_workflow` / `replace_workflow` 工具调用、`validateWorkflow` 语义自愈闭环、自定义 `RuleEngine` / `SchemaRegistry` / `LibraryCatalog` 上下文及分层会话记忆。
+  - 侧栏 `DiffCard`（「应用更改」/「撤销」）与画布顶部 Shadow Graph 提案预览浮条共享同一实例 `aiStore`，支持双向采纳同步，并修复空白画布（`workflowDef === null`）下侧栏卡片点击「应用更改」不生效的问题。
+- **节点抽屉 `TaskDetailPanel`「AI 填充」与参数提示迁入结构化工具调用**：
+  - 新增 `services/ai/taskParamAssistant`，基于 `protocolAdapter.streamChat` 双协议（OpenAI / Anthropic）与传输层反转（`endpoint` / `custom`）发送 `fill_task_parameters` 与 `suggest_parameter_hints` 结构化工具定义，同时向后兼容解析纯 JSON 文本回退。
+  - 结合 W-LSP `getUpstreamAncestorsWithMeta`、`inferTaskOutputSchema` 与实例级 `SchemaRegistry`，将真实上游任务输出字段表达式（`${taskRef.output.xxx}`）、类型及任务注册输入契约注入上下文，完整保留 `redactForModel` / `restoreRedacted` 敏感凭据保护（A24）与跨任务防误覆盖锁（E28）。
+- **退役遗留内部模块并保持公开类型 100% 兼容**：
+  - 移除内部 `@deprecated` 的 `src/services/aiService.ts`、`src/services/promptTemplates.ts` 与 `src/utils/workflowDiff.ts`。
+  - 主入口 `@yiyi_zhang/reactflow-ui` 继续公开导出 `AIServiceConfig`（同 `AiConfig`），`@yiyi_zhang/reactflow-ui/ai` 新增导出 `isAiConfigured`、`AI_NOT_CONFIGURED_MESSAGE` 与 `AIServiceConfig`，既有宿主集成代码无需修改。
+
 ### Fixed
 - 修复 `<AiWorkflowIDE>` 在挂载后不响应宿主受控切换 `theme`、`themeColor`、`layoutDirection`、`viewMode` 属性的问题。
 - 修复 `<WorkflowIDE>` 未将 `aiConfig` 同步至本实例 `aiStore` 导致画布 `⌘K` 内联指令始终提示未配置 AI 服务的问题。

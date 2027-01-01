@@ -8,9 +8,9 @@ import {
   useActiveWorkflowStoreApi,
   useIsIdeKeyboardActive,
 } from '../../store/ideStoresContext';
-import { AgentRunner } from '../../services/ai/agentRunner';
+import type { AgentRunner } from '../../services/ai/agentRunner';
 import { toolRegistry as toolRegistrySingleton } from '../../services/ai/toolRegistry';
-import { AI_NOT_CONFIGURED_MESSAGE, isAiConfigured, type AIServiceConfig } from '../../services/aiService';
+import { AI_NOT_CONFIGURED_MESSAGE, isAiConfigured, type AIServiceConfig } from '../../services/ai/protocolAdapter';
 import { getUpstreamAncestors } from '../../services/wlsp/workflowLsp';
 import { TASK_TYPES } from '../../config/taskTypes';
 import { CircleCheck, CircleX, CornerDownLeft, GitBranch, Globe, Loader, Settings, ShieldCheck, TriangleAlert, Braces, X, type LucideIcon } from 'lucide-react';
@@ -192,28 +192,29 @@ export const InlineCanvasCopilot: React.FC<InlineCanvasCopilotProps> = ({ aiConf
       return;
     }
 
-    // Inside <WorkflowIDE> or standalone canvas: run AgentRunner against the active instance's stores.
+    // Inside <WorkflowIDE> or standalone canvas: lazy-load AgentRunner against the active instance's stores.
     const activeLibraryStore = ideStores?.libraryStore ?? useLibraryStoreSingleton;
     const activeToolRegistry = ideStores?.toolRegistry ?? toolRegistrySingleton;
     if (aiConfig) activeAiStore.getState().setConfig({ ...aiConfig });
-    const runner = runnerRef.current ?? new AgentRunner(
-      () => ({ aiPermissions: { canEdit: wfStoreApi.getState().mode !== 'run' } }),
-      {
-        aiStore: activeAiStore,
-        libraryStore: activeLibraryStore,
-        toolRegistry: activeToolRegistry,
-        workflowStore: wfStoreApi,
-        ruleEngine: ideStores?.ruleEngine,
-        schemaRegistry: ideStores?.schemaRegistry,
-        libraryCatalog: ideStores?.libraryCatalog,
-      },
-    );
-    runnerRef.current = runner;
     setLoading(true);
     setStatusMsg({ tone: 'working', text: '正在基于当前节点上下文生成变更方案…' });
     try {
+      const { AgentRunner: LoadedAgentRunner } = await import('../../services/ai/agentRunner');
+      const runner = runnerRef.current ?? new LoadedAgentRunner(
+        () => ({ aiPermissions: { canEdit: wfStoreApi.getState().mode !== 'run' } }),
+        {
+          aiStore: activeAiStore,
+          libraryStore: activeLibraryStore,
+          toolRegistry: activeToolRegistry,
+          workflowStore: wfStoreApi,
+          ruleEngine: ideStores?.ruleEngine,
+          schemaRegistry: ideStores?.schemaRegistry,
+          libraryCatalog: ideStores?.libraryCatalog,
+        },
+      );
+      runnerRef.current = runner;
       const before = activeAiStore.getState().pendingProposal?.id;
-      await runner.send(instruction);
+      await runner.send(instruction, { discardCheckpoint: true });
       const st = activeAiStore.getState();
       if (st.pendingProposal && st.pendingProposal.id !== before) {
         setPrompt('');

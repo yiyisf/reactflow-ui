@@ -15,8 +15,8 @@ export { AiWorkflowIDE } from './AiWorkflowIDE';
 export type { AiWorkflowIDEProps, AiWorkflowIDERef } from './AiWorkflowIDE';
 
 // ── AI 协议 / 传输配置 ──────────────────────────────────────────────────────
-export type { AiConfig, Message, ToolDef, StreamEvent, TestConnectionResult } from './services/ai/protocolAdapter';
-export { PROVIDER_DEFAULTS, testConnection } from './services/ai/protocolAdapter';
+export type { AiConfig, AIServiceConfig, Message, ToolDef, StreamEvent, TestConnectionResult } from './services/ai/protocolAdapter';
+export { PROVIDER_DEFAULTS, testConnection, isAiConfigured, AI_NOT_CONFIGURED_MESSAGE } from './services/ai/protocolAdapter';
 export { BASE_SYSTEM_PROMPT, buildSystemPrompt } from './services/ai/systemPrompt';
 
 // ── 传输层反转（生产环境推荐 endpoint 代理模式，取代浏览器直连模型服务商） ──

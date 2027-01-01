@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { REDACTED, redactForModel, restoreRedacted } from './redact';
 import { executeToolCall, applyPatchWithReport, type ToolExecutionContext } from './toolExecutor';
 import { buildSystemPrompt } from './systemPrompt';
-import { generateTaskParametersPrompt } from '../aiService';
-import { generateParameterHintPrompt } from '../promptTemplates';
+import {
+    buildParameterHintMessages,
+    buildSynthesizeTaskParamsMessages,
+    buildTaskParamContext,
+} from './taskParamAssistant';
 import { validateWorkflow } from '../../utils/validator';
 import type { TaskDef, WorkflowDef } from '../../types/conductor';
 
@@ -78,13 +81,28 @@ describe('A24 发给模型的上下文里没有手写凭据', () => {
         expect(prompt).toContain(REDACTED);
     });
 
-    it('任务面板的 AI 填充与参数提示', () => {
-        const fill = generateTaskParametersPrompt('HTTP', 'call_api', [], [], def.tasks[0].inputParameters!);
-        expect(fill).not.toContain('sk-live');
-        expect(fill).not.toContain('Hunter2!');
-        const hint = generateParameterHintPrompt(def.tasks[0], def);
-        expect(hint).not.toContain('sk-live');
-        expect(hint).not.toContain('Hunter2!');
+    it('任务面板的 AI 填充与参数提示（含上游运行态样本）', () => {
+        const upstreamSecretTask = httpTask('upstream_auth');
+        const multiDef = wf([upstreamSecretTask, httpTask('call_api')]);
+        const paramCtx = buildTaskParamContext(multiDef, multiDef.tasks[1], {
+            executionData: {
+                upstream_auth: {
+                    taskReferenceName: 'upstream_auth',
+                    status: 'COMPLETED',
+                    attempts: [],
+                    output: { tokenHeader: SECRET, rawNote: 'password=Hunter2!' },
+                },
+            },
+        });
+        const fillSerialized = JSON.stringify(buildSynthesizeTaskParamsMessages(paramCtx));
+        expect(fillSerialized).not.toContain('sk-live');
+        expect(fillSerialized).not.toContain('Hunter2!');
+        expect(fillSerialized).toContain(REDACTED);
+
+        const hintSerialized = JSON.stringify(buildParameterHintMessages(multiDef.tasks[1], multiDef));
+        expect(hintSerialized).not.toContain('sk-live');
+        expect(hintSerialized).not.toContain('Hunter2!');
+        expect(hintSerialized).toContain(REDACTED);
     });
 });
 

@@ -1,48 +1,103 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import './AIChatPanel.css';
 import DiffCard from './DiffCard';
 
-import { useActiveWorkflowStore, useActiveIdeEventBus, useIsIdeKeyboardActive } from '../../store/ideStoresContext';
+import { createAiStore, type AiChatMessage, type ProposedChange } from '../../store/aiStore';
+import useLibraryStoreSingleton from '../../store/libraryStore';
+import {
+    useActiveWorkflowStore,
+    useActiveWorkflowStoreApi,
+    useActiveIdeEventBus,
+    useIdeStoresOptional,
+    useIsIdeKeyboardActive,
+} from '../../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
-import { callAICopilotStream, CONDUCTOR_SYSTEM_PROMPT, ChatMessage, AIServiceConfig, isAiConfigured } from '../../services/aiService';
-import { generateWorkflowSuggestionPrompt } from '../../services/promptTemplates';
-import { AIChatMessage } from '../../types/workflow';
-import { applyWorkflowDiff, parseDiffFromAIResponse } from '../../utils/workflowDiff';
-import { buildModelHistory, formatSessionMemory, type HistoryMessage } from '../../services/ai/conversationMemory';
-import { TaskType } from '../../types/conductor';
+import { isAiConfigured, type AIServiceConfig } from '../../services/ai/protocolAdapter';
+import { toolRegistry as toolRegistrySingleton } from '../../services/ai/toolRegistry';
+import type { AgentRunner } from '../../services/ai/agentRunner';
+import type { DiffSummary } from '../../services/ai/toolExecutor';
+import type { TaskType, WorkflowDef } from '../../types/conductor';
+import type { WorkflowDiff, WorkflowDiffRow } from '../../types/workflow';
 import { Check, Copy, Rocket, Sparkles, Square, Trash2 } from 'lucide-react';
 
 interface AIChatPanelProps {
     aiConfig?: Partial<AIServiceConfig>;
 }
 
-const WELCOME_MESSAGE: AIChatMessage = {
-    id: '1',
-    role: 'ai',
-    content: '你好！我是您的流程助手。我可以帮你生成工作流框架、优化逻辑或提供参数配置建议。你想实现什么样的流程？',
-};
+interface MessageProposalCardState {
+    proposalId: string;
+    proposedDef: WorkflowDef;
+    baselineDef: WorkflowDef | null;
+    diff: WorkflowDiff;
+    applied: boolean;
+}
+
+const loadAgentRunner = () => import('../../services/ai/agentRunner');
+
+function isCanvasEmpty(def: WorkflowDef | null | undefined): boolean {
+    return !def || !Array.isArray(def.tasks) || def.tasks.length === 0;
+}
+
+function summarizeProposalDiff(diff: DiffSummary): string {
+    const parts: string[] = [];
+    if (diff.added.length > 0) parts.push(`新增 ${diff.added.length} 个任务（${diff.added.slice(0, 4).join(', ')}${diff.added.length > 4 ? '…' : ''}）`);
+    if (diff.modified.length > 0) parts.push(`修改 ${diff.modified.length} 个任务（${diff.modified.slice(0, 4).join(', ')}${diff.modified.length > 4 ? '…' : ''}）`);
+    if (diff.removed.length > 0) parts.push(`移除 ${diff.removed.length} 个任务（${diff.removed.slice(0, 4).join(', ')}${diff.removed.length > 4 ? '…' : ''}）`);
+    if (parts.length === 0 && diff.propsChanged) parts.push('更新工作流元信息与参数契约');
+    return parts.join('；') || '应用 AI 生成的工作流变更';
+}
+
+function toWorkflowDiffCard(diff: DiffSummary, emptyCanvas: boolean, summaryOverride?: string): WorkflowDiff {
+    const rows: WorkflowDiffRow[] = [
+        ...diff.added.map((ref) => ({ kind: 'add' as const, desc: `新增节点 ${ref}` })),
+        ...diff.modified.map((ref) => ({ kind: 'mod' as const, desc: `修改节点 ${ref}` })),
+        ...diff.removed.map((ref) => ({ kind: 'del' as const, desc: `移除节点 ${ref}` })),
+        ...(diff.propsChanged ? [{ kind: 'mod' as const, desc: '更新工作流属性与输入输出契约' }] : []),
+    ];
+    const kind: WorkflowDiff['kind'] = emptyCanvas
+        ? 'replace'
+        : diff.added.length > 0 && diff.modified.length === 0 && diff.removed.length === 0 && !diff.propsChanged
+            ? 'add'
+            : diff.removed.length > 0 && diff.added.length === 0 && diff.modified.length === 0 && !diff.propsChanged
+                ? 'del'
+                : 'mod';
+    return {
+        kind,
+        summary: summaryOverride ?? summarizeProposalDiff(diff),
+        rows,
+    };
+}
+
+function buildProposalEntry(
+    proposal: ProposedChange,
+    baselineDef: WorkflowDef | null,
+    summaryOverride?: string,
+): MessageProposalCardState {
+    return {
+        proposalId: proposal.id,
+        proposedDef: proposal.proposedDef,
+        baselineDef,
+        diff: toWorkflowDiffCard(proposal.diff, isCanvasEmpty(baselineDef), summaryOverride),
+        applied: false,
+    };
+}
 
 /** Lightweight markdown renderer — no external deps */
 const renderMessageContent = (content: string): React.ReactNode => {
-    // Split by code blocks first
     const parts = content.split(/(```[\s\S]*?```)/);
     return parts.map((part, i) => {
-        // Code block
         if (part.startsWith('```') && part.endsWith('```')) {
             const inner = part.slice(3, -3);
             const newlineIdx = inner.indexOf('\n');
             const code = newlineIdx >= 0 ? inner.slice(newlineIdx + 1) : inner;
             return <pre key={i}><code>{code}</code></pre>;
         }
-        // Inline formatting
         return <span key={i}>{renderInline(part)}</span>;
     });
 };
 
 const renderInline = (text: string): React.ReactNode => {
-    // Process bold, inline code, and newlines
     const tokens: React.ReactNode[] = [];
-    // Split by **bold** and `inline code`
     const re = /(\*\*[^*]+\*\*|`[^`]+`|\n)/g;
     let lastIndex = 0;
     let match: RegExpExecArray | null;
@@ -68,39 +123,134 @@ const renderInline = (text: string): React.ReactNode => {
 };
 
 const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
-    const { workflowDef, setWorkflow, mode } = useActiveWorkflowStore(useShallow((s) => ({
-            workflowDef: s.workflowDef,
-            setWorkflow: s.setWorkflow,
-            mode: s.mode,
-        })));
+    const ideStores = useIdeStoresOptional();
+    const wfStoreApi = useActiveWorkflowStoreApi();
+    const [fallbackAiStore] = useState(() => createAiStore(false, {
+        getBaselineDef: () => wfStoreApi.getState().workflowDef,
+    }));
+    const activeAiStore = ideStores?.aiStore ?? fallbackAiStore;
+    const activeLibraryStore = ideStores?.libraryStore ?? useLibraryStoreSingleton;
+    const activeToolRegistry = ideStores?.toolRegistry ?? toolRegistrySingleton;
+
+    const { setWorkflow, mode } = useActiveWorkflowStore(useShallow((s) => ({
+        setWorkflow: s.setWorkflow,
+        mode: s.mode,
+    })));
+
+    const { messages, isStreaming, streamingText, toolStatus, storeAiConfig } = activeAiStore(useShallow((s) => ({
+        messages: s.messages,
+        isStreaming: s.isStreaming,
+        streamingText: s.streamingText,
+        toolStatus: s.toolStatus,
+        storeAiConfig: s.config,
+    })));
+
+    const resolvedAiConfig = useMemo<Partial<AIServiceConfig>>(() => {
+        if (!aiConfig) return storeAiConfig;
+        return {
+            ...storeAiConfig,
+            ...aiConfig,
+            apiKey: aiConfig.apiKey?.trim() ? aiConfig.apiKey : (storeAiConfig.apiKey || aiConfig.apiKey || ''),
+            transport: aiConfig.transport ?? storeAiConfig.transport,
+        };
+    }, [aiConfig, storeAiConfig]);
+
     const [isOpen, setIsOpen] = useState(false);
     const [inputValue, setInputValue] = useState('');
-    const [isLoading, setIsLoading] = useState(false);
-    const [messages, setMessages] = useState<AIChatMessage[]>([WELCOME_MESSAGE]);
-    const [streamingContent, setStreamingContent] = useState('');
+    const [demoLoading, setDemoLoading] = useState(false);
     const [copiedId, setCopiedId] = useState<string | null>(null);
+    const [proposalsByMsg, setProposalsByMsg] = useState<Record<string, MessageProposalCardState>>(() => {
+        const initialProposal = activeAiStore.getState().pendingProposal;
+        if (!initialProposal) return {};
+        return {
+            [initialProposal.messageId]: buildProposalEntry(initialProposal, wfStoreApi.getState().workflowDef),
+        };
+    });
+
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
-    const abortRef = useRef<AbortController | null>(null);
+    const runnerRef = useRef<AgentRunner | null>(null);
+    const demoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    // ─── Diff apply / undo ────────────────────────────────────────────────
-    const handleApplyDiff = useCallback((msg: AIChatMessage) => {
-        if (!msg.diff || msg.applied || !workflowDef) return;
-        const { next, inverse } = applyWorkflowDiff(workflowDef, msg.diff);
-        setWorkflow(next);
-        setMessages((prev) =>
-            prev.map((m) => (m.id === msg.id ? { ...m, applied: true, inverse } : m)),
-        );
-    }, [workflowDef, setWorkflow]);
+    const isLoading = isStreaming || demoLoading;
 
-    const handleUndoDiff = useCallback((msg: AIChatMessage) => {
-        if (!msg.inverse || !msg.applied || !workflowDef) return;
-        const { next } = applyWorkflowDiff(workflowDef, msg.inverse);
-        setWorkflow(next);
-        setMessages((prev) =>
-            prev.map((m) => (m.id === msg.id ? { ...m, applied: false, inverse: undefined } : m)),
-        );
-    }, [workflowDef, setWorkflow]);
+    // 侧栏展开时在后台预热 AgentRunner 模块，发送首条消息零等待；未展开面板时不触发加载
+    useEffect(() => {
+        if (isOpen && isAiConfigured(resolvedAiConfig)) {
+            void loadAgentRunner();
+        }
+    }, [isOpen, resolvedAiConfig]);
+
+    // 订阅本实例 aiStore 的提案变化：
+    // 1. 无论是侧栏对话还是画布 Cmd+K 生成的新提案，都同步绑定到对应消息的 DiffCard；
+    // 2. 若用户直接在画布顶部 Shadow Graph 浮条点击「全部采纳」，侧栏卡片自动切换为「已应用」。
+    useEffect(() => {
+        const unsub = activeAiStore.subscribe((state, prevState) => {
+            const nextProposal = state.pendingProposal;
+            const prevProposal = prevState.pendingProposal;
+            if (nextProposal && nextProposal.id !== prevProposal?.id) {
+                const baselineDef = wfStoreApi.getState().workflowDef;
+                setProposalsByMsg((prev) => ({
+                    ...prev,
+                    [nextProposal.messageId]: buildProposalEntry(nextProposal, baselineDef),
+                }));
+            } else if (!nextProposal && prevProposal && state.metrics.acceptedProposals > prevState.metrics.acceptedProposals) {
+                setProposalsByMsg((prev) => {
+                    const existing = prev[prevProposal.messageId];
+                    if (!existing || existing.applied) return prev;
+                    return {
+                        ...prev,
+                        [prevProposal.messageId]: { ...existing, applied: true },
+                    };
+                });
+            }
+        });
+        return unsub;
+    }, [activeAiStore, wfStoreApi]);
+
+    // ─── Proposal apply / undo ────────────────────────────────────────────
+    const handleApplyProposal = useCallback((msgId: string) => {
+        const entry = proposalsByMsg[msgId];
+        if (!entry || entry.applied) return;
+        const currentDef = wfStoreApi.getState().workflowDef;
+        if (currentDef) {
+            activeAiStore.getState().pushUndo(currentDef);
+        }
+        setWorkflow(entry.proposedDef);
+        if (activeAiStore.getState().pendingProposal?.id === entry.proposalId) {
+            activeAiStore.getState().recordAccept();
+            activeAiStore.getState().clearProposal();
+        }
+        activeAiStore.getState().addSessionNote(`已应用方案：${entry.diff.summary}`);
+        setProposalsByMsg((prev) => ({
+            ...prev,
+            [msgId]: { ...entry, baselineDef: currentDef, applied: true },
+        }));
+    }, [proposalsByMsg, wfStoreApi, activeAiStore, setWorkflow]);
+
+    const handleUndoProposal = useCallback((msgId: string) => {
+        const entry = proposalsByMsg[msgId];
+        if (!entry || !entry.applied) return;
+        if (entry.baselineDef) {
+            setWorkflow(entry.baselineDef);
+        } else {
+            wfStoreApi.setState({
+                workflowDef: null,
+                nodes: [],
+                edges: [],
+                taskMap: {},
+                selectedTask: null,
+                isDetailPanelOpen: false,
+                graphStale: false,
+                validationResults: { isValid: true, errors: [], warnings: [] },
+            });
+        }
+        activeAiStore.getState().addSessionNote(`已撤销方案：${entry.diff.summary}`);
+        setProposalsByMsg((prev) => ({
+            ...prev,
+            [msgId]: { ...entry, applied: false },
+        }));
+    }, [proposalsByMsg, setWorkflow, wfStoreApi, activeAiStore]);
 
     const autoResize = () => {
         const el = textareaRef.current;
@@ -115,10 +265,26 @@ const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
         el.style.height = 'auto';
     };
 
-    // Cleanup abort on unmount
+    // Cleanup on unmount
     useEffect(() => {
-        return () => { abortRef.current?.abort(); };
+        return () => {
+            runnerRef.current?.abort();
+            if (demoTimerRef.current) clearTimeout(demoTimerRef.current);
+        };
     }, []);
+
+    // Store 引用变化时重置缓存的 AgentRunner 实例
+    useEffect(() => {
+        runnerRef.current = null;
+    }, [
+        activeAiStore,
+        activeLibraryStore,
+        activeToolRegistry,
+        wfStoreApi,
+        ideStores?.ruleEngine,
+        ideStores?.schemaRegistry,
+        ideStores?.libraryCatalog,
+    ]);
 
     const eventBus = useActiveIdeEventBus();
     const isKeyboardActive = useIsIdeKeyboardActive();
@@ -151,187 +317,125 @@ const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
         if (isOpen) {
             scrollToBottom();
         }
-    }, [messages, isOpen, streamingContent]);
-
-    // 构建带预算保护与早期摘要压缩的多轮对话历史（R11：防止旧版面板长会话溢出模型窗口）
-    const buildChatHistory = useCallback((userInput: string): ChatMessage[] => {
-        const normalized: HistoryMessage[] = messages
-            .filter(m => m.id !== WELCOME_MESSAGE.id && m.content && !m.thinking)
-            .map(m => ({
-                id: m.id,
-                role: m.role === 'user' ? 'user' : 'assistant',
-                content: m.content ?? '',
-            }));
-        const built = buildModelHistory(normalized);
-        const memoryBlock = formatSessionMemory([], built.earlierDigest);
-        const systemContent = memoryBlock
-            ? `${CONDUCTOR_SYSTEM_PROMPT}\n\n${memoryBlock}`
-            : CONDUCTOR_SYSTEM_PROMPT;
-
-        const history: ChatMessage[] = [
-            { role: 'system', content: systemContent },
-            ...built.messages.map(m => ({ role: m.role as 'user' | 'assistant', content: m.content })),
-        ];
-
-        const prompt = generateWorkflowSuggestionPrompt(userInput, workflowDef);
-        history.push({ role: 'user', content: prompt });
-
-        return history;
-    }, [messages, workflowDef]);
+    }, [messages, isOpen, streamingText, toolStatus]);
 
     const handleSend = async (retryContent?: string) => {
         const text = retryContent || inputValue.trim();
         if (!text || isLoading) return;
 
-        // Abort previous request
-        abortRef.current?.abort();
-        const controller = new AbortController();
-        abortRef.current = controller;
-
-        const userMsg: AIChatMessage = {
-            id: Date.now().toString(),
-            role: 'user',
-            content: text,
-        };
-
         if (!retryContent) {
-            setMessages(prev => [...prev, userMsg]);
             setInputValue('');
             resetTextareaHeight();
         }
-        setIsLoading(true);
-        setStreamingContent('');
+
+        if (!isAiConfigured(resolvedAiConfig)) {
+            activeAiStore.getState().addMessage({ role: 'user', content: text });
+            setDemoLoading(true);
+            if (demoTimerRef.current) clearTimeout(demoTimerRef.current);
+            demoTimerRef.current = setTimeout(() => {
+                demoTimerRef.current = null;
+                const currentDef = wfStoreApi.getState().workflowDef;
+                const canvasEmpty = isCanvasEmpty(currentDef);
+                const demoWorkflow: WorkflowDef = {
+                    name: 'demo_approval_workflow',
+                    description: '演示审批流程',
+                    version: 1,
+                    schemaVersion: 2,
+                    tasks: [
+                        { name: 'submit_request', taskReferenceName: 'submit_request', type: 'SIMPLE' as TaskType, inputParameters: {} },
+                        { name: 'human_approval', taskReferenceName: 'human_approval', type: 'HUMAN' as TaskType, inputParameters: {} },
+                        { name: 'process_result', taskReferenceName: 'process_result', type: 'SIMPLE' as TaskType, inputParameters: {} },
+                    ],
+                };
+                const configHint = '未配置 AI 服务，AI 助手暂时只能演示。请由集成方通过 `aiConfig` 传入 API Key 或代理服务（演示站点可点击标题栏的「AI 配置」按钮填写）后重试。';
+                if (canvasEmpty) {
+                    const msgId = activeAiStore.getState().addMessage({
+                        role: 'assistant',
+                        content: `**演示模式**：${configHint}\n\n下面是一个示例审批流程，可应用到空白画布上体验。`,
+                    });
+                    const demoDiff: DiffSummary = {
+                        added: ['submit_request', 'human_approval', 'process_result'],
+                        modified: [],
+                        removed: [],
+                        propsChanged: false,
+                    };
+                    activeAiStore.getState().setProposal({
+                        proposedDef: demoWorkflow,
+                        diff: demoDiff,
+                        messageId: msgId,
+                    });
+                    const created = activeAiStore.getState().pendingProposal;
+                    if (created) {
+                        setProposalsByMsg((prev) => ({
+                            ...prev,
+                            [msgId]: buildProposalEntry(created, currentDef, '生成三步审批流程（演示）'),
+                        }));
+                    }
+                } else {
+                    activeAiStore.getState().addMessage({
+                        role: 'assistant',
+                        content: `**演示模式**：${configHint}\n\n当前画布已有工作流，演示模式不会改动它。`,
+                    });
+                }
+                setDemoLoading(false);
+            }, 400);
+            return;
+        }
+
+        activeAiStore.getState().setConfig({ ...resolvedAiConfig });
 
         try {
-            // Same config as every other AI entry point: provider / baseUrl / model / transport from
-            // the host's aiConfig (OpenAI, Anthropic, endpoint proxy or custom transport).
-            const apiConfig: Partial<AIServiceConfig> = { ...(aiConfig ?? {}) };
-
-            if (!isAiConfigured(apiConfig)) {
-                setTimeout(() => {
-                    if (controller.signal.aborted) return;
-                    // Demo mode: the sample is offered only on an empty canvas, so "应用" can never
-                    // replace a workflow the user has already built.
-                    const canvasEmpty = !workflowDef || (workflowDef.tasks ?? []).length === 0;
-                    const demoWorkflow = {
-                        name: 'demo_approval_workflow',
-                        description: '演示审批流程',
-                        tasks: [
-                            { name: 'submit_request', taskReferenceName: 'submit_request', type: 'SIMPLE' as TaskType, inputParameters: {} },
-                            { name: 'human_approval', taskReferenceName: 'human_approval', type: 'HUMAN' as TaskType, inputParameters: {} },
-                            { name: 'process_result', taskReferenceName: 'process_result', type: 'SIMPLE' as TaskType, inputParameters: {} },
-                        ],
-                    };
-                    const configHint = '未配置 AI 服务，AI 助手暂时只能演示。请由集成方通过 `aiConfig` 传入 API Key 或代理服务（演示站点可点击标题栏的「AI 配置」按钮填写）后重试。';
-                    const aiMsg: AIChatMessage = canvasEmpty
-                        ? {
-                            id: (Date.now() + 1).toString(),
-                            role: 'ai',
-                            content: `**演示模式**：${configHint}\n\n下面是一个示例审批流程，可应用到空白画布上体验。`,
-                            diff: {
-                                kind: 'replace',
-                                summary: '生成三步审批流程（演示）',
-                                rows: [
-                                    { kind: 'add', desc: 'submit_request — 提交申请任务' },
-                                    { kind: 'add', desc: 'human_approval — 人工审批任务' },
-                                    { kind: 'add', desc: 'process_result — 处理审批结果' },
-                                ],
-                                payload: demoWorkflow,
-                            },
-                        }
-                        : {
-                            id: (Date.now() + 1).toString(),
-                            role: 'ai',
-                            content: `**演示模式**：${configHint}\n\n当前画布已有工作流，演示模式不会改动它。`,
-                        };
-                    setMessages(prev => [...prev, aiMsg]);
-                    setIsLoading(false);
-                }, 800);
-                return;
-            }
-
-            const chatHistory = buildChatHistory(text);
-
-            const fullResponse = await callAICopilotStream(
-                chatHistory,
-                apiConfig,
-                (token) => {
-                    setStreamingContent(prev => prev + token);
+            const { AgentRunner: LoadedAgentRunner } = await loadAgentRunner();
+            const runner = runnerRef.current ?? new LoadedAgentRunner(
+                () => ({ aiPermissions: { canEdit: wfStoreApi.getState().mode !== 'run' } }),
+                {
+                    aiStore: activeAiStore,
+                    libraryStore: activeLibraryStore,
+                    toolRegistry: activeToolRegistry,
+                    workflowStore: wfStoreApi,
+                    ruleEngine: ideStores?.ruleEngine,
+                    schemaRegistry: ideStores?.schemaRegistry,
+                    libraryCatalog: ideStores?.libraryCatalog,
                 },
-                () => { /* streaming done */ },
-                controller.signal
             );
-
-            // 优先解析 diff-json 块（结构化 diff），否则降级到全量 json 替换
-            const diff = parseDiffFromAIResponse(fullResponse);
-            let parsedDiff = diff;
-            if (!parsedDiff) {
-                const jsonMatch = fullResponse.match(/```json\n([\s\S]*?)\n```/);
-                if (jsonMatch) {
-                    try {
-                        const payload = JSON.parse(jsonMatch[1]);
-                        parsedDiff = {
-                            kind: 'replace',
-                            summary: '应用 AI 生成的工作流',
-                            rows: [{ kind: 'add', desc: '全量替换为 AI 生成的工作流定义' }],
-                            payload,
-                        };
-                    } catch { /* ignore */ }
-                }
-            }
-
-            const aiMsg: AIChatMessage = {
-                id: (Date.now() + 1).toString(),
-                role: 'ai',
-                content: fullResponse,
-                diff: parsedDiff ?? undefined,
-                applied: false,
-            };
-
-            setMessages(prev => [...prev, aiMsg]);
-            setStreamingContent('');
-        } catch (err: any) {
-            if (err.name === 'AbortError') {
-                // User stopped generation — save what we have
-                setStreamingContent(prev => {
-                    if (prev) {
-                        const interruptedMsg: AIChatMessage = {
-                            id: (Date.now() + 1).toString(),
-                            role: 'ai',
-                            content: prev,
-                        };
-                        setMessages(p => [...p, interruptedMsg]);
-                    }
-                    return '';
-                });
-            } else {
-                const errorMsg: AIChatMessage = {
-                    id: Date.now().toString(),
-                    role: 'ai',
-                    // aiService already turns provider errors into "what happened + how to fix it"
-                    content: `**出错了**：${err?.message || 'AI 服务返回了无法识别的错误。请重试；如持续出现，请联系管理员。'}`,
-                };
-                setMessages(prev => [...prev, errorMsg]);
-                setStreamingContent('');
-            }
-        } finally {
-            setIsLoading(false);
+            runnerRef.current = runner;
+            await runner.send(text, { discardCheckpoint: true });
+        } catch (err: unknown) {
+            if (err instanceof Error && err.name === 'AbortError') return;
+            const errMsg = err instanceof Error && err.message
+                ? err.message
+                : 'AI 服务返回了无法识别的错误。请重试；如持续出现，请联系管理员。';
+            activeAiStore.getState().addMessage({
+                role: 'assistant',
+                content: `**出错了**：${errMsg}`,
+                status: 'error',
+            });
+            activeAiStore.getState().setStreaming(false);
         }
     };
 
     const handleStop = () => {
-        abortRef.current?.abort();
+        runnerRef.current?.abort();
+        if (demoTimerRef.current) {
+            clearTimeout(demoTimerRef.current);
+            demoTimerRef.current = null;
+            setDemoLoading(false);
+        }
     };
 
     const handleClear = () => {
-        abortRef.current?.abort();
-        setMessages([WELCOME_MESSAGE]);
-        setStreamingContent('');
-        setIsLoading(false);
+        runnerRef.current?.reset();
+        if (demoTimerRef.current) {
+            clearTimeout(demoTimerRef.current);
+            demoTimerRef.current = null;
+        }
+        setDemoLoading(false);
+        setProposalsByMsg({});
+        activeAiStore.getState().clearMessages();
     };
 
-    const handleCopy = (msg: AIChatMessage) => {
-        navigator.clipboard.writeText(msg.content ?? '');
+    const handleCopy = (msg: AiChatMessage) => {
+        void navigator.clipboard?.writeText(msg.content ?? '');
         setCopiedId(msg.id);
         setTimeout(() => setCopiedId(null), 1500);
     };
@@ -340,7 +444,7 @@ const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
         if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            handleSend();
+            void handleSend();
         }
     };
 
@@ -360,6 +464,10 @@ const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
         );
     }
 
+    const visibleMessages = messages.filter(
+        (m, idx) => !(isStreaming && idx === messages.length - 1 && m.role === 'assistant' && !m.content),
+    );
+
     return (
         <div className="ai-chat-panel">
             <div className="ai-header">
@@ -374,51 +482,60 @@ const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
             </div>
 
             <div className="ai-messages">
-                {messages.map((msg) => (
-                    <div key={msg.id} className={`message ${msg.role}`}>
-                        <div className="message-content">
-                            {msg.thinking ? (
-                                <div className="thinking-skeleton">
-                                    <div className="skeleton-line" style={{ width: '80%' }} />
-                                    <div className="skeleton-line" style={{ width: '60%' }} />
-                                </div>
-                            ) : msg.role === 'ai' ? (
-                                renderMessageContent(msg.content ?? '')
-                            ) : (
-                                msg.content
+                {visibleMessages.map((msg) => {
+                    const roleClass = msg.role === 'assistant' ? 'ai' : 'user';
+                    const proposalEntry = proposalsByMsg[msg.id];
+                    return (
+                        <div key={msg.id} className={`message ${roleClass}${msg.status === 'error' ? ' error' : ''}`}>
+                            <div className="message-content">
+                                {msg.role === 'assistant' ? (
+                                    renderMessageContent(msg.content ?? '')
+                                ) : (
+                                    msg.content
+                                )}
+                            </div>
+                            {proposalEntry && (
+                                <DiffCard
+                                    diff={proposalEntry.diff}
+                                    applied={proposalEntry.applied}
+                                    onApply={() => handleApplyProposal(msg.id)}
+                                    onUndo={() => handleUndoProposal(msg.id)}
+                                />
+                            )}
+                            {msg.role === 'assistant' && msg.content && (
+                                <button
+                                    className="copy-btn"
+                                    onClick={() => handleCopy(msg)}
+                                    title="复制"
+                                >
+                                    {copiedId === msg.id ? <Check size={14} strokeWidth={1.75} aria-hidden="true" /> : <Copy size={14} strokeWidth={1.75} aria-hidden="true" />}
+                                </button>
                             )}
                         </div>
-                        {msg.diff && !msg.thinking && (
-                            <DiffCard
-                                diff={msg.diff}
-                                applied={msg.applied ?? false}
-                                onApply={() => handleApplyDiff(msg)}
-                                onUndo={() => handleUndoDiff(msg)}
-                            />
-                        )}
-                        {msg.role === 'ai' && msg.content && (
-                            <button
-                                className="copy-btn"
-                                onClick={() => handleCopy(msg)}
-                                title="复制"
-                            >
-                                {copiedId === msg.id ? <Check size={14} strokeWidth={1.75} aria-hidden="true" /> : <Copy size={14} strokeWidth={1.75} aria-hidden="true" />}
-                            </button>
-                        )}
-                    </div>
-                ))}
+                    );
+                })}
                 {/* Streaming content */}
-                {isLoading && streamingContent && (
+                {isLoading && streamingText && (
                     <div className="message ai" style={{ opacity: 0.9 }}>
                         <div className="message-content">
-                            {renderMessageContent(streamingContent)}
+                            {renderMessageContent(streamingText)}
                         </div>
+                        {toolStatus && (
+                            <div style={{ marginTop: 6, fontSize: 11, color: 'var(--text-secondary)' }}>
+                                {toolStatus}
+                            </div>
+                        )}
                         <span className="streaming-cursor">▊</span>
                     </div>
                 )}
                 {/* Thinking skeleton */}
-                {isLoading && !streamingContent && (
+                {isLoading && !streamingText && (
                     <div className="message ai thinking-skeleton">
+                        {toolStatus && (
+                            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>
+                                {toolStatus}
+                            </div>
+                        )}
                         <div className="skeleton-line" style={{ width: '80%' }} />
                         <div className="skeleton-line" style={{ width: '60%' }} />
                         <div className="skeleton-line" style={{ width: '70%' }} />
@@ -432,7 +549,7 @@ const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
                     <textarea
                         ref={textareaRef}
                         className="ai-input"
-                        placeholder={isLoading ? "AI 正在响应..." : "描述您的需求…（Shift+Enter 换行）"}
+                        placeholder={isLoading ? 'AI 正在响应...' : '描述您的需求…（Shift+Enter 换行）'}
                         value={inputValue}
                         onChange={(e) => setInputValue(e.target.value)}
                         onInput={autoResize}
@@ -445,7 +562,7 @@ const AIChatPanel: React.FC<AIChatPanelProps> = ({ aiConfig }) => {
                             <Square size={14} strokeWidth={1.75} aria-hidden="true" />
                         </button>
                     ) : (
-                        <button className="ai-send" onClick={() => handleSend()} title="发送">
+                        <button className="ai-send" onClick={() => { void handleSend(); }} title="发送">
                             <Rocket size={14} strokeWidth={1.75} aria-hidden="true" />
                         </button>
                     )}

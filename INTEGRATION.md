@@ -317,29 +317,37 @@ ideRef.current?.openAiChat();
 
 ### 启用 AI 服务
 
-组件默认使用 OpenAI 标准接口，兼容任意 OpenAI 兼容代理：
+`WorkflowIDE` 与 `AiWorkflowIDE` 共用同一套 `aiConfig` 协议适配与 `AgentRunner` 工具链，支持 OpenAI 兼容协议、Anthropic Messages 协议以及生产环境推荐的后端 `transport` 代理模式：
 
-1. **环境变量/本地存储**:
-   ```js
-   localStorage.setItem('AI_API_KEY', 'your-openai-api-key');
-   localStorage.setItem('AI_BASE_URL', 'https://api.your-proxy.com/v1'); // 可选
-   localStorage.setItem('AI_MODEL', 'gpt-4o'); // 可选，默认 gpt-4o
-   ```
-
-2. **Props 注入** (优先级高于 localStorage):
+1. **生产环境（推荐 · `transport` 后端代理模式，浏览器零密钥）**:
    ```tsx
    <WorkflowIDE
-     aiConfig={{ apiKey: 'your-key', baseUrl: 'https://api.your-proxy.com/v1', model: 'gpt-4o' }}
+     aiConfig={{
+       apiKey: '',
+       transport: { type: 'endpoint', url: '/api/ai/chat' },
+     }}
+   />
+   ```
+
+2. **开发调试（`direct` 直连模式，仅限本地或内部可信环境）**:
+   ```tsx
+   <WorkflowIDE
+     aiConfig={{
+       provider: 'auto', // 'openai' | 'anthropic' | 'auto'
+       apiKey: 'your-key',
+       baseUrl: 'https://api.your-proxy.com/v1', // 可选
+       model: 'gpt-4o', // 可选
+     }}
    />
    ```
 
 ### 核心能力
 
-- **自然语言建模**: 点击右下角 ✨ 图标展开对话框，输入需求即可生成 JSON 建议并一键应用。
-- **从零创建**: 空状态面板支持直接通过 AI 对话从零生成完整工作流，无需手动编排。
-- **参数智能提示**: 在节点编辑面板中，点击输入框右侧的 ✨ 图标，获取基于上下文的 JSONPath 建议。
-- **✨ AI 参数自动填充（v0.4.0）**: 节点编辑面板的 inputParameters 区域新增"AI 填充"按钮。AI 根据任务类型、工作流入参列表及上游任务列表，一键生成完整参数块，并以 diff 预览卡片展示，支持应用/取消。
-- **差异卡片 (Diff Card)**: AI 输出以结构化变更卡片展示，支持一键应用或撤销，变更过程可追溯。
+- **结构化自然语言建模**: 点击右下角「AI 助手」展开侧栏，底层按需懒加载实例级 `AgentRunner`，通过原生工具调用（`patch_workflow` / `replace_workflow`）与语义校验自愈生成变更提案，同时联动画布顶部 Shadow Graph 差异预览。
+- **从零创建**: 空状态面板支持直接打开当前实例 AI 助手（或调用 `ideRef.current?.openAiChat()`）从零生成完整工作流，一键采纳或撤销。
+- **参数智能提示**: 在节点编辑面板中，输入 `${` 即触发 W-LSP 零延迟上游变量补全；无静态上下文时点击输入框右侧智能提示图标，获取基于结构化工具调用的 JSONPath 建议。
+- **AI 参数自动填充**: 节点编辑面板的 `inputParameters` 区域提供「AI 填充」按钮，自动结合工作流入参、W-LSP 推导的上游真实输出字段及 `SchemaRegistry` 任务契约生成完整参数块，发送前自动打码手写敏感凭据并在写回时还原。
+- **差异卡片 (Diff Card)**: 变更提案以结构化差异卡片展示，与画布 Shadow Graph 双向同步，支持一键应用或撤销。
 
 > 只读模式和运行态下 AI 助手对话面板不渲染，避免功能混淆。
 

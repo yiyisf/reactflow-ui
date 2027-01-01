@@ -13,6 +13,7 @@ export default defineConfig({
                 'src/services/ai/transport.ts',
                 'src/services/ai/toolExecutor.ts',
                 'src/services/ai/agentRunner.ts',
+                'src/services/ai/taskParamAssistant.ts',
                 'src/services/ai/errorMessages.ts',
                 'src/services/ai/draftPersistence.ts',
                 'src/utils/validator.ts',

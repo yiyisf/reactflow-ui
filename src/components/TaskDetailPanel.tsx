@@ -1,14 +1,18 @@
 import { restoreRedacted, unresolvedRedactionMessage } from '../services/ai/redact';
 import { memo, useState, useEffect, useMemo, useRef } from 'react';
-import { useActiveSchemaRegistry, useActiveWorkflowStore, useActiveWorkflowStoreApi } from '../store/ideStoresContext';
+import useAiStoreSingleton from '../store/aiStore';
+import { useActiveSchemaRegistry, useActiveWorkflowStore, useActiveWorkflowStoreApi, useIdeStoresOptional } from '../store/ideStoresContext';
 import { useShallow } from 'zustand/react/shallow';
 import { TaskDef } from '../types/conductor';
-import { AIServiceConfig, AI_NOT_CONFIGURED_MESSAGE, callAICopilot, generateTaskParameters, isAiConfigured } from '../services/aiService';
-import { generateParameterHintPrompt } from '../services/promptTemplates';
-import { parseWorkflowInputParams } from '../types/conductor';
+import { AI_NOT_CONFIGURED_MESSAGE, isAiConfigured, type AIServiceConfig } from '../services/ai/protocolAdapter';
+import {
+    buildTaskParamContext,
+    suggestTaskParameterHints,
+    synthesizeTaskParameters,
+} from '../services/ai/taskParamAssistant';
 import ParameterSuggester, { Suggestion } from './AICopilot/ParameterSuggester';
 import FullscreenEditor from './FullscreenEditor';
-import { getCompletionItems, getUpstreamAncestors } from '../services/wlsp/workflowLsp';
+import { getCompletionItems } from '../services/wlsp/workflowLsp';
 import { getConductorTarget } from '../utils/conductorTarget';
 import DraftCodeField from './DraftCodeField';
 import {
@@ -52,6 +56,18 @@ function detectDynamicForkMode(task: TaskDef | null | undefined): 'classic' | 't
 }
 
 const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailPanelProps) => {
+    const ideStores = useIdeStoresOptional();
+    const activeAiStore = ideStores?.aiStore ?? useAiStoreSingleton;
+    const storeAiConfig = activeAiStore((s) => s.config);
+    const resolvedAiConfig = useMemo<Partial<AIServiceConfig>>(() => {
+        if (!aiConfig) return storeAiConfig;
+        return {
+            ...storeAiConfig,
+            ...aiConfig,
+            apiKey: aiConfig.apiKey?.trim() ? aiConfig.apiKey : (storeAiConfig.apiKey || aiConfig.apiKey || ''),
+            transport: aiConfig.transport ?? storeAiConfig.transport,
+        };
+    }, [aiConfig, storeAiConfig]);
     const wfStoreApi = useActiveWorkflowStoreApi();
     const activeSchemaRegistry = useActiveSchemaRegistry();
     const { mode, updateTask, workflowDef, executionData, workflowInstance, lastRefactorNotice, clearRefactorNotice } = useActiveWorkflowStore(useShallow((s) => ({
@@ -87,7 +103,7 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
     const wlspItems = useMemo(() => {
         if (!workflowDef || !activeTaskRef) return [];
         return getCompletionItems(
-            workflowDef as any,
+            workflowDef,
             activeTaskRef,
             executionData,
             workflowInstance?.input,
@@ -107,9 +123,10 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
     // P4.1: AI 参数填充状态
     const [aiFillLoading, setAiFillLoading] = useState(false);
     // E28：建议绑定生成时的任务引用名，切换任务后不能应用到别的任务上
-    const [aiFillDiff, setAiFillDiff] = useState<{ ref: string; generated: Record<string, any>; original: Record<string, any> } | null>(null);
+    const [aiFillDiff, setAiFillDiff] = useState<{ ref: string; generated: Record<string, unknown>; original: Record<string, unknown> } | null>(null);
     /** 每次发起 AI 填充递增；结果返回时编号已变（切换了任务或重新发起）就丢弃 */
     const aiFillRequestRef = useRef(0);
+    const aiRequestAbortRef = useRef<AbortController | null>(null);
     /** In-panel AI notice (replaces alert()): not configured / failed */
     const [aiNotice, setAiNotice] = useState<string | null>(null);
 
@@ -125,39 +142,36 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
         { label: '示例 · 工作流变量', value: '${workflow.variables.api_key}', description: '通用示例：引用 SET_VARIABLE 设置的变量' },
     ];
 
-    /** P4.1: 调用 AI 生成完整 inputParameters 块 */
+    /** P4.1: 调用 AI 生成完整 inputParameters 块（走 protocolAdapter 工具调用 + W-LSP 上游输出推导） */
     const handleAiFillParams = async () => {
-        if (!isAiConfigured(aiConfig)) {
+        if (!isAiConfigured(resolvedAiConfig)) {
             setAiNotice(AI_NOT_CONFIGURED_MESSAGE);
             return;
         }
         if (!effectiveTask) return;
+
+        aiRequestAbortRef.current?.abort();
+        const controller = new AbortController();
+        aiRequestAbortRef.current = controller;
 
         setAiNotice(null);
         setAiFillLoading(true);
         const requestId = ++aiFillRequestRef.current;
         const requestRef = effectiveTask.taskReferenceName;
         try {
-            const { workflowDef } = wfStoreApi.getState();
-            const inputParamNames = parseWorkflowInputParams(workflowDef?.inputParameters, workflowDef).map(p => p.name);
-            // Only real upstream ancestors (DAG order) — downstream tasks' outputs don't exist yet.
-            const upstreamTasks = getUpstreamAncestors(workflowDef, effectiveTask.taskReferenceName)
-                .map(t => ({ ref: t.taskReferenceName, type: t.type, name: t.name }))
-                .slice(0, 10); // Limit context size
-
-            const config: Partial<AIServiceConfig> = { ...aiConfig };
-
-            const generated = await generateTaskParameters(
-                effectiveTask.type,
-                effectiveTask.taskReferenceName,
-                inputParamNames,
-                upstreamTasks,
-                effectiveTask.inputParameters ?? {},
-                config
+            const { workflowDef: currentWfDef, executionData: currentExecData } = wfStoreApi.getState();
+            const paramCtx = buildTaskParamContext(currentWfDef, effectiveTask, {
+                executionData: currentExecData,
+                schemaRegistry: activeSchemaRegistry,
+            });
+            const generated = await synthesizeTaskParameters(
+                paramCtx,
+                resolvedAiConfig,
+                controller.signal,
             );
             if (requestId !== aiFillRequestRef.current) return;
             // A24：发给模型的入参已打码，写回前把「已隐藏」占位还原成原值；还原不了的提示用户重新填写
-            const original = effectiveTask.inputParameters ?? {};
+            const original = (effectiveTask.inputParameters as Record<string, unknown> | undefined) ?? {};
             const restored = restoreRedacted(generated, original);
             setAiFillDiff({
                 ref: requestRef,
@@ -165,9 +179,11 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
                 original,
             });
             if (restored.unresolved.length > 0) setAiNotice(unresolvedRedactionMessage(restored.unresolved));
-        } catch (err: any) {
+        } catch (err: unknown) {
             if (requestId !== aiFillRequestRef.current) return;
-            setAiNotice(`AI 填充失败：${err?.message || 'AI 服务返回了无法识别的错误，请重试'}`);
+            if (err instanceof Error && err.name === 'AbortError') return;
+            const errMsg = err instanceof Error && err.message ? err.message : 'AI 服务返回了无法识别的错误，请重试';
+            setAiNotice(`AI 填充失败：${errMsg}`);
         } finally {
             if (requestId === aiFillRequestRef.current) setAiFillLoading(false);
         }
@@ -185,29 +201,36 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
         }
 
         setCurrentSuggestions([]);
-        if (!isAiConfigured(aiConfig)) {
+        if (!isAiConfigured(resolvedAiConfig) || !effectiveTask) {
             setCurrentSuggestions(exampleSuggestions('未配置 AI 服务'));
             return;
         }
 
+        aiRequestAbortRef.current?.abort();
+        const controller = new AbortController();
+        aiRequestAbortRef.current = controller;
+        const requestRef = effectiveTask.taskReferenceName;
+
         try {
-            const config: Partial<AIServiceConfig> = { ...aiConfig };
-
-            const { workflowDef } = wfStoreApi.getState();
-            const prompt = generateParameterHintPrompt(effectiveTask!, workflowDef);
-            const response = await callAICopilot(
-                [{ role: 'system', content: 'You are a Conductor workflow expert. Return only valid JSON.' }, { role: 'user', content: prompt }],
-                config
+            const { workflowDef: currentWfDef, executionData: currentExecData } = wfStoreApi.getState();
+            const parsed = await suggestTaskParameterHints(
+                effectiveTask,
+                currentWfDef,
+                resolvedAiConfig,
+                {
+                    executionData: currentExecData,
+                    schemaRegistry: activeSchemaRegistry,
+                    signal: controller.signal,
+                },
             );
-
-            const jsonMatch = response.match(/\[[\s\S]*\]/);
-            if (jsonMatch) {
-                const parsed = JSON.parse(jsonMatch[0]) as Suggestion[];
+            if (controller.signal.aborted || task?.taskReferenceName !== requestRef) return;
+            if (parsed.length > 0) {
                 setCurrentSuggestions(parsed);
             } else {
                 setCurrentSuggestions(exampleSuggestions('AI 没有返回可用的建议'));
             }
-        } catch {
+        } catch (err: unknown) {
+            if (err instanceof Error && err.name === 'AbortError') return;
             setCurrentSuggestions(exampleSuggestions('AI 建议获取失败'));
         }
     };
@@ -240,6 +263,12 @@ const TaskDetailPanel = ({ task, isOpen = true, onClose, aiConfig }: TaskDetailP
         setAiNotice(null);
         setSuggesterOpen(false);
     }
+
+    useEffect(() => {
+        return () => {
+            aiRequestAbortRef.current?.abort();
+        };
+    }, [currentRef]);
 
     if (!task && !localTask) return null;
 
